@@ -14,7 +14,8 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 1. Browser ↔ Next.js (public internet)
 2. Next.js ↔ FastAPI (internal network)
 3. FastAPI ↔ database
-4. (Phase 1 follow-up) Scanner workers ↔ the internet: **untrusted, sandboxed**
+4. Scanner worker ↔ the internet: **untrusted, sandboxed**
+5. API ↔ scanner worker (token-authenticated, internal network only)
 
 ## Threats and controls
 
@@ -33,7 +34,12 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Info disclosure | Cross-tenant reads | Every query scoped by user_id; Postgres RLS policies (SQL ready, apply with migrations) |
 | DoS | Scan or auth flooding | Per-IP rate limits (in-memory now → Redis), 100 KB input cap (done) |
 | DoS | ReDoS in scam rules | Bounded regexes, input cap; TODO: fuzz the engine |
-| Elevation | SSRF via scanned URLs | Phase 1 engine never fetches URLs. Phase 1 follow-up workers: isolated network, block private/link-local/metadata IPs, re-resolve after every redirect |
+| Elevation | SSRF via scanned URLs | API never fetches. Scanner worker: http/https on 80/443 only, no URL credentials, all resolved IPs must be public (incl. CGNAT, NAT64, IPv4-mapped), connection pinned to the vetted IP (anti DNS-rebinding), every redirect re-validated, size/time caps (done, tested incl. redirect to 169.254.169.254) |
+| Elevation | Compromised scanner reaches data | Separate process/container, no DB or secrets except its own token; compose networks: scanner can reach the internet but not db/redis, and data containers have no internet (done) |
+| Spoofing | Anyone calls the scanner | Shared token, constant-time compare, fails closed when unset (done, tested) |
+| Info disclosure | Scanning "clicks" a personalised phishing link and confirms the victim | Short links are followed only while they stay on shortener domains; the destination is never requested (done, tested) |
+| Info disclosure | QR images leak personal data | Decoded in the browser; only the decoded text is sent (done) |
+| DoS | Worker used as bulk lookup service | Per-request caps (10 domains, 10 links, 20 URLs), RDAP cache 24h (done) |
 | Elevation | Container breakout | Non-root, read-only FS, cap_drop ALL, no-new-privileges (compose, done) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 

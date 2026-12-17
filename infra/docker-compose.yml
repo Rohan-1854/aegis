@@ -1,5 +1,14 @@
 # Local full stack: docker compose -f infra/docker-compose.yml up --build
 # Secrets come from infra/.env (copy infra/.env.example); never commit it.
+#
+# Network layout (the point of this file):
+#   data     internal-only: db, redis, api           -> no internet
+#   scan     internal-only: api <-> scanner          -> no internet
+#   egress   scanner only                            -> internet
+#   edge     internal-only: web <-> api
+#   public   web only, published on 127.0.0.1:3000
+# So the only container that can reach the internet (scanner) cannot reach the
+# database, and the containers that hold data cannot reach the internet.
 services:
   db:
     image: postgres:17-alpine
@@ -8,7 +17,7 @@ services:
       POSTGRES_USER: aegis
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
     volumes: [pgdata:/var/lib/postgresql/data]
-    networks: [internal]
+    networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aegis"]
       interval: 5s
@@ -16,7 +25,7 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}"]
-    networks: [internal]
+    networks: [data]
 
   api:
     build: ../backend
@@ -25,13 +34,30 @@ services:
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis
       AEGIS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
       AEGIS_RP_ID: localhost
+      AEGIS_SCANNER_URL: http://scanner:8100
+      AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
     depends_on:
       db: { condition: service_healthy }
-    networks: [internal]
+    networks: [data, scan, edge]
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+
+  scanner:
+    build: ../backend
+    command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100"]
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-development}
+      AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN}
+      AEGIS_GSB_API_KEY: ${GSB_API_KEY:-}
+    networks: [scan, egress]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    pids_limit: 128
 
   web:
     build: ../apps/web
@@ -39,15 +65,16 @@ services:
       AEGIS_API_URL: http://api:8000
     ports: ["127.0.0.1:3000:3000"]
     depends_on: [api]
-    networks: [internal]
+    networks: [edge, public]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
 
-  # Phase 1 follow-up: sandboxed scanner workers go on their own network with
-  # egress only to the internet (no route to db/redis/api), see docs/ARCHITECTURE.md.
-
 networks:
-  internal: {}
+  data: { internal: true }
+  scan: { internal: true }
+  egress: {}
+  edge: { internal: true }
+  public: {}
 
 volumes:
   pgdata: {}

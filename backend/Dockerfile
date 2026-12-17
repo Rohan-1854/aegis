@@ -10,6 +10,7 @@ RUN useradd --create-home --uid 10001 aegis
 COPY --from=build /install /usr/local
 WORKDIR /app
 COPY --chown=aegis:aegis app ./app
+COPY --chown=aegis:aegis scanner ./scanner
 USER aegis
 EXPOSE 8000
 HEALTHCHECK CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')" || exit 1

@@ -8,3 +8,4 @@ tldextract==5.4.0
 uvicorn==0.58.0
 webauthn==3.0.1
 psycopg[binary]>=3.2
+certifi

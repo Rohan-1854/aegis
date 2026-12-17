@@ -54,7 +54,8 @@ class Result:
     signals: list[Signal]
     urls: list[UrlFinding]
     advice: list[str]
-    input_kind: str  # email | message
+    input_kind: str  # email | message | qr
+    online: dict | None = None  # results of online checks, for display
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -396,13 +397,129 @@ def analyse_email(raw: str) -> tuple[list[Signal], str]:
     return sigs, body
 
 
-# ---------------------------------------------------------------- verdict
-def _advice(verdict: str, ids: set[str]) -> list[str]:
+# ---------------------------------------------------------------- UPI payment requests
+_UPI_RE = re.compile(r"(?i)\bupi://pay\?[^\s\"'<>]+")
+
+
+def analyse_upi(text: str) -> list[Signal]:
+    """A UPI 'pay' link or QR always takes money FROM whoever scans it.
+    Scammers tell victims to scan it 'to receive' a refund or payment."""
+    m = _UPI_RE.search(text)
+    if not m:
+        return []
+    from urllib.parse import parse_qs
+
+    q = {k.lower(): v[0] for k, v in parse_qs(urlsplit(m.group(0)).query).items()}
+    payee = q.get("pa", "unknown")[:80]
+    name = q.get("pn", "")[:60]
+    amount = q.get("am")
+    who = f"{name} ({payee})" if name else payee
+    amt = f"₹{amount} " if amount else "money "
+    sigs = [Signal("upi_pay_request", "medium", "This is a payment request: you would PAY",
+                   f"Scanning this and entering your UPI PIN sends {amt}from your account to {who}. "
+                   "You never need to scan a QR or enter a PIN to receive money.", m.group(0)[:120])]
+    if re.search(r"(?i)\b(receive|refund|cash ?back|won|prize|reward|credited|get paid|payment for your (item|order))\b", text):
+        sigs.append(Signal("upi_receive_trick", "high", "'Scan to receive money' trick",
+                           "The message says you'll receive money, but this code takes money from you. This is one of the most common UPI scams.",
+                           None))
+    return sigs
+
+
+# ---------------------------------------------------------------- pipeline
+@dataclass
+class Collected:
+    signals: list[Signal]
+    urls: list[UrlFinding]
+    kind: str
+    text: str
+
+
+def collect(text: str, source: str = "paste") -> Collected:
+    """Offline analysis: everything we can tell without touching the network."""
+    text = text.replace("\x00", "")
+    signals: list[Signal] = []
+    kind = "qr" if source == "qr" else "message"
+    body = text
+    if looks_like_raw_email(text):
+        kind = "email"
+        email_sigs, body = analyse_email(text)
+        signals.extend(email_sigs)
+
+    clean = refang(body)
+    signals.extend(analyse_text(clean))
+    signals.extend(analyse_upi(clean))
+
+    url_findings: list[UrlFinding] = []
+    for u in extract_urls(_UPI_RE.sub(" ", clean)):
+        uf, us = analyse_url(u)
+        url_findings.append(uf)
+        signals.extend(us)
+    return Collected(signals, url_findings, kind, clean)
+
+
+def _known_good(reg: str) -> bool:
+    return reg in data.URL_SHORTENERS or any(reg in official for official in data.BRANDS.values())
+
+
+def online_targets(c: Collected) -> dict:
+    """What the scanner worker should look up. Official brand domains are skipped."""
+    domains, shorts, urls = [], [], []
+    for f in c.urls:
+        reg = f.registered_domain
+        if reg in data.URL_SHORTENERS:
+            shorts.append(f.url)
+        elif reg and not _known_good(reg) and not f.host.replace(".", "").isdigit():
+            domains.append(reg)
+        urls.append(f.url if "://" in f.url else "http://" + f.url)
+    return {"domains": list(dict.fromkeys(domains))[:10], "short_links": shorts[:10], "urls": urls[:20]}
+
+
+def online_signals(c: Collected, online: dict) -> list[Signal]:
+    sigs: list[Signal] = []
+    for dom, info in (online.get("domains") or {}).items():
+        age = info.get("age_days")
+        if age is None:
+            continue
+        when = "today" if age == 0 else f"{age} day{'s' if age != 1 else ''} ago"
+        if age <= 30:
+            sigs.append(Signal("online_new_domain", "high", f"Website was created {when}",
+                               f"'{dom}' was registered on {info.get('created')}. Scam sites are usually days or weeks old; real banks and stores have had their sites for years.",
+                               dom))
+        elif age <= 180:
+            sigs.append(Signal("online_young_domain", "medium", f"Website is only {age} days old",
+                               f"'{dom}' was registered on {info.get('created')}. Young websites deserve extra caution.", dom))
+
+    for s in online.get("short_links") or []:
+        dest = s.get("destination")
+        if dest:
+            uf, us = analyse_url(dest)
+            c.urls.append(UrlFinding(url=dest, host=uf.host, registered_domain=uf.registered_domain,
+                                     flags=["reached via short link"] + uf.flags))
+            for x in us:
+                x.evidence = f"{s['url']} → {dest}"
+                sigs.append(x)
+        elif s.get("error") == "link_removed":
+            sigs.append(Signal("online_short_removed", "low", "Short link was taken down",
+                               "The link shortener has removed this link, which often happens after it's reported for abuse.", s["url"]))
+
+    for url, threats in (online.get("safe_browsing") or {}).items():
+        kinds = ", ".join(t.replace("_", " ").lower() for t in threats)
+        sigs.append(Signal("online_blocklisted", "high", "Link is on a known-dangerous list",
+                           f"Google Safe Browsing lists this link as dangerous ({kinds}).", url))
+    return sigs
+
+
+def _advice(verdict: str, ids: set[str], kind: str) -> list[str]:
     out: list[str] = []
     if verdict == "no_red_flags":
         out.append("We didn't find common scam signs, but no tool can be 100% sure. If it asks for money or codes, check with the sender through a number or app you already trust.")
+        if kind == "qr":
+            out.append("QR codes in public places (parking, posters) can be stickers placed over the real one. Check the address before paying.")
         return out
-    out.append("Don't click the links, call numbers, or reply to this message.")
+    out.append("Don't click the links, call numbers, or reply to this message." if kind != "qr"
+               else "Don't open or pay with this QR code.")
+    if ids & {"upi_pay_request", "upi_receive_trick"}:
+        out.append("To receive money you never scan a QR code or enter your UPI PIN. Entering your PIN always sends money.")
     if ids & {"txt_credentials"}:
         out.append("Never share an OTP, PIN, CVV or password with anyone, even if they say they're from your bank.")
     if ids & {"txt_payment", "txt_job", "txt_prize"}:
@@ -417,24 +534,10 @@ def _advice(verdict: str, ids: set[str]) -> list[str]:
     return out
 
 
-def analyse(text: str) -> Result:
-    text = text.replace("\x00", "")
-    signals: list[Signal] = []
-    kind = "message"
-    body = text
-    if looks_like_raw_email(text):
-        kind = "email"
-        email_sigs, body = analyse_email(text)
-        signals.extend(email_sigs)
-
-    clean = refang(body)
-    signals.extend(analyse_text(clean))
-
-    url_findings: list[UrlFinding] = []
-    for u in extract_urls(clean):
-        uf, us = analyse_url(u)
-        url_findings.append(uf)
-        signals.extend(us)
+def finalize(c: Collected, online: dict | None = None, online_status: dict | None = None) -> Result:
+    signals = list(c.signals)
+    if online:
+        signals.extend(online_signals(c, online))
 
     # De-duplicate by signal id, keeping the most severe instance.
     order = {"high": 0, "medium": 1, "low": 2}
@@ -449,8 +552,10 @@ def analyse(text: str) -> Result:
     # Classic combos that are almost always scams.
     if "txt_credentials" in ids and ({"txt_urgency", "txt_threat", "txt_kyc"} & ids):
         score += 20
-    if url_findings and ({"txt_threat", "txt_urgency"} & ids) and any(f.flags for f in url_findings):
+    if c.urls and ({"txt_threat", "txt_urgency"} & ids) and any(f.flags for f in c.urls):
         score += 10
+    if "upi_receive_trick" in ids:  # 'scan to receive' + a pay request is the scam itself
+        score += 20
     score = min(score, 100)
 
     if score >= 60:
@@ -467,4 +572,10 @@ def analyse(text: str) -> Result:
     else:
         summary = "Nothing in this message matched known scam patterns."
 
-    return Result(verdict, score, headline, summary, signals, url_findings, _advice(verdict, ids), kind)
+    return Result(verdict, score, headline, summary, signals, c.urls, _advice(verdict, ids, c.kind), c.kind,
+                  online_status)
+
+
+def analyse(text: str, source: str = "paste") -> Result:
+    """Offline-only analysis."""
+    return finalize(collect(text, source))

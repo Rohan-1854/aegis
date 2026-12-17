@@ -1,0 +1,72 @@
+"""Aegis scanner worker.
+
+An isolated service that does the risky part of Scam Check: talking to the
+internet. It has no database, no user data and no session secrets. In Docker it
+is the only container with internet egress, and it can't reach db/redis.
+
+Run locally:  uvicorn scanner.main:app --port 8100
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from concurrent.futures import ThreadPoolExecutor
+
+from fastapi import FastAPI, Header, HTTPException, status
+from pydantic import BaseModel, Field
+
+from scanner import intel
+from scanner.netguard import BlockedRequest
+
+ENV = os.getenv("AEGIS_ENV", "development")
+TOKEN = os.getenv("AEGIS_SCANNER_TOKEN") or ("dev-only-scanner-token" if ENV == "development" else "")
+GSB_KEY = os.getenv("AEGIS_GSB_API_KEY", "")
+
+app = FastAPI(title="Aegis scanner", docs_url=None, redoc_url=None, openapi_url=None)
+_pool = ThreadPoolExecutor(max_workers=16)
+
+
+class EnrichRequest(BaseModel):
+    # Bounded inputs: the worker can't be turned into a bulk-lookup service.
+    domains: list[str] = Field(default_factory=list, max_length=10)
+    short_links: list[str] = Field(default_factory=list, max_length=10)
+    urls: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _auth(token: str | None) -> None:
+    # Fail closed: without a configured token nobody may call the worker.
+    if not TOKEN or not token or not hmac.compare_digest(token, TOKEN):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unauthorized")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "safe_browsing": bool(GSB_KEY)}
+
+
+@app.post("/enrich")
+def enrich(body: EnrichRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    domains = sorted({d.lower().strip(".") for d in body.domains if 0 < len(d) <= 253})
+    age_f = {d: _pool.submit(intel.domain_age, d) for d in domains}
+    exp_f = [_pool.submit(intel.expand_short_link, u) for u in body.short_links if len(u) <= 2048]
+
+    out: dict = {"domains": {}, "short_links": [], "safe_browsing": None}
+    for d, f in age_f.items():
+        out["domains"][d] = f.result(timeout=10)
+    for f in exp_f:
+        out["short_links"].append(f.result(timeout=10))
+
+    # Second round: how old is the site each short link leads to? (RDAP only; we still never visit it)
+    dest_domains = {intel.registrable(s["destination"]) for s in out["short_links"] if s["destination"]}
+    dest_domains = {d for d in dest_domains if d and d not in out["domains"] and not intel.is_official(d)}
+    for d, f in {d: _pool.submit(intel.domain_age, d) for d in sorted(dest_domains)[:10]}.items():
+        out["domains"][d] = f.result(timeout=10)
+
+    if GSB_KEY:
+        targets = list(dict.fromkeys(body.urls + [s["destination"] for s in out["short_links"] if s["destination"]]))
+        try:
+            out["safe_browsing"] = intel.safe_browsing(targets[:50], GSB_KEY) if targets else {}
+        except BlockedRequest:
+            out["safe_browsing"] = None
+    return out

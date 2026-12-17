@@ -40,7 +40,16 @@ export interface ScanResult {
   signals: Signal[];
   urls: { url: string; host: string; registered_domain: string; flags: string[] }[];
   advice: string[];
-  input_kind: "email" | "message";
+  input_kind: "email" | "message" | "qr";
+  online: OnlineStatus | null;
+}
+
+export interface OnlineStatus {
+  checked: boolean;
+  reason?: "nothing_to_check" | "disabled" | "unavailable" | "opted_out";
+  domains?: Record<string, { created: string | null; age_days: number | null; registrar: string | null; error: string | null }>;
+  short_links?: { url: string; chain: string[]; destination: string | null; error: string | null }[];
+  safe_browsing?: boolean;
 }
 
 export interface Me {

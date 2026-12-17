@@ -1,4 +1,64 @@
-import type { ScanResult, Severity } from "@/lib/api";
+import type { OnlineStatus, ScanResult, Severity } from "@/lib/api";
+
+function hostOf(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+function ageText(days: number) {
+  if (days < 1) return "created today";
+  if (days < 60) return `created ${days} day${days === 1 ? "" : "s"} ago`;
+  if (days < 730) return `about ${Math.round(days / 30)} months old`;
+  return `${Math.floor(days / 365)} years old`;
+}
+
+function OnlineChecks({ online }: { online: OnlineStatus | null }) {
+  if (!online) return null;
+  if (!online.checked) {
+    if (online.reason !== "unavailable") return null;
+    return (
+      <p className="mt-6 rounded-xl bg-white/70 p-3 text-sm text-slate-600">
+        Online checks are unavailable right now, so this result is based on the message alone.
+      </p>
+    );
+  }
+  const domains = Object.entries(online.domains ?? {});
+  const links = online.short_links ?? [];
+  if (!domains.length && !links.length) return null;
+  return (
+    <div className="mt-6 rounded-xl bg-white p-4 text-sm shadow-sm">
+      <h3 className="font-semibold">Online checks</h3>
+      <ul className="mt-2 space-y-1.5">
+        {domains.map(([d, info]) => (
+          <li key={d} className="break-all">
+            <span className="font-mono">{d}</span>{" "}
+            {info.age_days != null ? (
+              <span className={info.age_days <= 30 ? "font-semibold text-red-700" : info.age_days <= 180 ? "text-amber-700" : "text-slate-600"}>
+                · {ageText(info.age_days)}{info.created ? ` (${info.created})` : ""}
+              </span>
+            ) : (
+              <span className="text-slate-500">· registration date not available</span>
+            )}
+          </li>
+        ))}
+        {links.map((l) => (
+          <li key={l.url} className="break-all">
+            <span className="font-mono">{l.url}</span>{" "}
+            {l.destination ? (
+              <span className="text-slate-700">→ really goes to <b className="font-mono">{hostOf(l.destination)}</b></span>
+            ) : (
+              <span className="text-slate-500">· {l.error === "link_removed" ? "link has been removed" : "couldn't see where it leads"}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs text-slate-500">We looked these up without opening the websites themselves.</p>
+    </div>
+  );
+}
 
 const VERDICT_STYLE = {
   likely_scam: { box: "border-red-300 bg-red-50", badge: "bg-red-600", icon: "✕", label: "Scam" },
@@ -24,7 +84,7 @@ export function ScamResult({ result }: { result: ScanResult }) {
         </span>
         <div className="flex-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-            {v.label} · risk {result.score}/100 · {result.input_kind === "email" ? "email" : "message"} checked
+            {v.label} · risk {result.score}/100 · {{ email: "email", message: "message", qr: "QR code" }[result.input_kind]} checked
           </p>
           <h2 className="mt-1 text-2xl font-bold">{result.headline}</h2>
           <p className="mt-1 text-slate-700">{result.summary}</p>
@@ -59,6 +119,8 @@ export function ScamResult({ result }: { result: ScanResult }) {
           ))}
         </ul>
       </div>
+
+      <OnlineChecks online={result.online} />
 
       {result.urls.length > 0 && (
         <details className="mt-6 text-sm">

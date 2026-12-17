@@ -33,6 +33,17 @@ class Settings(BaseSettings):
     # Max size of a pasted message/email for Scam Check (bytes)
     scamcheck_max_input: int = 100_000
 
+    # Isolated scanner worker that performs online lookups (empty = offline only)
+    scanner_url: str = "http://127.0.0.1:8100"
+    scanner_token: str = ""
+    scanner_timeout_seconds: float = 8.0
+
+    @property
+    def effective_scanner_token(self) -> str:
+        if self.scanner_token:
+            return self.scanner_token
+        return "dev-only-scanner-token" if self.env == "development" else ""
+
     @property
     def is_production(self) -> bool:
         return self.env == "production"
