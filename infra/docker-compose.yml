@@ -1,0 +1,53 @@
+# Local full stack: docker compose -f infra/docker-compose.yml up --build
+# Secrets come from infra/.env (copy infra/.env.example); never commit it.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: aegis
+      POSTGRES_USER: aegis
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aegis"]
+      interval: 5s
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}"]
+    networks: [internal]
+
+  api:
+    build: ../backend
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-development}
+      AEGIS_DATABASE_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis
+      AEGIS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
+      AEGIS_RP_ID: localhost
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [internal]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  web:
+    build: ../apps/web
+    environment:
+      AEGIS_API_URL: http://api:8000
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on: [api]
+    networks: [internal]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+  # Phase 1 follow-up: sandboxed scanner workers go on their own network with
+  # egress only to the internet (no route to db/redis/api), see docs/ARCHITECTURE.md.
+
+networks:
+  internal: {}
+
+volumes:
+  pgdata: {}

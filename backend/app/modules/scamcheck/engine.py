@@ -1,0 +1,470 @@
+"""Scam Check analysis engine.
+
+Pure function: text in, verdict out. It never fetches the URLs it finds, so a
+pasted message can't make our servers contact attacker infrastructure (no SSRF).
+Online reputation checks run later in sandboxed workers.
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+import unicodedata
+from dataclasses import asdict, dataclass, field
+from email import policy
+from email.parser import Parser
+from email.utils import parseaddr
+from urllib.parse import urlsplit
+
+import tldextract
+
+from app.modules.scamcheck import data
+
+_extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)  # bundled PSL snapshot, offline
+
+def label(brand: str) -> str:
+    return data.BRAND_LABELS.get(brand, brand.title())
+
+
+WEIGHT = {"high": 35, "medium": 15, "low": 7}
+
+
+@dataclass
+class Signal:
+    id: str
+    severity: str  # high | medium | low
+    title: str
+    explanation: str
+    evidence: str | None = None
+
+
+@dataclass
+class UrlFinding:
+    url: str
+    host: str
+    registered_domain: str
+    flags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Result:
+    verdict: str  # likely_scam | suspicious | no_red_flags
+    score: int
+    headline: str
+    summary: str
+    signals: list[Signal]
+    urls: list[UrlFinding]
+    advice: list[str]
+    input_kind: str  # email | message
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+# ---------------------------------------------------------------- helpers
+def refang(text: str) -> str:
+    """Undo common 'defanging' so hxxps://evil[.]com is still analysed."""
+    t = re.sub(r"\bhxxp(s?)://", r"http\1://", text, flags=re.I)
+    t = re.sub(r"\[\s*\.\s*\]|\(\s*\.\s*\)|\{\s*\.\s*\}", ".", t)
+    t = t.replace("[:]", ":").replace("[://]", "://")
+    return t
+
+
+_URL_RE = re.compile(r"""(?i)\b(?:https?://|www\.)[^\s<>"'`)\]}]+""")
+_BARE_RE = re.compile(
+    r"""(?i)(?<![@\w.-])((?:[a-z0-9\u00a1-\uffff](?:[a-z0-9\u00a1-\uffff-]{0,61}[a-z0-9\u00a1-\uffff])?\.)+"""
+    r"""[a-z\u00a1-\uffff]{2,24})(/[^\s<>"'`)\]}]*)?"""
+)
+
+
+def extract_urls(text: str, limit: int = 50) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    spans: list[tuple[int, int]] = []
+    for m in _URL_RE.finditer(text):
+        u = m.group(0).rstrip(".,;:!?")
+        spans.append(m.span())
+        if u.lower() not in seen:
+            seen.add(u.lower())
+            found.append(u)
+    for m in _BARE_RE.finditer(text):
+        if any(s <= m.start() < e for s, e in spans):
+            continue
+        host = m.group(1)
+        ext = _extract(host)
+        if not ext.suffix or not ext.domain:
+            continue
+        # Skip things like "e.g" or "file.txt": require a real suffix and a path or a known-ish TLD length
+        u = (host + (m.group(2) or "")).rstrip(".,;:!?")
+        if u.lower() not in seen:
+            seen.add(u.lower())
+            found.append(u)
+        if len(found) >= limit:
+            break
+    return found[:limit]
+
+
+def levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if abs(len(a) - len(b)) > 2:
+        return 3
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def deconfuse(label: str) -> str:
+    s = label.lower()
+    for src, dst in data.HOMOGLYPHS:
+        s = s.replace(src, dst)
+    return s
+
+
+def _scripts(s: str) -> set[str]:
+    out = set()
+    for ch in s:
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            out.add(name.split(" ")[0] if name else "UNKNOWN")
+    return out
+
+
+def registered_domain(host: str) -> str:
+    ext = _extract(host)
+    return ".".join(p for p in (ext.domain, ext.suffix) if p).lower()
+
+
+def impersonated_brand(host: str) -> str | None:
+    """Return the brand this host pretends to be, if it isn't that brand's real domain."""
+    host = host.lower().rstrip(".")
+    reg = registered_domain(host)
+    ext = _extract(host)
+    sld = ext.domain
+    labels = [l for l in host.split(".") if l]
+    for brand, official in data.BRANDS.items():
+        if reg in official:
+            return None  # it IS an official domain
+    for brand, official in data.BRANDS.items():
+        exact_only = brand in data.EXACT_ONLY_BRANDS
+        cand = deconfuse(sld)
+        stripped = cand.replace("-", "")
+        if cand == brand or stripped == brand or brand in cand.split("-"):
+            return brand  # exact, or a whole hyphenated word: sbi-kyc-update
+        if not exact_only:
+            if brand in stripped and len(brand) >= 4:
+                return brand  # e.g. paypal-secure-login
+            if len(brand) >= 5 and levenshtein(stripped, brand) == 1:
+                return brand  # e.g. paypai, amazn
+        # brand used as a subdomain of someone else's domain: paypal.com.evil.xyz
+        sub_labels = labels[: max(0, len(labels) - len(reg.split(".")))]
+        if brand in sub_labels or any(o.split(".")[0] == l for o in official for l in sub_labels):
+            return brand
+    return None
+
+
+# ---------------------------------------------------------------- URL analysis
+def analyse_url(raw: str) -> tuple[UrlFinding, list[Signal]]:
+    u = raw if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", raw) else "http://" + raw
+    parts = urlsplit(u)
+    scheme = parts.scheme.lower()
+    netloc = parts.netloc
+    host = (parts.hostname or "").lower()
+    sigs: list[Signal] = []
+    flags: list[str] = []
+
+    def add(id_, sev, title, expl, flag):
+        sigs.append(Signal(id_, sev, title, expl, raw))
+        flags.append(flag)
+
+    if "@" in netloc:
+        add("url_userinfo", "high", "Link hides its real destination",
+            "Everything before the '@' in this link is ignored by your browser. It's a trick to make the link look like a trusted site.",
+            "hidden destination")
+
+    is_ip = False
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+        is_ip = True
+    except ValueError:
+        pass
+    if is_ip:
+        add("url_ip", "high", "Link points to a bare IP address",
+            "Real companies use their own domain name, not a raw number like 192.0.2.10.", "raw IP address")
+
+    try:
+        ascii_host = host.encode("idna").decode() if host else host
+    except UnicodeError:
+        ascii_host = host
+    if "xn--" in ascii_host or any(ord(c) > 127 for c in host):
+        display = host
+        if "xn--" in host:
+            try:
+                display = host.encode().decode("idna")
+            except UnicodeError:
+                pass
+        scripts = _scripts(display.replace(".", ""))
+        sev = "high" if len(scripts) > 1 or impersonated_brand(deconfuse_unicode(display)) else "medium"
+        add("url_idn", sev, "Link uses look-alike foreign characters",
+            "This web address contains non-English letters that can look identical to normal ones (e.g. Cyrillic 'а' vs Latin 'a').",
+            "look-alike characters")
+
+    reg = registered_domain(host) if not is_ip else host
+    if not is_ip and host:
+        brand = impersonated_brand(host) or impersonated_brand(deconfuse_unicode(host))
+        if brand:
+            official = ", ".join(sorted(data.BRANDS[brand])[:2])
+            add("url_impersonation", "high", f"Fake {label(brand)} link",
+                f"This link mentions {label(brand)} but goes to '{reg}', which is not theirs. The real site is {official}.",
+                f"impersonates {brand}")
+
+        tld = host.rsplit(".", 1)[-1]
+        if tld in data.RISKY_TLDS:
+            add("url_risky_tld", "medium", f"Unusual web address ending (.{tld})",
+                f"Addresses ending in .{tld} are cheap and very common in scams. Legitimate banks and stores rarely use them.",
+                f".{tld} domain")
+        if reg in data.URL_SHORTENERS:
+            add("url_shortener", "medium", "Shortened link hides where it goes",
+                "Link shorteners hide the real destination. Scammers use them to disguise fake sites.", "shortened link")
+        if any(host == s or host.endswith("." + s) for s in data.ABUSED_HOSTING_SUFFIXES):
+            add("url_free_hosting", "medium", "Hosted on a free website service",
+                "Anyone can make a page on this service in minutes. Real companies don't host their login pages there.",
+                "free hosting")
+        if host.count(".") >= 4:
+            add("url_deep_subdomains", "low", "Very long, layered web address",
+                "Long chains of words before the real domain are used to push the true site name out of view.",
+                "many subdomains")
+
+    path = (parts.path or "").lower()
+    if path.endswith(data.DANGEROUS_EXTENSIONS):
+        ext = path.rsplit(".", 1)[-1]
+        add("url_download", "high", f"Link downloads an app or program (.{ext})",
+            "Installing apps from links in messages is how phones and PCs get taken over. Only install apps from the official app store.",
+            "downloads a file")
+
+    bait = [w for w in data.URL_BAIT_WORDS if w in (host + path)]
+    if bait and (sigs or scheme == "http"):
+        add("url_bait_words", "low", "Link asks you to log in or verify",
+            f"The link contains words like '{bait[0]}', typical of fake sign-in pages.", "login bait")
+
+    if scheme == "http" and raw.lower().startswith("http://") and bait:
+        add("url_no_tls", "medium", "Login link without encryption (http)",
+            "A page asking for details over plain http:// isn't encrypted. No real bank does this.", "no HTTPS")
+
+    return UrlFinding(url=raw, host=host, registered_domain=reg, flags=flags), sigs
+
+
+_CONFUSABLE_UNICODE = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j",
+    "ԁ": "d", "ɡ": "g", "ⅼ": "l", "ｏ": "o", "ӏ": "l", "ѕ": "s", "ԛ": "q", "ԝ": "w", "ɑ": "a",
+})
+
+
+def deconfuse_unicode(s: str) -> str:
+    return unicodedata.normalize("NFKC", s).translate(_CONFUSABLE_UNICODE)
+
+
+# ---------------------------------------------------------------- text analysis
+TEXT_RULES: list[tuple[str, str, str, str, re.Pattern]] = [
+    ("txt_credentials", "high", "Asks for your OTP, PIN or password",
+     "No bank, app or government office will ever ask you to share an OTP, PIN, CVV or password by message or call.",
+     re.compile(r"\b(otp|one[- ]time (pass(word|code)|code)|cvv|upi pin|atm pin|\bpin\b|password|passcode|verification code|login details|security code)\b", re.I)),
+    ("txt_threat", "medium", "Threatens you with a penalty",
+     "Scammers scare you (account blocked, police, power cut) so you act before thinking.",
+     re.compile(r"(account|card|sim|number|service)s?\s+(will\s+be\s+|has\s+been\s+|is\s+)?(suspend|block|lock|clos|deactivat|terminat|disconnect)\w*"
+                r"|legal action|arrest(ed)?|warrant|police case|fir (has been )?(filed|registered)|penalty|electricity (will be |connection )?(cut|disconnect)", re.I)),
+    ("txt_urgency", "medium", "Pressures you to act fast",
+     "Short deadlines ('within 24 hours', 'today only') are designed to stop you from checking.",
+     re.compile(r"\b(urgent(ly)?|immediately|act now|right away|asap|last chance|final (notice|warning|reminder)|within \d+\s*(hours?|hrs?|minutes?|mins?)|expires? (today|tonight|soon)|today only)\b", re.I)),
+    ("txt_prize", "medium", "Promises a prize, refund or free money",
+     "Unexpected winnings, refunds or cashback that need you to act are a classic hook.",
+     re.compile(r"\b(you('ve| have)? won|winner|lottery|jackpot|lucky draw|prize|claim your|cash ?back|reward points?|free gift|refund (of|is) (pending|approved))\b", re.I)),
+    ("txt_payment", "high", "Asks for an unusual payment",
+     "Gift cards, crypto, or a 'fee' to receive money are payment methods scammers prefer because they can't be reversed.",
+     re.compile(r"\b(gift ?cards?|itunes card|google play card|bitcoin|btc|usdt|crypto(currency)?|wire transfer|western union|processing fee|registration fee|customs (fee|duty|charge)|pay .{0,30}to (receive|claim|release|unlock))\b", re.I)),
+    ("txt_kyc", "medium", "Asks you to 'update KYC' or ID details",
+     "Fake 'KYC update' and PAN/Aadhaar messages are among the most common banking scams.",
+     re.compile(r"\b(kyc|pan card|aadhaar|aadhar|update your (details|pan|kyc|account)|re-?verify)\b", re.I)),
+    ("txt_remote", "high", "Asks you to install a remote-control app",
+     "Apps like AnyDesk or TeamViewer give a stranger full control of your phone or computer.",
+     re.compile(r"\b(" + "|".join(data.REMOTE_ACCESS_APPS) + r")\b", re.I)),
+    ("txt_job", "medium", "Too-good-to-be-true job or task offer",
+     "'Earn daily from home by liking videos' offers usually end with you paying a 'deposit' you never get back.",
+     re.compile(r"\b(work from home|part[- ]?time job|daily (income|earning|salary)|earn (rs\.?|₹|\$)\s?\d+|like (videos|youtube)|simple tasks?|telegram task)\b", re.I)),
+    ("txt_secrecy", "medium", "Tells you to keep it secret",
+     "Being told not to tell family or the bank is a strong scam sign: they don't want anyone to warn you.",
+     re.compile(r"\b((don'?t|do not|never) (tell|inform) (anyone|anybody|your (family|bank|parents))|keep (this|it) (confidential|secret)|(don'?t|do not) (share|discuss) (this|with))\b", re.I)),
+    ("txt_digital_arrest", "high", "'Digital arrest' or fake officer",
+     "Police, CBI, customs or courts never 'arrest' anyone over a video call or ask for money to clear your name.",
+     re.compile(r"\b(digital arrest|cbi officer|customs officer|narcotics|money laundering case|your (parcel|package) (contains|had) (drugs|illegal))\b", re.I)),
+    ("txt_delivery", "low", "Delivery problem message",
+     "Fake 'your parcel is held' messages lead to small payment pages that steal card details.",
+     re.compile(r"\b(parcel|package|shipment|delivery)\b.{0,40}\b(held|pending|failed|unsuccessful|on hold|redeliver|reschedule|address (is )?incomplete)\b", re.I)),
+    ("txt_generic_greeting", "low", "Generic greeting",
+     "Real companies usually use your name. 'Dear customer' is common in mass scam messages.",
+     re.compile(r"\bdear (customer|user|client|valued|account holder|sir/madam|beneficiary)\b", re.I)),
+]
+
+
+def analyse_text(text: str) -> list[Signal]:
+    sigs = []
+    for id_, sev, title, expl, rx in TEXT_RULES:
+        m = rx.search(text)
+        if m:
+            sigs.append(Signal(id_, sev, title, expl, m.group(0)[:80]))
+    return sigs
+
+
+# ---------------------------------------------------------------- email analysis
+_HEADER_HINT = re.compile(r"^(received|from|return-path|authentication-results|message-id|reply-to|subject|dkim-signature):", re.I | re.M)
+
+
+def looks_like_raw_email(text: str) -> bool:
+    head = text[:5000]
+    return len(set(m.group(1).lower() for m in _HEADER_HINT.finditer(head))) >= 3
+
+
+def _domain_of(addr: str) -> str:
+    _, email_addr = parseaddr(addr or "")
+    return registered_domain(email_addr.rsplit("@", 1)[-1]) if "@" in email_addr else ""
+
+
+def analyse_email(raw: str) -> tuple[list[Signal], str]:
+    msg = Parser(policy=policy.default).parsestr(raw)
+    sigs: list[Signal] = []
+
+    from_hdr = str(msg.get("From", ""))
+    display, from_addr = parseaddr(from_hdr)
+    from_dom = _domain_of(from_hdr)
+
+    auth = " ".join(str(h) for h in msg.get_all("Authentication-Results", []) or []).lower()
+    for mech in ("spf", "dkim", "dmarc"):
+        m = re.search(rf"\b{mech}=(fail|softfail|permerror|none)\b", auth)
+        if m:
+            sev = "high" if mech == "dmarc" or m.group(1) == "fail" else "medium"
+            sigs.append(Signal(f"email_{mech}_{m.group(1)}", sev,
+                               f"Sender check failed ({mech.upper()}={m.group(1)})",
+                               f"The receiving mail server could not confirm this email really came from {from_dom or 'the claimed sender'}. Forged senders fail this check.",
+                               f"{mech}={m.group(1)}"))
+
+    reply_dom = _domain_of(str(msg.get("Reply-To", "")))
+    if reply_dom and from_dom and reply_dom != from_dom:
+        sigs.append(Signal("email_replyto_mismatch", "medium", "Replies go to a different address",
+                           f"The email says it's from {from_dom}, but your reply would go to {reply_dom}.",
+                           f"Reply-To: {reply_dom}"))
+
+    rp_dom = _domain_of(str(msg.get("Return-Path", "")))
+    if rp_dom and from_dom and rp_dom != from_dom and not sigs:
+        sigs.append(Signal("email_returnpath_mismatch", "low", "Sent through a different domain",
+                           f"The technical sender ({rp_dom}) differs from the visible one ({from_dom}). Often harmless (newsletters), but worth noting.",
+                           f"Return-Path: {rp_dom}"))
+
+    if from_dom:
+        brand = impersonated_brand(from_dom)
+        if brand:
+            sigs.append(Signal("email_sender_lookalike", "high", f"Sender address imitates {label(brand)}",
+                               f"The sender's domain '{from_dom}' is made to look like {label(brand)}, but it isn't theirs.", from_addr))
+    disp = deconfuse(re.sub(r"[^a-z0-9]", "", display.lower()))
+    for brand, official in data.BRANDS.items():
+        if brand in disp and from_dom and from_dom not in official:
+            sev = "high" if from_dom in data.FREEMAIL else "medium"
+            sigs.append(Signal("email_display_spoof", sev, f"Name says {label(brand)}, address doesn't",
+                               f"It shows the name '{display}' but was sent from {from_addr}. {label(brand)} sends from {', '.join(sorted(official)[:2])}.",
+                               from_hdr[:120]))
+            break
+
+    body_parts = []
+    for part in msg.walk() if msg.is_multipart() else [msg]:
+        ctype = part.get_content_type()
+        if ctype in ("text/plain", "text/html"):
+            try:
+                content = part.get_content()
+            except (LookupError, ValueError):
+                continue
+            if ctype == "text/html":
+                hrefs = re.findall(r"""href\s*=\s*["']([^"']+)""", content, re.I)
+                content = re.sub(r"<[^>]+>", " ", content) + "\n" + "\n".join(hrefs)
+            body_parts.append(content)
+        fn = part.get_filename()
+        if fn and fn.lower().endswith(data.DANGEROUS_EXTENSIONS + (".html", ".htm", ".svg")):
+            sigs.append(Signal("email_risky_attachment", "high", "Risky attachment",
+                               f"The attachment '{fn}' can run code or open a fake login page when opened.", fn))
+    body = str(msg.get("Subject", "")) + "\n" + "\n".join(body_parts)
+    return sigs, body
+
+
+# ---------------------------------------------------------------- verdict
+def _advice(verdict: str, ids: set[str]) -> list[str]:
+    out: list[str] = []
+    if verdict == "no_red_flags":
+        out.append("We didn't find common scam signs, but no tool can be 100% sure. If it asks for money or codes, check with the sender through a number or app you already trust.")
+        return out
+    out.append("Don't click the links, call numbers, or reply to this message.")
+    if ids & {"txt_credentials"}:
+        out.append("Never share an OTP, PIN, CVV or password with anyone, even if they say they're from your bank.")
+    if ids & {"txt_payment", "txt_job", "txt_prize"}:
+        out.append("Don't pay any 'fee' to receive money, a prize or a job. Real ones never ask for this.")
+    if ids & {"txt_remote", "url_download"}:
+        out.append("Don't install any app they suggest. If you already did, uninstall it and disconnect from the internet.")
+    if any(i.startswith("url_impersonation") or i.startswith("email_") for i in ids):
+        out.append("To check your account, open the official app or type the company's website yourself.")
+    if "txt_digital_arrest" in ids:
+        out.append("Hang up. Police and courts don't do video-call arrests. In India report it at cybercrime.gov.in or call 1930.")
+    out.append("If you already shared details or paid: call your bank right away to block the card/account, then report it (India: 1930 / cybercrime.gov.in).")
+    return out
+
+
+def analyse(text: str) -> Result:
+    text = text.replace("\x00", "")
+    signals: list[Signal] = []
+    kind = "message"
+    body = text
+    if looks_like_raw_email(text):
+        kind = "email"
+        email_sigs, body = analyse_email(text)
+        signals.extend(email_sigs)
+
+    clean = refang(body)
+    signals.extend(analyse_text(clean))
+
+    url_findings: list[UrlFinding] = []
+    for u in extract_urls(clean):
+        uf, us = analyse_url(u)
+        url_findings.append(uf)
+        signals.extend(us)
+
+    # De-duplicate by signal id, keeping the most severe instance.
+    order = {"high": 0, "medium": 1, "low": 2}
+    best: dict[str, Signal] = {}
+    for s in signals:
+        if s.id not in best or order[s.severity] < order[best[s.id].severity]:
+            best[s.id] = s
+    signals = sorted(best.values(), key=lambda s: order[s.severity])
+
+    score = sum(WEIGHT[s.severity] for s in signals)
+    ids = set(best)
+    # Classic combos that are almost always scams.
+    if "txt_credentials" in ids and ({"txt_urgency", "txt_threat", "txt_kyc"} & ids):
+        score += 20
+    if url_findings and ({"txt_threat", "txt_urgency"} & ids) and any(f.flags for f in url_findings):
+        score += 10
+    score = min(score, 100)
+
+    if score >= 60:
+        verdict, headline = "likely_scam", "This looks like a scam"
+    elif score >= 25:
+        verdict, headline = "suspicious", "Be careful: this is suspicious"
+    else:
+        verdict, headline = "no_red_flags", "No obvious scam signs found"
+
+    n_high = sum(1 for s in signals if s.severity == "high")
+    if signals:
+        summary = f"We found {len(signals)} warning sign{'s' if len(signals) != 1 else ''}" + (
+            f", {n_high} of them serious." if n_high else ".")
+    else:
+        summary = "Nothing in this message matched known scam patterns."
+
+    return Result(verdict, score, headline, summary, signals, url_findings, _advice(verdict, ids), kind)

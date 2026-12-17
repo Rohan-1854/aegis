@@ -1,0 +1,43 @@
+"""Application settings, loaded from environment variables (prefix AEGIS_).
+
+Secrets are never hard-coded: in production they come from the environment,
+which is populated from a secrets manager (HashiCorp Vault / cloud KMS).
+"""
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", extra="ignore")
+
+    env: str = "development"  # development | production
+    database_url: str = "sqlite:///./aegis-dev.db"
+
+    # WebAuthn relying party. rp_id must be the site's registrable domain.
+    rp_id: str = "localhost"
+    rp_name: str = "Aegis"
+    # Origins allowed to call the API and to perform WebAuthn ceremonies.
+    allowed_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3000"])
+
+    session_ttl_minutes: int = 60 * 12
+    session_idle_minutes: int = 60
+    cookie_name: str = "aegis_session"
+
+    # Rate limits (requests per window, per client key)
+    rate_limit_auth: int = 10
+    rate_limit_scan: int = 30
+    rate_limit_window_seconds: int = 60
+
+    # Max size of a pasted message/email for Scam Check (bytes)
+    scamcheck_max_input: int = 100_000
+
+    @property
+    def is_production(self) -> bool:
+        return self.env == "production"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

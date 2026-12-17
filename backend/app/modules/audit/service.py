@@ -1,0 +1,76 @@
+"""Tamper-evident audit log.
+
+Each event stores sha256(prev_hash + canonical event). Changing or deleting
+any past row breaks the chain, which verify_chain() detects.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+
+from fastapi import Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.db import AuditEvent, utcnow
+from app.core.security import client_ip
+
+GENESIS = "0" * 64
+# Serialises appends within a process. In Postgres, also take
+# pg_advisory_xact_lock() inside the transaction so multiple workers can't fork the chain.
+_chain_lock = threading.Lock()
+
+
+def _digest(prev_hash: str, payload: dict) -> str:
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256((prev_hash + canonical).encode()).hexdigest()
+
+
+def _payload(e: AuditEvent) -> dict:
+    return {
+        "user_id": e.user_id,
+        "action": e.action,
+        "outcome": e.outcome,
+        "ip": e.ip,
+        "user_agent": e.user_agent,
+        "details": e.details,
+        "created_at": e.created_at.replace(tzinfo=None).isoformat(),
+    }
+
+
+def record(
+    db: Session,
+    action: str,
+    outcome: str,
+    request: Request | None = None,
+    user_id: str | None = None,
+    details: dict | None = None,
+) -> AuditEvent:
+    with _chain_lock:
+        last = db.scalar(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1))
+        prev = last.row_hash if last else GENESIS
+        event = AuditEvent(
+            user_id=user_id,
+            action=action,
+            outcome=outcome,
+            ip=client_ip(request) if request else None,
+            user_agent=((request.headers.get("user-agent") or "")[:256]) if request else None,
+            details=details,
+            created_at=utcnow(),
+            prev_hash=prev,
+        )
+        event.row_hash = _digest(prev, _payload(event))
+        db.add(event)
+        db.commit()
+        return event
+
+
+def verify_chain(db: Session) -> tuple[bool, int | None]:
+    """Returns (ok, first_bad_id)."""
+    prev = GENESIS
+    for e in db.scalars(select(AuditEvent).order_by(AuditEvent.id)):
+        if e.prev_hash != prev or _digest(prev, _payload(e)) != e.row_hash:
+            return False, e.id
+        prev = e.row_hash
+    return True, None

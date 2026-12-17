@@ -1,0 +1,22 @@
+import os
+import tempfile
+
+import pytest
+
+_tmp = tempfile.mkdtemp()
+os.environ["AEGIS_DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["AEGIS_ALLOWED_ORIGINS"] = '["http://localhost:3000"]'
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.core.security import limiter  # noqa: E402
+from app.main import app  # noqa: E402
+
+ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+@pytest.fixture
+def client():
+    limiter.reset()
+    with TestClient(app) as c:
+        yield c

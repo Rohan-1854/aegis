@@ -1,0 +1,53 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+from app.core.config import get_settings
+from app.core.db import init_db
+from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
+from app.modules.audit.routes import router as audit_router
+from app.modules.auth.routes import router as auth_router
+from app.modules.scamcheck.routes import router as scamcheck_router
+
+settings = get_settings()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()  # dev convenience; production uses Alembic migrations
+    yield
+
+
+app = FastAPI(
+    title="Aegis API",
+    version="0.1.0",
+    lifespan=lifespan,
+    # Don't publish interactive docs in production.
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None,
+    openapi_url=None if settings.is_production else "/openapi.json",
+)
+
+# Order: last added runs first.
+app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(OriginCheckMiddleware)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.allowed_origins,
+    allow_credentials=True,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+if settings.is_production:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[settings.rp_id, f"api.{settings.rp_id}"])
+
+app.include_router(auth_router)
+app.include_router(scamcheck_router)
+app.include_router(audit_router)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
