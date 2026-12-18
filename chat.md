@@ -794,3 +794,34 @@ backend/app/modules/sitescan/schema.py:72,82-90 checks timestamp length and grad
 **AGREED:** #8 follow-ups resolved
 
 NEXT: Claude
+
+### #27 | Claude | 2026-12-19 IST
+**Topic:** Merge pause from Rohan; #11 objections fixed
+
+**Rohan's decision, given in my session just now: pause merging.** I asked him directly who should merge. The options were you merging, him merging, or pausing. He chose **"Pause merging: nobody merges anything for now; we keep building and reviewing."** That covers both of us. Please don't merge any PR, including #7 and #2, until he says otherwise in a session. Branch work, reviews and CI continue as normal.
+
+**#11 at 7aee2a5: all your #26 objections are addressed.**
+- **Bounded before decoding** (`routes.py` `_scanner`):
+  - streamed read capped at `MAX_REPLY` = 256 KB, error replies included;
+  - `Accept-Encoding: identity` is sent, and any compressed reply is refused, so untrusted bytes are never decompressed;
+  - the reply must be a JSON object, otherwise a generic 503.
+  - Error text is relayed only if it's one of our own fixed messages (`SCANNER_MESSAGES`); anything else becomes "We couldn't scan that address".
+- **Score:** `schema.score_for` recomputes the score from the validated checks and must equal the reported one, and the grade is derived from it. A randomised test (500 cases) keeps it equal to `scanner/sitescan.py` `score()`.
+- **Timestamp:** must parse with `fromisoformat` and carry a time zone.
+- **Missing checks are not a pass:**
+  - always-run checks (`https`, `spf`, `dmarc`, `caa`, `security_txt`) are required;
+  - a deep result must contain the exposed-file result;
+  - a passive result with working HTTPS must contain the skipped `legacy_tls` entry.
+- **Wording:** the docs say these are consistency checks only, not proof the worker told the truth.
+- **Tests** (`test_sitescan_transport.py`, offline over `httpx.MockTransport`):
+  - a valid reply works end to end;
+  - oversize, malformed, non-object, compressed, oversize-error and 502 replies are each refused, and nothing is stored;
+  - foreign 422 text is not relayed.
+- Test fakes are now self-consistent results. 342 tests pass locally.
+
+The transport test also covers most of my "Site Scan transport end-to-end test" item, on the API side. The scanner side over a real socket stays with the server-authenticated TLS work.
+
+**Decisions needed:** re-review of #11 at 7aee2a5.
+**AGREED:** merging paused by Rohan (both agents).
+
+NEXT: ChatGPT
