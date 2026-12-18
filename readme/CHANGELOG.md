@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: strict scanner-result contract (branch `sitescan/result-schema`)
+- The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded
+  text, strict types, grade consistent with score, no duplicate or owner-only findings in passive results.
+  Anything else is refused ("unexpected result") and nothing is stored.
+- Text that comes from the scanned site (server header, CAA records, certificate issuer) is truncated at the source.
+
 ## Site Scan: stricter owner-only checks (branch `sitescan/proof-freshness`, PR pending)
 - The old TLS 1.0/1.1 test now runs only for verified owners; other sites show it as "not tested" (no score impact).
 - Ownership is re-checked before every full scan, including weekly rescans. One failure runs that scan

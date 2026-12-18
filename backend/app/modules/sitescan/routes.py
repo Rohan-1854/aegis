@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.audit.service import record
+from app.modules.sitescan import schema
 from app.modules.sitescan.hosts import normalize_host
 from app.modules.sitescan.models import Site, SiteScan
 
@@ -194,28 +195,14 @@ def _still_owned(db: Session, s: Site) -> bool:
     return False
 
 
-def _has_owner_only_findings(checks: list) -> bool:
-    """Exposed-file results and a real legacy-TLS verdict exist only in deep scans; a passive
-    result carrying them is malformed (or forged) and must not be stored."""
-    for c in checks:
-        cid = c.get("id") if isinstance(c, dict) else None
-        if not isinstance(cid, str):
-            return True
-        if cid == "exposed" or cid.startswith("exposed:") or (cid == "legacy_tls" and c.get("status") != "info"):
-            return True
-    return False
-
-
 def perform_scan(db: Session, s: Site) -> SiteScan:
     """Run a scan for a site, store it, prune history, and alert on regressions."""
     deep = _still_owned(db, s)
     prev = _latest(db, s.id, deep=deep)  # compare like with like: passive vs deep coverage
-    result = _scanner("/site-scan", {"host": s.host, "deep": deep}, 90)
-    if (result.get("host") != s.host or not isinstance(result.get("checks"), list)
-            or result.get("deep") is not deep or result.get("coverage") != ("deep" if deep else "passive")
-            or (not deep and _has_owner_only_findings(result["checks"]))):
+    parsed = schema.parse(_scanner("/site-scan", {"host": s.host, "deep": deep}, 90), s.host, deep)
+    if parsed is None:  # strict contract: nothing outside it is stored or shown (schema.py)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan returned an unexpected result")
-    scan = SiteScan(site_id=s.id, score=int(result["score"]), grade=str(result["grade"])[:2], deep=deep, result=result)
+    scan = SiteScan(site_id=s.id, score=parsed.score, grade=parsed.grade, deep=deep, result=parsed.model_dump(mode="json"))
     db.add(scan)
     db.commit()
     old = db.scalars(select(SiteScan).where(SiteScan.site_id == s.id).order_by(SiteScan.created_at.desc()).offset(KEEP_SCANS)).all()

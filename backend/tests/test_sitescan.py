@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app.modules.sitescan import routes as site_routes
+from app.modules.sitescan import schema as site_schema
 from app.modules.sitescan.hosts import normalize_host
 from scanner import sitescan
 from scanner.netguard import BlockedRequest, FetchResult, Hop, TLSInfo
@@ -172,12 +173,17 @@ def test_verify_by_dns_or_file():
 
 
 # ------------------------------------------------------------------ API
+FAIL_IDS = ("dmarc", "hsts", "spf", "dkim")  # real ids, so fakes pass the strict result schema
+
+
 def fake_result(host, deep, score=72, grade="C", fails=("No DMARC policy",)):
-    checks = [{"id": f"f{i}", "category": "email", "status": "fail", "severity": "high", "title": t, "detail": "", "fix": None}
-              for i, t in enumerate(fails)]
+    checks = [{"id": "https", "category": "https", "status": "pass", "severity": "high", "title": "HTTPS works",
+               "detail": "", "fix": None}]
+    checks += [{"id": FAIL_IDS[i], "category": site_schema.CHECK_IDS[FAIL_IDS[i]], "status": "fail", "severity": "high",
+                "title": t, "detail": "", "fix": None} for i, t in enumerate(fails)]
     return {"host": host, "domain": host, "deep": deep, "coverage": "deep" if deep else "passive",
             "score": score, "grade": grade, "checks": checks,
-            "categories": {}, "scanned_at": "x"}
+            "categories": dict(site_schema.CATEGORIES), "scanned_at": NOW.isoformat()}
 
 
 @pytest.fixture
@@ -426,9 +432,9 @@ def test_failure_counter_is_atomic(client, monkeypatch):
 
 
 @pytest.mark.parametrize("check", [
-    {"id": "exposed:/.env", "category": "exposure", "status": "fail", "severity": "high", "title": "Exposed: /.env"},
-    {"id": "exposed", "category": "exposure", "status": "pass", "severity": "high", "title": "No files exposed"},
-    {"id": "legacy_tls", "category": "https", "status": "warn", "severity": "low", "title": "Old TLS"},
+    {"id": "exposed:/.env", "category": "exposure", "status": "fail", "severity": "high", "title": "Exposed: /.env", "detail": "x", "fix": None},
+    {"id": "exposed", "category": "exposure", "status": "pass", "severity": "high", "title": "No files exposed", "detail": "x", "fix": None},
+    {"id": "legacy_tls", "category": "https", "status": "warn", "severity": "low", "title": "Old TLS", "detail": "x", "fix": None},
     {"category": "https", "status": "pass"},
 ])
 def test_passive_result_with_owner_only_findings_is_rejected(client, monkeypatch, check):

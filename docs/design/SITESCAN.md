@@ -58,3 +58,16 @@ security" part (40 points). The total is normalised back to 100.
 
 - Scheduled weekly rescans and alerts on grade drops (with the Alerts module, Phase 4).
 - Certificate Transparency watch for look-alike domains.
+
+## Scanner result contract
+The API treats the scanner as untrusted (it parses the internet). `backend/app/modules/sitescan/schema.py`
+accepts a result only if it matches exactly:
+- top-level fields `host, domain, deep, coverage, score, grade, scanned_at, categories, checks`, nothing else;
+  host and mode must match the request;
+- every check has a known id with its fixed category (exposure ids only for the fixed probe paths), a known
+  status and severity, and bounded text (title ≤ 200, detail ≤ 1000, fix ≤ 300 characters);
+- strict types (no `true` for a number), score 0–100, grade derived from the score, 1–64 unique checks;
+- passive results carry no owner-only findings.
+
+Anything else is refused with "unexpected result" and nothing is stored. Tests keep the contract in sync
+with the scanner source (`tests/test_sitescan_schema.py`).
