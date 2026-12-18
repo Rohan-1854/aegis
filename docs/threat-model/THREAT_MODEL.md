@@ -104,13 +104,13 @@ flowchart LR
 
 ## Phase 3–4 refresh (v0.2)
 
-Status: **implemented** (in `main`), **on branch** (code on a pushed branch, not merged; no PR yet), **proposed**
+Status: **implemented** (in `main`), **on branch** (code on a pushed branch or open PR, not merged), **proposed**
 (agreed design, no code yet) or **accepted risk**. Evidence is kept separate from the control.
 
 | STRIDE | Threat | Control | Status | Evidence |
 |---|---|---|---|---|
 | Spoofing | Ownership proof goes stale when a domain changes hands, so deep checks keep running for the new owner | Fresh proof before every deep scan; only an exact `dns`/`file` answer counts. Absent proof: 1st → passive, 2 in a row → un-verify + generic alert. Unavailable check (scanner down, malformed reply): passive, audited as `site.verify_unavailable`, counter untouched | on branch (`sitescan/proof-freshness`) | `backend/tests/test_sitescan.py::test_deep_scan_needs_fresh_proof` |
-| Elevation / abuse | Passive mode offers a TLS 1.0/1.1-only handshake, which no normal browser does (RFC 8996) | Legacy TLS test only for verified owners; shown as "not tested" otherwise | on branch (`sitescan/proof-freshness`) | `test_passive_scan_never_offers_legacy_tls` |
+| Elevation / abuse | Passive mode offers a TLS 1.0/1.1-only handshake, which no normal browser does (RFC 8996) | Legacy TLS test only for verified owners; shown as "not tested" otherwise | on branch (`ci/semgrep-triage`, PR #7; also in #1) | `test_passive_scan_never_offers_legacy_tls` |
 | Spoofing | A substituted scanner or notifier on the internal network receives the shared token or plaintext alerts, or fabricates results | Server-authenticated TLS with a pinned internal trust root and hostname check, a distinct bearer token per service, fail-closed config | proposed (Topic 2 B, Topic 3) | — (today: plain HTTP + token, `infra/docker-compose.yml:37`) |
 | Tampering | Compromised scanner returns crafted results that are stored as-is | Strict bounded schema for scanner responses, unknown fields rejected | proposed (Site Scan: Claude; Code Guard: merge gate) | — (today: only `host` and `checks` type checked, `sitescan/routes.py`) |
 | Tampering | DNS answers trusted without DNSSEC validation | Answers come over HTTPS from the DoH resolver (Cloudflare), which we trust | accepted risk | `backend/scanner/sitescan.py:47-48` |
@@ -122,10 +122,13 @@ Status: **implemented** (in `main`), **on branch** (code on a pushed branch, not
 | DoS | Notification flooding of a user | Dedup windows plus per-user rate of external sends | proposed (dedup implemented) | `alerts/service.py:143-149` |
 | DoS | Alerts silently stop (provider down, channel disabled) | Dead-letter visibility for operators without message bodies; user sees channel state | proposed | — |
 | DoS | Request floods exhaust API workers | Ingress concurrency ceiling in front of the API | proposed | — |
-| DoS | Redis outage | Fail closed only on limiter-protected routes, minus an explicit allow-list (incl. vault keys, sign-out, emergency deny, recovery cancellation) | proposed (Topic 2 C) | — |
+| DoS | Redis outage | Fail closed only on limiter-protected routes, minus an explicit allow-list (incl. vault keys, sign-out, emergency deny, recovery cancellation) | on branch (`core/shared-limiter`, PR #8) | `backend/tests/test_limits.py::test_outage_policy`, `::test_connection_refusal` |
+| Spoofing | Client forges `X-Forwarded-For` to get a fresh rate-limit bucket per request | Proxy headers not trusted (`--no-proxy-headers`); limits keyed on the TCP peer, IPv6 by /64, and on the account after sign-in | on branch (`core/shared-limiter`, PR #8) | `test_limits.py::test_ip_and_account_limits` |
+| DoS | Behind the web container every client shares one rate-limit bucket, so one abuser locks everyone out | Release gate: dedicated ingress that overwrites (never appends) the client-address header from its own peer; API trusts only that ingress's fixed address; API port reachable only through it; web→API server calls keyed separately | proposed, release gate (ChatGPT) | — |
+| DoS | Limiter Redis fills up (many /64s at high rate) | `maxmemory` + `noeviction`: writes fail and limited routes fail closed (503), never silently unlimited; keys expire after one window and denied hits aren't stored; bounded by the ingress concurrency ceiling | accepted risk once PR #8 merges | `infra/redis-limiter.sh` (PR #8) |
 | Elevation | Code Guard analyses repositories the user doesn't control | Verified control (challenge bound to user, repository id and expiry) before any fetch or analysis | proposed, merge gate (Topic 4) | — |
 
 ## Accepted risks / TODO before public launch
-- Rate limiter is per-process memory → move to Redis.
+- Rate limiter is per-process memory on `main` → shared Redis limiter in PR #8; public rollout also needs the ingress (table above).
 - Dev uses SQLite and `create_all`; production needs Postgres and Alembic migrations.
 - Account recovery is not built yet (lose every passkey = lose the account). Plan: recovery codes and a second passkey nudge (nudge done).
