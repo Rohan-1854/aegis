@@ -2,7 +2,7 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Phase 4: Alerts
+## Phase 4: Alerts (`1616861`)
 - Bell in the menu with an unread count, and an Alerts page.
 - Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);
   choose "urgent only", "important and urgent" or "everything" per destination.
