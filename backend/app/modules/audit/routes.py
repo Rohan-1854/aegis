@@ -21,6 +21,8 @@ FRIENDLY = {
     "vault.item_deleted": "Vault item deleted",
     "vault.passkey_unlock_enabled": "Fingerprint/face unlock turned on for the Vault",
     "vault.passkey_unlock_removed": "Fingerprint/face unlock removed from the Vault",
+    "vault.file_added": "Encrypted file added to the Vault",
+    "vault.file_deleted": "File deleted from the Vault",
 }
 
 

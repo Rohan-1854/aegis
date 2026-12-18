@@ -1,6 +1,7 @@
 /** Item types stored (encrypted) in the vault. The server never sees these shapes. */
+import type { FileMeta } from "@/lib/crypto/files";
 
-export type ItemType = "login" | "note" | "card" | "emergency";
+export type ItemType = "login" | "note" | "card" | "id" | "emergency";
 
 export interface FieldDef {
   key: string;
@@ -38,6 +39,18 @@ export const ITEM_TYPES: Record<ItemType, { label: string; icon: string; fields:
       { key: "notes", label: "Notes", multiline: true },
     ],
   },
+  id: {
+    label: "ID document",
+    icon: "🪪",
+    fields: [
+      { key: "doc_type", label: "Document", placeholder: "Aadhaar, PAN, passport, driving licence…" },
+      { key: "number", label: "Number", secret: true },
+      { key: "name", label: "Name on document" },
+      { key: "issued", label: "Issued on" },
+      { key: "expiry", label: "Valid until" },
+      { key: "notes", label: "Notes", multiline: true },
+    ],
+  },
   emergency: {
     label: "Emergency info",
     icon: "🩺",
@@ -65,4 +78,14 @@ export interface OpenItem {
   updatedAt: string;
   itemKey: CryptoKey;
   value: ItemValue;
+}
+
+/** A decrypted attachment's details (content is fetched and decrypted only on demand). */
+export interface OpenFile {
+  id: string;
+  itemId: string;
+  fileKey: CryptoKey;
+  meta: FileMeta;
+  chunkCount: number;
+  createdAt: string;
 }

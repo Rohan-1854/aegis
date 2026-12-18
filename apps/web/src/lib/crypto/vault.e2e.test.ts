@@ -4,6 +4,7 @@
  * Records every request body and asserts no secret ever appears in one.
  */
 import { describe, expect, it } from "vitest";
+import { openFileContent, openFileMeta, sealFile } from "./files";
 import { createKeys, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithRecoveryKey, type KeysResponse } from "./keyring";
 
 const BASE = process.env.E2E_BASE_URL;
@@ -65,6 +66,33 @@ describe.skipIf(!BASE || !SESSION)("vault end-to-end", () => {
     expect(byTitle.Bank.password).toBe(SECRETS[0]);
     expect(byTitle.Visa.number).toBe(SECRETS[1]);
     expect(list2.find((i) => i.id === ids[0])!.version).toBe(2);
+
+    // Encrypted file attachment: 1.5 MiB (2 chunks) with a known marker inside.
+    const MARKER = "AEGIS-PLAINTEXT-MARKER-7f3c";
+    const content = new Uint8Array(1536 * 1024);
+    for (let i = 0; i < content.length; i += 65536) crypto.getRandomValues(content.subarray(i, i + 65536));
+    content.set(new TextEncoder().encode(MARKER), 1000);
+    const name = "passport-scan-e2e.png";
+    const sealed = await sealFile(vk2, vault.id, ids[1], content.slice(), { name, type: "image/png", size: content.length });
+    await call(`/api/vault/vaults/${vault.id}/items/${ids[1]}/files`, {
+      method: "POST",
+      body: JSON.stringify({ id: sealed.id, enc_key: sealed.enc_key, enc_meta: sealed.enc_meta, chunk_count: sealed.chunks.length,
+        total_bytes: sealed.chunks.reduce((n, c) => n + c.length, 0) }),
+    });
+    for (const [i, c] of sealed.chunks.entries()) {
+      await call(`/api/vault/vaults/${vault.id}/files/${sealed.id}/chunks/${i}`, { method: "PUT", body: c, headers: { "Content-Type": "application/octet-stream" } });
+    }
+    await call(`/api/vault/vaults/${vault.id}/files/${sealed.id}/complete`, { method: "POST" });
+    const [listed] = await call<Parameters<typeof openFileMeta>[2][]>(`/api/vault/vaults/${vault.id}/files`);
+    const { fileKey, meta } = await openFileMeta(vk2, vault.id, listed);
+    expect(meta).toEqual({ name, type: "image/png", size: content.length });
+    const back = await openFileContent(fileKey, vault.id, listed.id, listed.chunk_count, meta, async (i) => {
+      const r = await fetch(`${BASE}/api/vault/vaults/${vault.id}/files/${listed.id}/chunks/${i}`, { headers: { Cookie: `aegis_session=${SESSION}` } });
+      return new Uint8Array(await r.arrayBuffer());
+    });
+    expect(back).toEqual(content);
+    expect(sent.join("\n")).not.toContain(name);
+    console.log(`E2E_FILE=${vault.id}/${listed.id}`);
 
     // The core promise: no secret, and not the recovery key, was ever sent to the server.
     const everything = sent.join("\n");

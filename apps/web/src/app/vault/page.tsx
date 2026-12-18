@@ -11,11 +11,12 @@ import {
   makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
   type KeysResponse, type UnlockedIdentity,
 } from "@/lib/crypto/keyring";
+import { FileTooLargeError, MAX_FILE_BYTES, openFileContent, openFileMeta, sealFile } from "@/lib/crypto/files";
 import { RecoveryKeyFormatError } from "@/lib/crypto/recovery";
 import { friendlyPasskeyError, getPrfAssertion } from "@/lib/passkey";
-import { vaultApi } from "@/lib/vault/api";
+import { vaultApi, type Usage } from "@/lib/vault/api";
 import { takePendingPrf } from "@/lib/vault/handoff";
-import { ITEM_TYPES, type ItemValue, type OpenItem } from "@/lib/vault/items";
+import { ITEM_TYPES, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
 
 const AUTO_LOCK_SECONDS = 15 * 60;
 
@@ -26,7 +27,10 @@ type State =
   | { kind: "loading" }
   | { kind: "setup"; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
-  | { kind: "unlocked"; me: Me; vaultId: string; vaultKey: CryptoKey; items: OpenItem[]; unreadable: number; methods: Method[] };
+  | {
+      kind: "unlocked"; me: Me; vaultId: string; vaultKey: CryptoKey; items: OpenItem[]; files: OpenFile[];
+      usage: Usage | null; unreadable: number; methods: Method[];
+    };
 
 function isItemValue(v: unknown): v is ItemValue {
   const x = v as ItemValue;
@@ -58,8 +62,18 @@ export default function VaultPage() {
         unreadable++; // tampered or corrupted: never shown, never trusted
       }
     }
+    const files: OpenFile[] = [];
+    for (const f of await vaultApi.files(vault.id)) {
+      try {
+        const { fileKey, meta } = await openFileMeta(vaultKey, vault.id, f);
+        files.push({ id: f.id, itemId: f.item_id, fileKey, meta, chunkCount: f.chunk_count, createdAt: f.created_at });
+      } catch {
+        unreadable++;
+      }
+    }
+    const usage = await vaultApi.usage(vault.id).catch(() => null);
     setLockIn(AUTO_LOCK_SECONDS);
-    setState({ kind: "unlocked", me, vaultId: vault.id, vaultKey, items, unreadable, methods });
+    setState({ kind: "unlocked", me, vaultId: vault.id, vaultKey, items, files, usage, unreadable, methods });
   }, []);
 
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
@@ -192,7 +206,44 @@ export default function VaultPage() {
   async function remove(item: OpenItem) {
     if (state.kind !== "unlocked") return;
     await vaultApi.remove(state.vaultId, item.id);
-    setState((s) => (s.kind === "unlocked" ? { ...s, items: s.items.filter((i) => i.id !== item.id) } : s));
+    const usage = await vaultApi.usage(state.vaultId).catch(() => null);
+    setState((s) => (s.kind === "unlocked"
+      ? { ...s, usage, items: s.items.filter((i) => i.id !== item.id), files: s.files.filter((f) => f.itemId !== item.id) }
+      : s));
+  }
+
+  // ---------------------------------------------------------------- files
+  async function attach(item: OpenItem, file: File, onProgress: (done: number, total: number) => void) {
+    if (state.kind !== "unlocked") return;
+    if (file.size > MAX_FILE_BYTES) throw new FileTooLargeError();
+    const { vaultId, vaultKey } = state;
+    const content = new Uint8Array(await file.arrayBuffer());
+    const sealed = await sealFile(vaultKey, vaultId, item.id, content, { name: file.name, type: file.type, size: file.size });
+    content.fill(0);
+    let saved;
+    try {
+      saved = await vaultApi.uploadFile(vaultId, item.id, sealed, onProgress);
+    } catch (e) {
+      vaultApi.removeFile(vaultId, sealed.id).catch(() => {}); // free the half-uploaded reservation
+      throw e;
+    }
+    const { fileKey, meta } = await openFileMeta(vaultKey, vaultId, saved);
+    const usage = await vaultApi.usage(vaultId).catch(() => null);
+    const open: OpenFile = { id: saved.id, itemId: item.id, fileKey, meta, chunkCount: saved.chunk_count, createdAt: saved.created_at };
+    setState((s) => (s.kind === "unlocked" ? { ...s, usage, files: [...s.files, open] } : s));
+  }
+
+  async function openFile(f: OpenFile) {
+    if (state.kind !== "unlocked") throw new Error("The vault is locked.");
+    const { vaultId } = state;
+    return openFileContent(f.fileKey, vaultId, f.id, f.chunkCount, f.meta, (i) => vaultApi.fileChunk(vaultId, f.id, i));
+  }
+
+  async function removeFile(f: OpenFile) {
+    if (state.kind !== "unlocked") return;
+    await vaultApi.removeFile(state.vaultId, f.id);
+    const usage = await vaultApi.usage(state.vaultId).catch(() => null);
+    setState((s) => (s.kind === "unlocked" ? { ...s, usage, files: s.files.filter((x) => x.id !== f.id) } : s));
   }
 
   // ---------------------------------------------------------------- render
@@ -218,10 +269,11 @@ export default function VaultPage() {
         <>
           {state.unreadable > 0 && (
             <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-800">
-              {state.unreadable} item(s) couldn&apos;t be decrypted and were hidden. They may be damaged or tampered with.
+              {state.unreadable} item(s) or file(s) couldn&apos;t be decrypted and were hidden. They may be damaged or tampered with.
             </p>
           )}
-          <VaultView items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove} />
+          <VaultView items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
+            files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
           <details className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
             <summary className="cursor-pointer font-semibold">Unlock settings</summary>
             <ul className="mt-3 space-y-2">

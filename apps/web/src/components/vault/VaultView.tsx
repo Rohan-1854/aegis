@@ -1,8 +1,10 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import type { Usage } from "@/lib/vault/api";
 import { copySecret } from "@/lib/vault/clipboard";
-import { ITEM_TYPES, type ItemType, type ItemValue, type OpenItem } from "@/lib/vault/items";
+import { ITEM_TYPES, type ItemType, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
+import { Attachments } from "./Attachments";
 import { ItemEditor } from "./ItemEditor";
 
 interface Props {
@@ -12,6 +14,11 @@ interface Props {
   onCreate: (v: ItemValue) => Promise<void>;
   onUpdate: (item: OpenItem, v: ItemValue) => Promise<void>;
   onDelete: (item: OpenItem) => Promise<void>;
+  files: OpenFile[];
+  usage: Usage | null;
+  onAttach: (item: OpenItem, file: File, onProgress: (done: number, total: number) => void) => Promise<void>;
+  onOpenFile: (file: OpenFile) => Promise<Uint8Array<ArrayBuffer>>;
+  onDeleteFile: (file: OpenFile) => Promise<void>;
 }
 
 type Mode = { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new"; type: ItemType } | { kind: "none" };
@@ -25,7 +32,7 @@ function safeHref(url: string): string | null {
   }
 }
 
-export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, onDelete }: Props) {
+export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -121,7 +128,8 @@ export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, on
                 <div className="flex gap-2">
                   <button onClick={() => setMode({ kind: "edit", id: selected.id })} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">Edit</button>
                   <button onClick={async () => {
-                    if (!window.confirm(`Delete "${selected.value.title}"? This can't be undone.`)) return;
+                    const n = files.filter((f) => f.itemId === selected.id).length;
+                    if (!window.confirm(`Delete "${selected.value.title}"${n ? ` and its ${n} file(s)` : ""}? This can't be undone.`)) return;
                     await onDelete(selected);
                     setMode({ kind: "none" });
                   }} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50">Delete</button>
@@ -152,6 +160,8 @@ export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, on
                   );
                 })}
               </dl>
+              <Attachments key={selected.id} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
+                onAttach={(file, progress) => onAttach(selected, file, progress)} onOpen={onOpenFile} onDelete={onDeleteFile} />
               <p className="mt-6 text-xs text-slate-400">Last changed {new Date(selected.updatedAt).toLocaleString()} · version {selected.version}</p>
             </>
           )}

@@ -43,6 +43,10 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Elevation | Container breakout | Non-root, read-only FS, cap_drop ALL, no-new-privileges (compose, done) |
 | Info disclosure | Passkey PRF secret leaks to the server | Removed from WebAuthn extension results before any request; kept in memory only, single-use, wiped after use or 2 min (done, unit-tested) |
 | Spoofing | Attacker attaches their own passkey to a victim's vault | Server only accepts credential ids registered to the signed-in user; wrapping needs the User Key, which needs the recovery key (done, tested) |
+| Tampering | Server reorders, truncates or swaps file chunks | Per-chunk AAD (vault, file, index, is-last); per-file key bound to vault+item; size re-checked after decrypt (done, tested) |
+| Elevation | Malicious uploaded file (HTML/SVG) runs script when opened | Decrypted downloads forced to octet-stream; inline preview only for raster images; chunks served as attachment, no-store (done) |
+| DoS | Storage exhaustion | 25 MB per file, 1 GB per owner, strict chunk layout, 20 files/item, stale uploads purged after 1 h (done, tested) |
+| Tampering | Path traversal via file ids | Ids validated as canonical UUIDs at the route and again in storage (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

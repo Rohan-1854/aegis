@@ -59,6 +59,10 @@ export const AAD = {
   vaultKey: (vaultId: string, recipientUserId: string) => `aegis/v1/vk|${vaultId}|${recipientUserId}`,
   itemKey: (vaultId: string, itemId: string) => `aegis/v1/ik|${vaultId}|${itemId}`,
   itemData: (vaultId: string, itemId: string, version: number) => `aegis/v1/item|${vaultId}|${itemId}|${version}|data`,
+  fileKey: (vaultId: string, itemId: string, fileId: string) => `aegis/v1/fk|${vaultId}|${itemId}|${fileId}`,
+  fileMeta: (vaultId: string, fileId: string) => `aegis/v1/file|${vaultId}|${fileId}|meta`,
+  fileChunk: (vaultId: string, fileId: string, index: number, last: boolean) =>
+    `aegis/v1/file|${vaultId}|${fileId}|chunk|${index}|${last ? 1 : 0}`,
 };
 
 // ------------------------------------------------------------------ keys

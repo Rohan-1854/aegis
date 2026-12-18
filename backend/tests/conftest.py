@@ -7,6 +7,7 @@ _tmp = tempfile.mkdtemp()
 os.environ["AEGIS_DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
 os.environ["AEGIS_ALLOWED_ORIGINS"] = '["http://localhost:3000"]'
 os.environ["AEGIS_SCANNER_URL"] = ""  # API tests never touch the network
+os.environ["AEGIS_STORAGE_DIR"] = f"{_tmp}/storage"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

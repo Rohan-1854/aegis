@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     # Max size of a pasted message/email for Scam Check (bytes)
     scamcheck_max_input: int = 100_000
 
+    # Encrypted vault files: only ciphertext is ever written. Local disk in dev, S3-compatible later.
+    storage_dir: str = "./storage"
+    vault_file_max_bytes: int = 25 * 1024 * 1024  # per file (plaintext)
+    vault_quota_bytes: int = 1024 * 1024 * 1024   # per vault owner (stored ciphertext)
+
     # Isolated scanner worker that performs online lookups (empty = offline only)
     scanner_url: str = "http://127.0.0.1:8100"
     scanner_token: str = ""

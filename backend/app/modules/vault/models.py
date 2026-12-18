@@ -52,6 +52,22 @@ class VaultMember(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class VaultFile(Base):
+    """An encrypted attachment on an item. Chunks live in file storage as ciphertext."""
+
+    __tablename__ = "vault_files"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # chosen by the client (bound into AAD)
+    vault_id: Mapped[str] = mapped_column(ForeignKey("vaults.id", ondelete="CASCADE"), index=True)
+    item_id: Mapped[str] = mapped_column(ForeignKey("vault_items.id", ondelete="CASCADE"), index=True)
+    enc_key: Mapped[dict] = mapped_column(JSON)   # file key, wrapped by the vault key
+    enc_meta: Mapped[dict] = mapped_column(JSON)  # name, type, size: encrypted
+    chunk_count: Mapped[int] = mapped_column(Integer)
+    total_bytes: Mapped[int] = mapped_column(Integer)  # stored ciphertext; counts toward the quota
+    status: Mapped[str] = mapped_column(String(16), default="uploading")  # uploading | complete
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VaultItem(Base):
     __tablename__ = "vault_items"
 

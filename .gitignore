@@ -11,6 +11,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.db
+backend/storage/
 
 # node
 node_modules/

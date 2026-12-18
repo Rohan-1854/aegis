@@ -68,7 +68,10 @@ auto-locks after 15 minutes idle and on sign-out.
   The server can't swap one item's ciphertext into another item or vault, or replay an old
   version under a new number. Decryption fails instead.
 - **Files** are encrypted in 1 MiB chunks. Each chunk's AAD includes its index and an "is last"
-  flag, so reordering or truncating a file is detected.
+  flag, so reordering or truncating a file is detected. Each file has its own key, wrapped by the
+  vault key and bound to (vault, item, file); the name and type are encrypted separately.
+  Decrypted files are downloaded only as `application/octet-stream`, and only PNG/JPEG/WebP/GIF
+  are previewed inline, so a stored HTML or SVG file can never run script in the app's origin.
 - **Sizes are padded** to buckets (e.g. 1 KiB for items, 64 KiB for files), so length doesn't
   reveal content.
 - **Primitives:** browser WebCrypto only (AES-GCM, HKDF-SHA-256, X25519), plus Argon2id
@@ -161,7 +164,7 @@ Extras:
 | 2a | Crypto library + tests; key setup; recovery-key Emergency Kit; unlock with recovery key ✅ |
 | 2b | Passkey PRF unlock (one-gesture sign-in + unlock) ✅ · strict nonce CSP ✅ · optional passphrase (later) |
 | 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock ✅ |
-| 2d | Encrypted files / ID scans (chunked) |
+| 2d | Encrypted files / ID scans (chunked) ✅ |
 | 2e | Family vaults: invites, sharing, member removal + key rotation |
 | 2f | Emergency access; breach check; vault health → Security Score |
 

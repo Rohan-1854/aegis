@@ -4,7 +4,7 @@ import base64
 import uuid
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 B64U = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
 
@@ -77,6 +77,19 @@ class NewItem(BaseModel):
     id: UUID
     enc_key: KeyEnvelope
     data: Envelope
+
+
+class MetaEnvelope(Envelope):
+    ct: Annotated[B64U, StringConstraints(min_length=22, max_length=4096)]
+
+
+class NewFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    enc_key: KeyEnvelope
+    enc_meta: MetaEnvelope
+    chunk_count: Annotated[int, Field(ge=1, le=64)]
+    total_bytes: Annotated[int, Field(ge=1)]
 
 
 class ItemUpdate(BaseModel):
