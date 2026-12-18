@@ -32,6 +32,11 @@ doesn't count. Broken HTTPS caps the score at 40. Grades: A ≥ 90, B ≥ 80, C 
   two failures in a row clear the verification and send a generic alert ("couldn't confirm you
   still own one of your websites"). A success resets the count. Each scan records its coverage
   (`passive` or `deep`), and regression alerts compare only scans with the same coverage.
+  Only an exact `dns` or `file` answer counts as proof. If the check can't run (scanner down or a
+  malformed reply), that scan is passive and the event is audited as `site.verify_unavailable`,
+  but the failure count is not touched, so our own outage never removes a verification.
+  The counter is updated atomically, so a manual scan and the weekly rescan can't lose a failure.
+  The scanner's result must echo the requested mode (`deep` and `coverage`) or it is rejected.
 - **Proof of ownership.** You prove it with a TXT record at
   `_aegis-verify.<host>` or a file at `/.well-known/aegis-verify.txt`, holding a random
   per-site token. Probes are single GETs with no redirects, capped at 32 KB, and the content

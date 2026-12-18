@@ -274,7 +274,8 @@ def test_site_regression_alerts(client, monkeypatch):
         {"score": 60, "grade": "D", "checks": [{"id": "exposed:/.env", "category": "exposure", "status": "fail",
                                                   "severity": "high", "title": "Exposed: /.env"}]},
     ])
-    monkeypatch.setattr(site_routes, "_scanner", lambda path, body, t: {**next(results), "host": body["host"], "deep": True})
+    monkeypatch.setattr(site_routes, "_scanner", lambda path, body, t: {**next(results), "host": body["host"], "deep": body["deep"],
+                                                                       "coverage": "deep" if body["deep"] else "passive"})
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
     with SessionLocal() as db:
         from app.modules.sitescan.models import Site

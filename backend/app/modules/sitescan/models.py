@@ -17,7 +17,7 @@ class Site(Base):
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
     verified_method: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # Consecutive failed ownership re-checks before a deep scan; 2 in a row clears `verified`.
-    verify_failures: Mapped[int] = mapped_column(Integer, default=0)
+    verify_failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

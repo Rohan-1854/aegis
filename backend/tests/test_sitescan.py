@@ -175,7 +175,8 @@ def test_verify_by_dns_or_file():
 def fake_result(host, deep, score=72, grade="C", fails=("No DMARC policy",)):
     checks = [{"id": f"f{i}", "category": "email", "status": "fail", "severity": "high", "title": t, "detail": "", "fix": None}
               for i, t in enumerate(fails)]
-    return {"host": host, "domain": host, "deep": deep, "score": score, "grade": grade, "checks": checks,
+    return {"host": host, "domain": host, "deep": deep, "coverage": "deep" if deep else "passive",
+            "score": score, "grade": grade, "checks": checks,
             "categories": {}, "scanned_at": "x"}
 
 
@@ -348,3 +349,77 @@ def test_regressions_compare_same_coverage(client, monkeypatch):
     with SessionLocal() as db:
         kinds = [n.kind for n in db.query(Notification).filter(Notification.user_id == uid)]
     assert not any(k.startswith("site.grade_drop") or k == "site.new_problem" for k in kinds)
+
+
+# ------------------------------------------------------------------ strict proof contract (review in chat.md #12)
+@pytest.mark.parametrize("reply", [{"method": "yes"}, {"method": True}, {"method": 1}, {"method": ["dns"]},
+                                   {"method": "dns", "extra": 1}, {}, {"method": "DNS"}])
+def test_malformed_proof_never_authorises(client, monkeypatch, reply):
+    calls = []
+
+    def fake(path, body, timeout):
+        calls.append((path, body))
+        return reply if path == "/site-verify" else fake_result(body["host"], body["deep"])
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "odd.example.org"}, headers=ORIGIN).json()["id"]
+    r = client.post(f"/api/sites/{sid}/verify", headers=ORIGIN)
+    assert r.status_code == 503 and client.get("/api/sites").json()[0]["verified"] is False
+
+
+def _verified_site(client, monkeypatch, verify_reply):
+    state = {"reply": {"method": "dns"}}
+    calls = []
+
+    def fake(path, body, timeout):
+        calls.append((path, body))
+        if path == "/site-verify":
+            r = state["reply"]
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return fake_result(body["host"], body["deep"])
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    monkeypatch.setattr(site_routes, "MIN_INTERVAL", site_routes.timedelta(0))
+    person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "owned.example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/verify", headers=ORIGIN).json()["verified"]
+    state["reply"] = verify_reply
+    return sid, calls
+
+
+@pytest.mark.parametrize("reply", [{"method": "maybe"}, {"bad": 1},
+                                   site_routes.HTTPException(503, "down")])
+def test_scanner_trouble_is_passive_but_keeps_verification(client, monkeypatch, reply):
+    sid, calls = _verified_site(client, monkeypatch, reply)
+    for _ in range(3):
+        client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+        assert calls[-1][1]["deep"] is False  # fail closed for deep work
+    assert client.get("/api/sites").json()[0]["verified"] is True  # our outage isn't proof of lost ownership
+
+
+def test_result_must_match_requested_mode(client, monkeypatch):
+    sid, calls = _verified_site(client, monkeypatch, {"method": "dns"})
+
+    def lying(path, body, timeout):
+        if path == "/site-verify":
+            return {"method": None}
+        return fake_result(body["host"], True)  # claims deep when passive was asked
+
+    monkeypatch.setattr(site_routes, "_scanner", lying)
+    assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 503
+
+
+def test_failure_counter_is_atomic(client, monkeypatch):
+    """Two callers holding stale copies of the site must both be counted."""
+    from app.core.db import SessionLocal
+    from app.modules.sitescan.models import Site
+
+    sid, _ = _verified_site(client, monkeypatch, {"method": None})
+    with SessionLocal() as a, SessionLocal() as b:
+        sa, sb = a.get(Site, sid), b.get(Site, sid)  # both read verify_failures == 0
+        site_routes._still_owned(a, sa)
+        site_routes._still_owned(b, sb)
+    assert client.get("/api/sites").json()[0]["verified"] is False  # 2 failures counted, not 1
