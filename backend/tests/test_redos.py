@@ -83,7 +83,11 @@ def test_html_tag_strip_malformed_markup(html, kept, gone):
 
 
 def test_txt_strings_matches_old_regex():
-    """The linear TXT parser gives exactly what the quadratic regex it replaced gave."""
+    """The linear TXT parser gives exactly what the quadratic regex it replaced gave.
+
+    Scope: every newline-free string up to 8 characters over {a, ", backslash, space}. Strings with
+    raw newlines are not covered (the old regex's "." skipped them; DNS presentation format escapes them).
+    """
     import itertools
     import re
 
@@ -95,3 +99,22 @@ def test_txt_strings_matches_old_regex():
             v = "".join(chars)
             assert txt_strings(v) == "".join(old.findall(v)), v
     assert txt_strings('"v=spf1 " "-all"') == "v=spf1 -all"
+
+
+def test_unclosed_txt_quote_is_linear():
+    """Offline regression for the malformed DoH value found by the harness (no live requests).
+
+    Local evidence only: the old regex took 9.4 s here; whether a resolver ever sends this is UNVERIFIED.
+    """
+    import json
+    import time
+
+    from scanner import sitescan
+    from scanner.netguard import FetchResult
+
+    data = '"\\' * 16_000  # an opening quote never closed, 32 KB
+    body = json.dumps({"Answer": [{"type": 16, "data": data}]}).encode()
+    t = time.perf_counter()
+    out = sitescan.doh("example.org", "TXT", fetch=lambda url, **k: FetchResult(status=200, body=body))
+    assert time.perf_counter() - t < PER_CASE_BUDGET
+    assert out == [data.strip('"')]  # no complete string: falls back to the raw value, as before
