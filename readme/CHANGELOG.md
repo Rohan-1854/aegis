@@ -2,7 +2,7 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Phase 5: Code Guard
+## Phase 5: Code Guard (`ca0fbd5`)
 - Security check-up for public GitHub repositories, with an A–F grade and a fix for every problem.
 - Finds leaked secrets (shown partly hidden), dependencies with known vulnerabilities (OSV.dev: npm,
   Python, Go, Rust), unsafe GitHub Actions workflows, committed .env files and missing security policy/updates.
