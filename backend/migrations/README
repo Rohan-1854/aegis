@@ -1,4 +1,8 @@
 Run commands from backend with a deployment-only AEGIS_MIGRATION_URL.
+Before the first PostgreSQL migration, provision the dedicated cluster once
+using infra/postgres/bootstrap.sql as an administrator. Compose does this only
+on a new volume. For existing volumes provision roles before upgrading. Stop
+if any role name already exists and verify its owner and memberships.
 Keep this credential out of the API and scanner. Stop writes first. Take a
 database backup and verify a restore in isolation before any existing DB upgrade.
 
@@ -18,6 +22,16 @@ privileges, policies, triggers or stored functions. Unexpected drift must be
 resolved explicitly. Never stamp over a mismatch. Roll back by restoring the
 verified backup with the previous application version.
 
-Local Compose runs a migration job for fresh or versioned databases. Its local
-bootstrap login is not suitable for deployment. Separate runtime roles and
-tenant policies remain required before public release.
+Revision 0003 is a staged deployment. The non-login aegis_api group covers
+credentials, sessions, sites, scans, vault unlock methods, keys, health and
+audit reads. Bind identities only after verification. Transaction-local
+settings do not protect against an attacker executing arbitrary SQL as the API.
+The dedicated aegis_gate function owner has no login and no RLS bypass.
+Only the offline schema owner may assume it. No runtime login may inherit
+the schema owner, migration or gate privileges.
+
+Compose still uses its local bootstrap login. Never deploy that configuration.
+The runtime group is not ready for all application flows. Shared Vault access,
+alerts, challenge/user grants and worker policies must land before switching
+the stack to unprivileged API and worker logins. The public release gate
+includes rerunning the complete suite under those separate logins.
