@@ -3,6 +3,7 @@
 Anyone may run passive checks on any site (they only make the requests any visitor would).
 Probing for exposed files needs proof of ownership (DNS TXT or a file on the site).
 """
+import json
 import secrets
 from datetime import timedelta
 
@@ -60,20 +61,48 @@ def _site_out(db: Session, s: Site) -> dict:
     }
 
 
+# The scanner is untrusted (it parses the internet), so its reply is bounded before decoding,
+# must be a JSON object, and its error text is never relayed unless it is one we wrote.
+MAX_REPLY = 256_000
+SCANNER_MESSAGES = {"We couldn't reach that website. Check the address."}
+_transport: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport
+
+
+def _unavailable() -> HTTPException:
+    return HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan is not available right now")
+
+
 def _scanner(path: str, body: dict, timeout: float) -> dict:
     s = get_settings()
     if not s.scanner_url or not s.effective_scanner_token:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan is not available right now")
+        raise _unavailable()
+    headers = {"X-Scanner-Token": s.effective_scanner_token, "Accept-Encoding": "identity"}
+    raw = bytearray()
     try:
-        r = httpx.post(f"{s.scanner_url}{path}", json=body, headers={"X-Scanner-Token": s.effective_scanner_token}, timeout=timeout)
+        with httpx.Client(transport=_transport, timeout=timeout) as client, \
+                client.stream("POST", f"{s.scanner_url}{path}", json=body, headers=headers) as r:
+            if r.headers.get("content-encoding", "identity") != "identity":
+                raise _unavailable()  # no decompression of untrusted bytes
+            for chunk in r.iter_bytes():  # identity only (checked above), so these are wire bytes
+                raw += chunk
+                if len(raw) > MAX_REPLY:
+                    raise _unavailable()
+            code = r.status_code
     except httpx.HTTPError:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan is not available right now")
-    if r.status_code == 422:
-        detail = r.json().get("detail")
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail if isinstance(detail, str) else "We couldn't scan that address")
-    if r.status_code != 200:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan is not available right now")
-    return r.json()
+        raise _unavailable() from None
+    try:
+        reply = json.loads(raw)
+    except ValueError:
+        raise _unavailable() from None
+    if not isinstance(reply, dict):
+        raise _unavailable()
+    if code == 422:
+        detail = reply.get("detail")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail if detail in SCANNER_MESSAGES else "We couldn't scan that address")
+    if code != 200:
+        raise _unavailable()
+    return reply
 
 
 @router.get("")

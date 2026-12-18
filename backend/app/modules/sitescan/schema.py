@@ -5,6 +5,7 @@ unknown check ids or categories, wrong types (no bool-for-int coercion) and over
 text. Site-controlled text (header values, CAA records, certificate issuer) only ever
 appears inside `detail`, which is bounded here and truncated at the source.
 """
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -30,6 +31,26 @@ EXPOSED_PATHS = ("/.git/HEAD", "/.env", "/.DS_Store", "/wp-config.php.bak", "/ba
                  "/server-status", "/phpinfo.php")
 OWNER_ONLY = {"exposed", *(f"exposed:{p}" for p in EXPOSED_PATHS)}
 MAX_CHECKS = 64
+
+
+WEIGHT = {"high": 10, "medium": 5, "low": 2}
+# Present in every real result (scanner/sitescan.py run()): HTTPS, SPF, DMARC, CAA, security.txt.
+REQUIRED = {"https", "spf", "dmarc", "caa", "security_txt"}
+
+
+def score_for(checks) -> int:
+    """Same arithmetic as scanner/sitescan.py score(); kept in sync by tests."""
+    possible = earned = 0
+    for ch in checks:
+        if ch.status == "info":
+            continue
+        w = WEIGHT[ch.severity]
+        possible += w
+        earned += w if ch.status == "pass" else w // 2 if ch.status == "warn" else 0
+    s = round(100 * earned / possible) if possible else 0
+    if any(ch.status == "fail" and ch.id == "https" for ch in checks):
+        s = min(s, 40)
+    return s
 
 
 def grade_for(score: int) -> str:
@@ -79,11 +100,24 @@ class ScanResult(_Strict):
             raise ValueError("coverage does not match mode")
         if self.categories != CATEGORIES:
             raise ValueError("unexpected categories")
-        if self.grade != grade_for(self.score):
-            raise ValueError("grade does not match score")
         ids = [c.id for c in self.checks]
         if len(ids) != len(set(ids)):
             raise ValueError("duplicate check id")
+        if not REQUIRED <= set(ids):
+            raise ValueError("required check missing")  # a partial result is not a clean pass
+        if self.deep and not any(i in OWNER_ONLY for i in ids):
+            raise ValueError("deep result without the owner-only checks")
+        if not self.deep and "legacy_tls" not in ids and next(c for c in self.checks if c.id == "https").status == "pass":
+            raise ValueError("passive result must say the legacy TLS test was skipped")
+        # Consistency only: this can't prove a compromised scanner told the truth.
+        if self.score != score_for(self.checks) or self.grade != grade_for(self.score):
+            raise ValueError("score or grade does not match the checks")
+        try:
+            at = datetime.fromisoformat(self.scanned_at)
+        except ValueError:
+            raise ValueError("bad timestamp") from None
+        if at.tzinfo is None or at.utcoffset() is None:
+            raise ValueError("timestamp without time zone")
         if not self.deep:
             for c in self.checks:
                 if c.id in OWNER_ONLY or (c.id == "legacy_tls" and c.status != "info"):

@@ -174,16 +174,40 @@ def test_verify_by_dns_or_file():
 
 # ------------------------------------------------------------------ API
 FAIL_IDS = ("dmarc", "hsts", "spf", "dkim")  # real ids, so fakes pass the strict result schema
+SEVERITY = {"https": "high", "spf": "high", "dmarc": "high", "dkim": "medium", "hsts": "medium", "caa": "low",
+            "security_txt": "low", "legacy_tls": "low", "exposed": "high"}
 
 
-def fake_result(host, deep, score=72, grade="C", fails=("No DMARC policy",)):
-    checks = [{"id": "https", "category": "https", "status": "pass", "severity": "high", "title": "HTTPS works",
-               "detail": "", "fix": None}]
-    checks += [{"id": FAIL_IDS[i], "category": site_schema.CHECK_IDS[FAIL_IDS[i]], "status": "fail", "severity": "high",
-                "title": t, "detail": "", "fix": None} for i, t in enumerate(fails)]
-    return {"host": host, "domain": host, "deep": deep, "coverage": "deep" if deep else "passive",
-            "score": score, "grade": grade, "checks": checks,
-            "categories": dict(site_schema.CATEGORIES), "scanned_at": NOW.isoformat()}
+def _check(cid, st, title="ok", severity=None):
+    return {"id": cid, "category": site_schema.CHECK_IDS.get(cid, "exposure"), "status": st,
+            "severity": severity or SEVERITY.get(cid, "high"), "title": title, "detail": "", "fix": None}
+
+
+def rescore(result):
+    """Recompute score and grade the way the scanner does, after a test edits the checks."""
+    checks = [site_schema.CheckResult.model_validate(c) for c in result["checks"]]
+    score = site_schema.score_for(checks)
+    return {**result, "score": score, "grade": site_schema.grade_for(score)}
+
+
+def fake_result(host, deep, fails=("No DMARC policy",), warns=(), exposed=()):
+    """A realistic, self-consistent scanner result (all required checks, score derived from checks)."""
+    checks = {cid: _check(cid, "pass") for cid in ("https", "spf", "dmarc", "caa")}
+    checks["security_txt"] = _check("security_txt", "info")
+    if deep:
+        checks["exposed"] = _check("exposed", "pass")
+        for p in exposed:
+            checks.pop("exposed", None)
+            checks[f"exposed:{p}"] = _check(f"exposed:{p}", "fail", f"Exposed: {p}", "high")
+    else:
+        checks["legacy_tls"] = _check("legacy_tls", "info")
+    for i, t in enumerate(fails):
+        checks[FAIL_IDS[i]] = _check(FAIL_IDS[i], "fail", t)
+    for w in warns:
+        checks[w] = _check(w, "warn")
+    return rescore({"host": host, "domain": host, "deep": deep, "coverage": "deep" if deep else "passive",
+                    "score": 0, "grade": "F", "checks": list(checks.values()),
+                    "categories": dict(site_schema.CATEGORIES), "scanned_at": NOW.isoformat()})
 
 
 @pytest.fixture
@@ -219,11 +243,12 @@ def test_site_api_flow(client, scanner):
 
     lst = client.get("/api/sites").json()
     assert lst[0]["last"]["grade"] == "C"
-    assert client.get(f"/api/sites/{site['id']}/report").json()["score"] == 72
+    expected = fake_result("verified.example.org", False)["score"]
+    assert client.get(f"/api/sites/{site['id']}/report").json()["score"] == expected
 
     s = client.get("/api/score").json()
     part = next(p for p in s["parts"] if p["id"] == "site")
-    assert part["points"] == round(72 * 40 / 100) and "No DMARC policy" in part["tip"]
+    assert part["points"] == round(expected * 40 / 100) and "No DMARC policy" in part["tip"]
     assert s["max"] == 100 and s["score"] == round(100 * (10 + part["points"]) / 140)
 
 
@@ -264,7 +289,8 @@ def _offline_run(monkeypatch, deep):
     monkeypatch.setattr(sitescan, "safe_request", lambda url, **k: res(final="https://example.org/"))
     monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
     monkeypatch.setattr(sitescan, "security_txt_check", lambda host: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
-    monkeypatch.setattr(sitescan, "exposure_checks", lambda host: [])
+    monkeypatch.setattr(sitescan, "exposure_checks",  # real one always reports at least "exposed"
+                        lambda host: [sitescan.Check("exposed", "exposure", "pass", "high", "None exposed", "x")])
     return sitescan.run("example.org", deep, NOW), legacy_calls
 
 
@@ -341,8 +367,8 @@ def test_regressions_compare_same_coverage(client, monkeypatch):
         if path == "/site-verify":
             return {"method": "dns" if owned["value"] else None}
         if body["deep"]:
-            return fake_result(body["host"], True, score=95, grade="A", fails=())
-        return fake_result(body["host"], False, score=60, grade="D", fails=("No DMARC policy", "No HSTS"))
+            return fake_result(body["host"], True, fails=())
+        return fake_result(body["host"], False, fails=("No DMARC policy", "No HSTS"))
 
     monkeypatch.setattr(site_routes, "_scanner", fake)
     monkeypatch.setattr(site_routes, "MIN_INTERVAL", site_routes.timedelta(0))
@@ -440,7 +466,12 @@ def test_failure_counter_is_atomic(client, monkeypatch):
 def test_passive_result_with_owner_only_findings_is_rejected(client, monkeypatch, check):
     def fake(path, body, timeout):
         assert body["deep"] is False
-        return {**fake_result(body["host"], False), "checks": [check]}
+        base = fake_result(body["host"], False)
+        others = [c for c in base["checks"] if c["id"] != check.get("id")]
+        try:
+            return rescore({**base, "checks": others + [check]})
+        except ValueError:  # the malformed check can't be scored; send it as-is
+            return {**base, "checks": others + [check]}
 
     monkeypatch.setattr(site_routes, "_scanner", fake)
     person(client, "alice")
