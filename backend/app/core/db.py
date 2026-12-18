@@ -1,7 +1,6 @@
 """Database engine, session factory and ORM models.
 
-SQLite is used for local development; production uses PostgreSQL with
-row-level security (see infra/postgres/rls.sql).
+SQLite is used for local development. PostgreSQL requires Alembic migrations.
 """
 from collections.abc import Iterator
 from datetime import datetime, timezone
@@ -129,10 +128,26 @@ if _settings.database_url.startswith("sqlite"):
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
+def check_revision(connection) -> None:
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from pathlib import Path
+
+    scripts = ScriptDirectory(str(Path(__file__).resolve().parents[2] / "migrations"))
+    current = MigrationContext.configure(connection).get_current_heads()
+    if not current or set(current) != set(scripts.get_heads()):
+        raise RuntimeError("Database revision mismatch. Run the migration job before starting Aegis.")
+
+
 def init_db() -> None:
-    Base.metadata.create_all(engine)
-    if engine.dialect.name == "sqlite":
+    if engine.dialect.name == "sqlite" and _settings.env == "development":
+        Base.metadata.create_all(engine)
         _add_missing_columns()
+    elif engine.dialect.name == "postgresql":
+        with engine.connect() as connection:
+            check_revision(connection)
+    else:
+        raise RuntimeError("Only local development may use SQLite")
 
 
 def _add_missing_columns() -> None:

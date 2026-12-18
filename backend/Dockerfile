@@ -10,6 +10,8 @@ RUN useradd --create-home --uid 10001 aegis
 COPY --from=build /install /usr/local
 WORKDIR /app
 COPY --chown=aegis:aegis app ./app
+COPY --chown=aegis:aegis alembic.ini ./
+COPY --chown=aegis:aegis migrations ./migrations
 COPY --chown=aegis:aegis scanner ./scanner
 USER aegis
 EXPOSE 8000
