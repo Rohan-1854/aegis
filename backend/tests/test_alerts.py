@@ -142,7 +142,8 @@ def test_email_verify_and_delivery(client, outbox, sent):
     mails = sorted(outbox.glob("*.eml"))
     assert len(mails) == before + 1
     text = mails[-1].read_text(encoding="utf-8")
-    assert "Subject: Aegis: Hello" in text and "http://localhost:3000/vault" in text
+    assert "Subject: Aegis: Security alert" in text and "http://localhost:3000/alerts" in text
+    assert "Hello" not in text and "Body text" not in text
 
 
 def test_code_attempts_are_limited(client, outbox):
