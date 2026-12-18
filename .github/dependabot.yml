@@ -1,13 +1,19 @@
 # Weekly update PRs. Actions are pinned to commit SHAs, and Dependabot raises no alerts for
 # SHA pins (GitHub docs, "secure use"), so these PRs are how pinned actions get updated.
+# cooldown: a new release must be 7 days old before it is proposed, so a hijacked release has
+# time to be caught and pulled first. Applies to version updates only; security updates are
+# never delayed (GitHub docs, Dependabot options reference, "cooldown").
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: pip
     directory: /backend
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: npm
     directory: /apps/web
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
