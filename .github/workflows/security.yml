@@ -25,7 +25,10 @@ jobs:
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest -q
       - name: Dependency audit (pip-audit)
-        run: pip install pip-audit==2.10.1 && pip-audit --strict --require-hashes -r requirements.txt -r requirements-dev.txt
+        run: |
+          python -m venv "$RUNNER_TEMP/pip-audit"
+          "$RUNNER_TEMP/pip-audit/bin/pip" install --require-hashes -r ../.github/ci-tools/pip-audit.txt
+          "$RUNNER_TEMP/pip-audit/bin/pip-audit" --strict --require-hashes -r requirements.txt -r requirements-dev.txt
 
   web-build:
     runs-on: ubuntu-latest
@@ -92,7 +95,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: "24" }
       - name: Backend SBOM (cyclonedx-py)
-        run: pip install cyclonedx-bom==9.0.2 && cyclonedx-py requirements backend/requirements.txt --of JSON -o sbom-backend.cdx.json
+        run: |
+          python -m venv "$RUNNER_TEMP/cdx"
+          "$RUNNER_TEMP/cdx/bin/pip" install --require-hashes -r .github/ci-tools/cyclonedx.txt
+          "$RUNNER_TEMP/cdx/bin/cyclonedx-py" requirements backend/requirements.txt --of JSON -o sbom-backend.cdx.json
       - name: Web SBOM (npm sbom)
         working-directory: apps/web
         run: npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > ../../sbom-web.cdx.json
