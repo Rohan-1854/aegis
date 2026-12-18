@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scam Check: ReDoS regression tests (branch `test/redos-harness`, PR pending)
+- New test runs every Scam Check path on long synthetic inputs at the 100 KB limit, in a separate
+  process that is killed if it stalls.
+- Fixed what it found: an HTML-stripping pattern that slowed down quadratically on emails full of `<`
+  (8 s → under 0.25 s), and a brand look-alike check that repeated work for every brand.
+
 ## Phase 4: Alerts (`1616861`)
 - Bell in the menu with an unread count, and an Alerts page.
 - Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);

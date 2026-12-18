@@ -1,0 +1,65 @@
+"""ReDoS regression test: every Scam Check case must finish within a budget, enforced by
+the parent process, which kills a stalled child (Topic 2 H in chat.md).
+
+Budgets come from measurement, not guesses: see PER_CASE_BUDGET. Set AEGIS_REDOS_REPORT=1
+to print every timing.
+"""
+import multiprocessing as mp
+import os
+import queue
+import time
+
+import pytest
+
+from tests import redos_cases
+
+# Measured 2026-12-18 on the dev machine (Windows, Python 3.14.2) at the 100,000-byte cap:
+# before the fixes, email_html:lt took 8.04 s (quadratic tag-strip regex), email_html:lt_a 2.81 s,
+# and paste:www 1.01 s (linear, but brands x labels work in impersonated_brand); after them the
+# slowest case is 0.23 s. 2 s leaves headroom for slower CI runners; recalibrate from CI timings.
+PER_CASE_BUDGET = 2.0
+TOTAL_DEADLINE = 180.0  # hard cap for the whole child process (CI time limit)
+
+
+def test_scamcheck_engine_has_no_slow_patterns():
+    names = sorted(redos_cases.cases())
+    ctx = mp.get_context("spawn")
+    q = ctx.Queue()
+    child = ctx.Process(target=redos_cases.run, args=(names, q), daemon=True)
+    child.start()
+    deadline = time.monotonic() + TOTAL_DEADLINE
+    started, timings = None, {}
+    try:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                pytest.fail(f"ReDoS harness passed its {TOTAL_DEADLINE}s deadline; stalled in case {started!r}")
+            try:
+                kind, name, secs = q.get(timeout=min(left, PER_CASE_BUDGET * 5))
+            except queue.Empty:
+                pytest.fail(f"case {started!r} still running after {PER_CASE_BUDGET * 5}s (budget {PER_CASE_BUDGET}s)")
+            if kind == "start":
+                started = name
+            elif kind == "done":
+                timings[name] = secs
+            else:
+                break
+    finally:
+        if child.is_alive():
+            child.kill()
+        child.join(5)
+    if os.getenv("AEGIS_REDOS_REPORT"):
+        for name, secs in sorted(timings.items(), key=lambda kv: -kv[1]):
+            print(f"{secs:8.3f}s  {name}")
+    assert set(timings) == set(names)
+    slow = {n: round(s, 3) for n, s in timings.items() if s > PER_CASE_BUDGET}
+    assert not slow, f"slow cases (budget {PER_CASE_BUDGET}s): {slow}"
+
+
+def test_html_tag_strip_still_strips_tags():
+    from app.modules.scamcheck.engine import analyse_email
+
+    raw = redos_cases.EMAIL_HEAD + '<p><b>Verify</b> your <a href="http://login.example.net/x">account</a> now<>'
+    _, body = analyse_email(raw)
+    assert "Verify" in body and "account" in body and "<b>" not in body and "<p>" not in body
+    assert "http://login.example.net/x" in body  # hrefs are still kept for URL checks
