@@ -84,22 +84,23 @@ def _scanner(path: str, body: dict, timeout: float) -> dict:
             if r.headers.get("content-encoding", "identity") != "identity":
                 raise _unavailable()  # no decompression of untrusted bytes
             for chunk in r.iter_bytes():  # identity only (checked above), so these are wire bytes
-                raw += chunk
-                if len(raw) > MAX_REPLY:
+                if len(raw) + len(chunk) > MAX_REPLY:  # check before growing the buffer
                     raise _unavailable()
+                raw += chunk
             code = r.status_code
     except httpx.HTTPError:
         raise _unavailable() from None
     try:
         reply = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # malformed, or nested deep enough to exhaust the decoder
         raise _unavailable() from None
     if not isinstance(reply, dict):
         raise _unavailable()
     if code == 422:
         detail = reply.get("detail")
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail if detail in SCANNER_MESSAGES else "We couldn't scan that address")
+                            detail if isinstance(detail, str) and detail in SCANNER_MESSAGES
+                            else "We couldn't scan that address")
     if code != 200:
         raise _unavailable()
     return reply

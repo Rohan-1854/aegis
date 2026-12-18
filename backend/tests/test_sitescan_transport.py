@@ -56,6 +56,7 @@ def test_valid_reply_end_to_end(client, monkeypatch):
                              headers={"content-encoding": "gzip"}),                              # compressed
     lambda b: httpx.Response(500, content=b"x" * (site_routes.MAX_REPLY + 1)),                  # big error body
     lambda b: httpx.Response(502, json={"detail": "lookup failed: internal secret"}),
+    lambda b: httpx.Response(200, content=b"[" * 200_000 + b"]" * 50_000),                      # nesting bomb
 ])
 def test_bad_replies_are_refused_and_not_stored(client, monkeypatch, reply):
     sid = _serve(monkeypatch, reply)
@@ -72,3 +73,10 @@ def test_only_our_own_error_text_is_relayed(client, monkeypatch):
     known = "We couldn't reach that website. Check the address."
     monkeypatch.setattr(site_routes, "_transport", httpx.MockTransport(lambda req: httpx.Response(422, json={"detail": known})))
     assert _scan(client, sid).json()["detail"] == known
+
+
+@pytest.mark.parametrize("detail", [["We couldn't reach that website. Check the address."], {"x": 1}, 7, None])
+def test_non_string_error_detail_is_generic(client, monkeypatch, detail):
+    sid = _serve(monkeypatch, lambda b: httpx.Response(422, json={"detail": detail}))
+    r = _scan(client, sid)
+    assert r.status_code == 422 and r.json()["detail"] == "We couldn't scan that address"
