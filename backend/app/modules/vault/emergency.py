@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
+from app.core.tenant import peer_public_key
 from app.modules.audit.service import record
 from app.modules.vault import storage
 from app.modules.vault.models import EmergencyGrant, UserKeys, Vault, VaultFile, VaultItem
@@ -62,9 +63,9 @@ def _as_contact(db: Session, gid: str, user: User) -> EmergencyGrant:
 def _person(db: Session, uid: str | None) -> dict | None:
     if not uid:
         return None
-    u, k = db.get(User, uid), db.get(UserKeys, uid)
+    u, k = db.get(User, uid), peer_public_key(db, uid)
     return {"user_id": u.id, "display_name": u.display_name, "username": u.username,
-            "public_key": _b64u(k.public_key) if k else None}
+            "public_key": _b64u(k) if k else None}
 
 
 def _state(g: EmergencyGrant) -> str:

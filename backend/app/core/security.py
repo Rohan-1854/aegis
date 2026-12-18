@@ -10,12 +10,13 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import get_settings
 from app.core.db import User, WebSession, get_db
+from app.core.tenant import bind_identity, lookup
 
 settings = get_settings()
 
@@ -144,7 +145,12 @@ def _load_session(db: Session, request: Request) -> WebSession | None:
     token = request.cookies.get(settings.cookie_name)
     if not token:
         return None
-    sess = db.scalar(select(WebSession).where(WebSession.token_hash == _hash_token(token)))
+    digest = _hash_token(token)
+    if db.get_bind().dialect.name == "postgresql":
+        sess = lookup(db, WebSession, func.aegis_session(digest),
+                      "id", "user_id", "revoked", "expires_at", "last_seen_at")
+    else:
+        sess = db.scalar(select(WebSession).where(WebSession.token_hash == digest))
     if not sess or sess.revoked:
         return None
     now = datetime.now(timezone.utc)
@@ -152,6 +158,7 @@ def _load_session(db: Session, request: Request) -> WebSession | None:
         return None
     if _aware(sess.last_seen_at) < now - timedelta(minutes=settings.session_idle_minutes):
         return None
+    bind_identity(db, sess.user_id)
     sess.last_seen_at = now
     db.commit()
     return sess

@@ -35,7 +35,9 @@ from webauthn.helpers.structs import (
 )
 
 from app.core.config import get_settings
-from app.core.db import Challenge, Credential, User, WebSession, get_db
+from app.core.db import Challenge, Credential, User, WebSession, get_db, new_id
+from app.core.tenant import bind_identity, lookup
+from sqlalchemy import func
 from app.core.security import (
     _aware,
     create_session,
@@ -140,6 +142,7 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
         raise HTTPException(status.HTTP_409_CONFLICT, "That username is taken.")
 
     user = User(
+        id=new_id(),
         username=ch.pending_username,
         display_name=ch.pending_display_name,
         webauthn_user_handle=ch.pending_user_handle,
@@ -152,6 +155,7 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
             transports=body.credential.get("response", {}).get("transports"),
         )
     )
+    bind_identity(db, user.id)
     db.add(user)
     db.commit()
     record(db, "auth.register", "success", request, user_id=user.id)
@@ -185,7 +189,11 @@ def login_verify(body: CeremonyFinish, request: Request, response: Response, db:
         cred_id = base64url_to_bytes(raw_id)
     except Exception:
         raise fail
-    cred = db.scalar(select(Credential).where(Credential.credential_id == cred_id))
+    if db.get_bind().dialect.name == "postgresql":
+        cred = lookup(db, Credential, func.aegis_credential(cred_id),
+                      "id", "user_id", "public_key", "sign_count")
+    else:
+        cred = db.scalar(select(Credential).where(Credential.credential_id == cred_id))
     if not cred:
         record(db, "auth.login", "failure", request, details={"reason": "unknown_credential"})
         raise fail
@@ -210,6 +218,7 @@ def login_verify(body: CeremonyFinish, request: Request, response: Response, db:
         record(db, "auth.login", "failure", request, user_id=user.id, details={"reason": "handle_mismatch"})
         raise fail
 
+    bind_identity(db, user.id)
     cred.sign_count = verified.new_sign_count
     cred.last_used_at = _now()
     db.commit()

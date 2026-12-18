@@ -56,6 +56,7 @@ jobs:
       - name: Migrate and verify schema before starting the API
         run: |
           export AEGIS_MIGRATION_URL="$AEGIS_TEST_DATABASE_URL"
+          python -c "import os, pathlib, psycopg; c = psycopg.connect(os.environ['AEGIS_TEST_DATABASE_URL'].replace('postgresql+psycopg:', 'postgresql:'), autocommit=True); c.execute(pathlib.Path('../infra/postgres/bootstrap.sql').read_text()); c.close()"
           python -m alembic upgrade head
           python -m alembic check
       - run: python -m pytest -q
