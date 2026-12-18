@@ -22,7 +22,7 @@ TOTAL_DEADLINE = 180.0  # hard cap for the whole child process (CI time limit)
 
 
 def test_scamcheck_engine_has_no_slow_patterns():
-    names = sorted(redos_cases.cases())
+    names = sorted({**redos_cases.cases(), **redos_cases.scanner_cases()})
     ctx = mp.get_context("spawn")
     q = ctx.Queue()
     child = ctx.Process(target=redos_cases.run, args=(names, q), daemon=True)
@@ -80,3 +80,18 @@ def test_html_tag_strip_malformed_markup(html, kept, gone):
         assert k in body
     for g in gone:
         assert g not in body
+
+
+def test_txt_strings_matches_old_regex():
+    """The linear TXT parser gives exactly what the quadratic regex it replaced gave."""
+    import itertools
+    import re
+
+    from scanner.sitescan import txt_strings
+
+    old = re.compile(r'"((?:[^"\\]|\\.)*)"')
+    for length in range(9):
+        for chars in itertools.product('a"\\ ', repeat=length):
+            v = "".join(chars)
+            assert txt_strings(v) == "".join(old.findall(v)), v
+    assert txt_strings('"v=spf1 " "-all"') == "v=spf1 -all"

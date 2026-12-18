@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: ReDoS coverage for the scanner (branch `scanner/redos`)
+- The ReDoS harness now also feeds worst-case website and DNS data to the scanner: DNS TXT parsing,
+  security headers, SPF/DMARC, CAA and the exposed-file checks, each at the size the scanner actually reads.
+- Fixed one slow pattern it found: joining the parts of a DNS TXT record took 9.4 s on a malformed 32 KB
+  value (quadratic). It is now a single pass with the same output; the slowest case is 0.31 s.
+
 ## Scam Check: ReDoS regression tests (branch `test/redos-harness`, PR pending)
 - New test runs every Scam Check path on long synthetic inputs at the 100 KB limit, in a separate
   process that is killed if it stalls.
