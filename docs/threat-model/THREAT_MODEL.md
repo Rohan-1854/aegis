@@ -104,13 +104,13 @@ flowchart LR
 
 ## Phase 3–4 refresh (v0.2)
 
-Status: **implemented** (in `main`), **in PR** (on a reviewed branch, not merged yet), **proposed**
+Status: **implemented** (in `main`), **on branch** (code on a pushed branch, not merged; no PR yet), **proposed**
 (agreed design, no code yet) or **accepted risk**. Evidence is kept separate from the control.
 
 | STRIDE | Threat | Control | Status | Evidence |
 |---|---|---|---|---|
-| Spoofing | Ownership proof goes stale when a domain changes hands, so deep checks keep running for the new owner | Fresh proof before every deep scan; 1st failure → passive; 2 in a row → un-verify + generic alert | in PR (`sitescan/proof-freshness`) | `backend/tests/test_sitescan.py::test_deep_scan_needs_fresh_proof` |
-| Elevation / abuse | Passive mode offers a TLS 1.0/1.1-only handshake, which no normal browser does (RFC 8996) | Legacy TLS test only for verified owners; shown as "not tested" otherwise | in PR (`sitescan/proof-freshness`) | `test_passive_scan_never_offers_legacy_tls` |
+| Spoofing | Ownership proof goes stale when a domain changes hands, so deep checks keep running for the new owner | Fresh proof before every deep scan; only an exact `dns`/`file` answer counts. Absent proof: 1st → passive, 2 in a row → un-verify + generic alert. Unavailable check (scanner down, malformed reply): passive, audited as `site.verify_unavailable`, counter untouched | on branch (`sitescan/proof-freshness`) | `backend/tests/test_sitescan.py::test_deep_scan_needs_fresh_proof` |
+| Elevation / abuse | Passive mode offers a TLS 1.0/1.1-only handshake, which no normal browser does (RFC 8996) | Legacy TLS test only for verified owners; shown as "not tested" otherwise | on branch (`sitescan/proof-freshness`) | `test_passive_scan_never_offers_legacy_tls` |
 | Spoofing | A substituted scanner or notifier on the internal network receives the shared token or plaintext alerts, or fabricates results | Server-authenticated TLS with a pinned internal trust root and hostname check, a distinct bearer token per service, fail-closed config | proposed (Topic 2 B, Topic 3) | — (today: plain HTTP + token, `infra/docker-compose.yml:37`) |
 | Tampering | Compromised scanner returns crafted results that are stored as-is | Strict bounded schema for scanner responses, unknown fields rejected | proposed (Site Scan: Claude; Code Guard: merge gate) | — (today: only `host` and `checks` type checked, `sitescan/routes.py`) |
 | Tampering | DNS answers trusted without DNSSEC validation | Answers come over HTTPS from the DoH resolver (Cloudflare), which we trust | accepted risk | `backend/scanner/sitescan.py:47-48` |
