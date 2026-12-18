@@ -7,11 +7,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.db import User, get_db, utcnow
+from app.core.db import Credential, User, get_db, utcnow
 from app.core.security import current_user, rate_limit
 from app.modules.audit.service import record
 from app.modules.vault.models import UnlockMethod, UserKeys, Vault, VaultItem, VaultMember
-from app.modules.vault.schemas import UUID, ItemUpdate, NewItem, SetupRequest
+from app.modules.vault.schemas import UUID, ItemUpdate, NewItem, PrfMethod, SetupRequest
 
 router = APIRouter(prefix="/api/vault", tags=["vault"])
 
@@ -51,10 +51,49 @@ def get_keys(request: Request, user: User = Depends(current_user), db: Session =
         "public_key": _b64u(uk.public_key),
         "enc_private_key": uk.enc_private_key,
         "unlock_methods": [
-            {"id": m.id, "type": m.type, "salt": _b64u(m.salt), "kdf": m.kdf, "wrapped_uk": m.wrapped_uk}
+            {"id": m.id, "type": m.type, "credential_id": m.credential_id, "salt": _b64u(m.salt), "kdf": m.kdf,
+             "wrapped_uk": m.wrapped_uk, "created_at": m.created_at.isoformat()}
             for m in methods
         ],
     }
+
+
+@router.post("/unlock-methods/prf", status_code=201)
+def add_prf_method(body: PrfMethod, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Let one of the user's own passkeys unlock the vault. Re-enrolling replaces the old wrapping."""
+    if not db.get(UserKeys, user.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Set up the vault first")
+    try:
+        raw = _unb64u(body.credential_id)
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Invalid credential id")
+    cred = db.scalar(select(Credential).where(Credential.credential_id == raw, Credential.user_id == user.id))
+    if not cred:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "That passkey isn't registered to your account")
+    canonical = _b64u(raw)
+    for old in db.scalars(select(UnlockMethod).where(UnlockMethod.user_id == user.id, UnlockMethod.type == "prf",
+                                                     UnlockMethod.credential_id == canonical)):
+        db.delete(old)
+    m = UnlockMethod(user_id=user.id, type="prf", credential_id=canonical, salt=_unb64u(body.salt),
+                     wrapped_uk=body.wrapped_uk.model_dump())
+    db.add(m)
+    db.commit()
+    record(db, "vault.passkey_unlock_enabled", "success", request, user_id=user.id, details={"passkey": cred.nickname})
+    return {"id": m.id}
+
+
+@router.delete("/unlock-methods/{method_id}", status_code=204)
+def remove_unlock_method(method_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    m = db.get(UnlockMethod, method_id)
+    if not m or m.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    if m.type == "recovery":
+        # The recovery key is the last resort; it can be rotated later, never just removed.
+        raise HTTPException(status.HTTP_409_CONFLICT, "The recovery key can't be removed")
+    db.delete(m)
+    db.commit()
+    record(db, "vault.passkey_unlock_removed", "success", request, user_id=user.id)
+    return Response(status_code=204)
 
 
 @router.post("/setup", status_code=201)

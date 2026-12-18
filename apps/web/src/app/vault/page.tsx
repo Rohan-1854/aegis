@@ -8,48 +8,90 @@ import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
 import {
-  openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithRecoveryKey,
+  makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
+  type KeysResponse, type UnlockedIdentity,
 } from "@/lib/crypto/keyring";
 import { RecoveryKeyFormatError } from "@/lib/crypto/recovery";
+import { friendlyPasskeyError, getPrfAssertion } from "@/lib/passkey";
 import { vaultApi } from "@/lib/vault/api";
+import { takePendingPrf } from "@/lib/vault/handoff";
 import { ITEM_TYPES, type ItemValue, type OpenItem } from "@/lib/vault/items";
 
 const AUTO_LOCK_SECONDS = 15 * 60;
 
+type Method = KeysResponse["unlock_methods"][number];
+type Notice = { tone: "ok" | "warn"; text: string } | null;
+
 type State =
   | { kind: "loading" }
   | { kind: "setup"; me: Me }
-  | { kind: "locked"; me: Me }
-  | { kind: "unlocked"; me: Me; vaultId: string; vaultKey: CryptoKey; items: OpenItem[]; unreadable: number };
+  | { kind: "locked"; me: Me; methods: Method[] }
+  | { kind: "unlocked"; me: Me; vaultId: string; vaultKey: CryptoKey; items: OpenItem[]; unreadable: number; methods: Method[] };
 
 function isItemValue(v: unknown): v is ItemValue {
   const x = v as ItemValue;
   return !!x && typeof x.title === "string" && typeof x.fields === "object" && x.fields !== null && x.type in ITEM_TYPES;
 }
 
+const NO_PRF = "Your passkey or browser doesn't support fingerprint unlock for the Vault yet (it needs the WebAuthn PRF feature). Keep using your recovery key; nothing else changes.";
+
 export default function VaultPage() {
   const router = useRouter();
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [notice, setNotice] = useState<Notice>(null);
   const [lockIn, setLockIn] = useState(AUTO_LOCK_SECONDS);
   const lastActivity = useRef(0);
 
-  // ---------------------------------------------------------------- load
+  // ---------------------------------------------------------------- open the vault once we have an identity
+  const openWith = useCallback(async (me: Me, identity: UnlockedIdentity, methods: Method[]) => {
+    const vault = (await vaultApi.vaults()).find((v) => v.kind === "personal");
+    if (!vault) throw new Error("Vault not found.");
+    const vaultKey = await openVaultKey(identity, vault.id, vault.wrapped_vk);
+    const items: OpenItem[] = [];
+    let unreadable = 0;
+    for (const it of await vaultApi.items(vault.id)) {
+      try {
+        const { value, itemKey } = await openItem<unknown>(vaultKey, vault.id, it);
+        if (!isItemValue(value)) throw new DecryptionError();
+        items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
+      } catch {
+        unreadable++; // tampered or corrupted: never shown, never trusted
+      }
+    }
+    setLockIn(AUTO_LOCK_SECONDS);
+    setState({ kind: "unlocked", me, vaultId: vault.id, vaultKey, items, unreadable, methods });
+  }, []);
+
+  // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
       try {
         const me = await api<Me>("/api/auth/me");
         const keys = await vaultApi.keys();
-        setState(keys.set_up ? { kind: "locked", me } : { kind: "setup", me });
+        if (!keys.set_up) return setState({ kind: "setup", me });
+        const pending = takePendingPrf(me.id);
+        if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
+          try {
+            return await openWith(me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
+          } catch {
+            /* fall through to the locked screen */
+          } finally {
+            pending.output.fill(0);
+          }
+        }
+        pending?.output.fill(0);
+        setState({ kind: "locked", me, methods: keys.unlock_methods });
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) router.replace("/login");
       }
     })();
-  }, [router]);
+  }, [router, openWith]);
 
-  // ---------------------------------------------------------------- lock
+  // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
     // Dropping every reference lets the CryptoKeys be garbage-collected.
-    setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me } : s));
+    setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
+    setNotice(null);
   }, []);
 
   useEffect(() => {
@@ -69,32 +111,63 @@ export default function VaultPage() {
     };
   }, [state.kind, lock]);
 
-  // ---------------------------------------------------------------- unlock
-  async function unlock(me: Me, recoveryKey: string) {
+  // ---------------------------------------------------------------- unlock paths
+  async function enrolPasskey(me: Me, userKey: CryptoKey): Promise<Method[] | null> {
     try {
-      const keys = await vaultApi.keys();
-      const identity = await unlockWithRecoveryKey(me.id, keys, recoveryKey);
-      const vault = (await vaultApi.vaults()).find((v) => v.kind === "personal");
-      if (!vault) throw new Error("Vault not found.");
-      const vaultKey = await openVaultKey(identity, vault.id, vault.wrapped_vk);
-      const items: OpenItem[] = [];
-      let unreadable = 0;
-      for (const it of await vaultApi.items(vault.id)) {
-        try {
-          const { value, itemKey } = await openItem<unknown>(vaultKey, vault.id, it);
-          if (!isItemValue(value)) throw new DecryptionError();
-          items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
-        } catch {
-          unreadable++; // tampered or corrupted: never shown, never trusted
-        }
+      const a = await getPrfAssertion();
+      if (!a.prf) {
+        setNotice({ tone: "warn", text: NO_PRF });
+        return null;
       }
-      setLockIn(AUTO_LOCK_SECONDS);
-      setState({ kind: "unlocked", me, vaultId: vault.id, vaultKey, items, unreadable });
+      await vaultApi.addPrfMethod(await makePrfMethod(me.id, userKey, a.credentialId, a.prf));
+      setNotice({ tone: "ok", text: "Fingerprint / face unlock is on. Next time, unlock with one touch." });
+      return (await vaultApi.keys()).unlock_methods;
+    } catch (e) {
+      setNotice({ tone: "warn", text: `Fingerprint unlock wasn't set up: ${friendlyPasskeyError(e)} You can try again next time you use your recovery key.` });
+      return null;
+    }
+  }
+
+  async function unlockRecovery(me: Me, recoveryKey: string, enrol: boolean) {
+    const keys = await vaultApi.keys();
+    let r;
+    try {
+      r = await unlockWithRecoveryKey(me.id, keys, recoveryKey, { exportableUserKey: enrol });
     } catch (e) {
       if (e instanceof RecoveryKeyFormatError) throw e;
       if (e instanceof DecryptionError) throw new Error("That recovery key doesn't match this vault.");
       throw e;
     }
+    await openWith(me, r, keys.unlock_methods);
+    if (enrol && r.userKey) {
+      const methods = await enrolPasskey(me, r.userKey);
+      if (methods) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
+    }
+  }
+
+  async function unlockPasskey(me: Me) {
+    const keys = await vaultApi.keys();
+    const ids = keys.unlock_methods.filter((m) => m.type === "prf" && m.credential_id).map((m) => m.credential_id!);
+    let a;
+    try {
+      a = await getPrfAssertion(ids);
+    } catch (e) {
+      throw new Error(friendlyPasskeyError(e));
+    }
+    if (!a.prf) throw new Error(NO_PRF);
+    try {
+      await openWith(me, await unlockWithPrf(me.id, keys, a.credentialId, a.prf), keys.unlock_methods);
+    } catch (e) {
+      if (e instanceof DecryptionError) throw new Error("This passkey couldn't unlock the Vault. Use your recovery key and set up fingerprint unlock again.");
+      throw e;
+    }
+  }
+
+  async function removeMethod(id: string) {
+    if (!window.confirm("Turn off fingerprint / face unlock for this passkey? You can turn it on again with your recovery key.")) return;
+    await vaultApi.removeUnlockMethod(id);
+    const methods = (await vaultApi.keys()).unlock_methods;
+    setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
   }
 
   // ---------------------------------------------------------------- items
@@ -123,14 +196,24 @@ export default function VaultPage() {
   }
 
   // ---------------------------------------------------------------- render
+  const prfMethods = state.kind === "unlocked" || state.kind === "locked" ? state.methods.filter((m) => m.type === "prf") : [];
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
+      {notice && (
+        <p role="status" className={`mb-4 rounded-xl p-3 text-sm ${notice.tone === "ok" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+          {notice.text}
+        </p>
+      )}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
       {state.kind === "setup" && (
         <VaultSetup userId={state.me.id} username={state.me.username} save={vaultApi.setup}
-          onDone={(rk) => unlock(state.me, rk)} />
+          onDone={(rk) => unlockRecovery(state.me, rk, true)} />
       )}
-      {state.kind === "locked" && <VaultUnlock onUnlock={(rk) => unlock(state.me, rk)} />}
+      {state.kind === "locked" && (
+        <VaultUnlock hasPasskeyUnlock={prfMethods.length > 0}
+          onPasskey={() => unlockPasskey(state.me)}
+          onRecovery={(rk, enrol) => unlockRecovery(state.me, rk, enrol)} />
+      )}
       {state.kind === "unlocked" && (
         <>
           {state.unreadable > 0 && (
@@ -139,6 +222,23 @@ export default function VaultPage() {
             </p>
           )}
           <VaultView items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove} />
+          <details className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
+            <summary className="cursor-pointer font-semibold">Unlock settings</summary>
+            <ul className="mt-3 space-y-2">
+              <li className="flex items-center justify-between">
+                <span>🧾 Recovery key <span className="text-slate-500">(always works; keep your Emergency Kit safe)</span></span>
+              </li>
+              {prfMethods.length === 0 && (
+                <li className="text-slate-500">Fingerprint / face unlock is off. Turn it on by locking the vault and unlocking once with your recovery key.</li>
+              )}
+              {prfMethods.map((m) => (
+                <li key={m.id} className="flex items-center justify-between gap-4">
+                  <span>👆 Passkey unlock{m.created_at ? <span className="text-slate-500"> · added {new Date(m.created_at).toLocaleDateString()}</span> : null}</span>
+                  <button onClick={() => removeMethod(m.id)} className="rounded-lg border border-red-200 px-3 py-1 text-red-700 hover:bg-red-50">Turn off</button>
+                </li>
+              ))}
+            </ul>
+          </details>
         </>
       )}
     </div>

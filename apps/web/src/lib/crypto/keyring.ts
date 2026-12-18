@@ -19,6 +19,7 @@ import {
   type EciesEnvelope,
   type Envelope,
 } from "./core";
+import { prfKek } from "./prf";
 import { generateRecoveryKey, parseRecoveryKey, recoveryKek } from "./recovery";
 
 export interface SetupPayload {
@@ -58,7 +59,7 @@ export interface KeysResponse {
   set_up: boolean;
   public_key: string | null;
   enc_private_key: Envelope | null;
-  unlock_methods: { id: string; type: "recovery" | "prf" | "passphrase"; salt: string; wrapped_uk: Envelope }[];
+  unlock_methods: { id: string; type: "recovery" | "prf" | "passphrase"; credential_id?: string | null; salt: string; wrapped_uk: Envelope; created_at?: string }[];
 }
 
 export interface UnlockedIdentity {
@@ -67,17 +68,64 @@ export interface UnlockedIdentity {
   privateKey: CryptoKey; // non-extractable
 }
 
-export async function unlockWithRecoveryKey(userId: string, keys: KeysResponse, recoveryInput: string): Promise<UnlockedIdentity> {
+async function identityFromUserKey(userId: string, keys: KeysResponse, userKey: CryptoKey): Promise<UnlockedIdentity> {
+  const privateKey = await unwrapKey("pkcs8", keys.enc_private_key!, userKey, AAD.privateKey(userId),
+    { name: "X25519" }, ["deriveBits"]);
+  return { userId, publicKey: keys.public_key!, privateKey };
+}
+
+/**
+ * Unlock with the recovery key. With `exportableUserKey`, also returns the User Key in a
+ * form that can be re-wrapped once (used only to enrol a passkey right now; never stored).
+ */
+export async function unlockWithRecoveryKey(
+  userId: string, keys: KeysResponse, recoveryInput: string, opts: { exportableUserKey?: boolean } = {},
+): Promise<UnlockedIdentity & { userKey?: CryptoKey }> {
   const method = keys.unlock_methods.find((m) => m.type === "recovery");
   if (!keys.set_up || !method || !keys.enc_private_key || !keys.public_key) throw new Error("Vault is not set up.");
   const bytes = await parseRecoveryKey(recoveryInput);
   const kek = await recoveryKek(bytes, fromB64u(method.salt));
   bytes.fill(0);
-  const userKey = await unwrapKey("raw", method.wrapped_uk, kek, AAD.userKey(userId, "recovery"),
+  const aad = AAD.userKey(userId, "recovery");
+  const params = { name: "AES-GCM", length: 256 } as const;
+  const userKey = await unwrapKey("raw", method.wrapped_uk, kek, aad, params, ["wrapKey", "unwrapKey"]);
+  const identity = await identityFromUserKey(userId, keys, userKey);
+  if (!opts.exportableUserKey) return identity;
+  // Second unwrap with extractable=true, only so wrapKey() can re-wrap it for the passkey.
+  const exportable = await crypto.subtle.unwrapKey("raw", fromB64u(method.wrapped_uk.ct), kek,
+    { name: "AES-GCM", iv: fromB64u(method.wrapped_uk.iv), additionalData: new TextEncoder().encode(aad), tagLength: 128 },
+    params, true, ["wrapKey", "unwrapKey"]);
+  return { ...identity, userKey: exportable };
+}
+
+/** Unlock with the secret a passkey produced (PRF). */
+export async function unlockWithPrf(userId: string, keys: KeysResponse, credentialId: string, prfOutput: Uint8Array<ArrayBuffer>): Promise<UnlockedIdentity> {
+  const method = keys.unlock_methods.find((m) => m.type === "prf" && m.credential_id === credentialId);
+  if (!keys.set_up || !method) throw new PasskeyNotEnrolledError();
+  const kek = await prfKek(prfOutput, fromB64u(method.salt));
+  prfOutput.fill(0);
+  const userKey = await unwrapKey("raw", method.wrapped_uk, kek, AAD.userKey(userId, `prf:${credentialId}`),
     { name: "AES-GCM", length: 256 }, ["wrapKey", "unwrapKey"]);
-  const privateKey = await unwrapKey("pkcs8", keys.enc_private_key, userKey, AAD.privateKey(userId),
-    { name: "X25519" }, ["deriveBits"]);
-  return { userId, publicKey: keys.public_key, privateKey };
+  return identityFromUserKey(userId, keys, userKey);
+}
+
+/** Wrap the User Key for a passkey. Returns what the server stores; the PRF output is wiped. */
+export async function makePrfMethod(userId: string, userKey: CryptoKey, credentialId: string, prfOutput: Uint8Array<ArrayBuffer>) {
+  const salt = randomBytes(16);
+  const kek = await prfKek(prfOutput, salt);
+  prfOutput.fill(0);
+  return {
+    credential_id: credentialId,
+    salt: b64u(salt),
+    wrapped_uk: await wrapKey("raw", userKey, kek, AAD.userKey(userId, `prf:${credentialId}`)),
+  };
+}
+
+export class PasskeyNotEnrolledError extends Error {
+  constructor() {
+    super("This passkey isn't set up to unlock your Vault yet. Use your recovery key once and tick “set up fingerprint unlock”.");
+    this.name = "PasskeyNotEnrolledError";
+  }
 }
 
 export function openVaultKey(id: UnlockedIdentity, vaultId: string, wrapped: EciesEnvelope): Promise<CryptoKey> {

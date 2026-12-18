@@ -23,7 +23,8 @@ class UnlockMethod(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     type: Mapped[str] = mapped_column(String(16))  # recovery | prf | passphrase
-    credential_id: Mapped[str | None] = mapped_column(String(36), nullable=True)  # for prf
+    # For prf: the WebAuthn credential id (base64url), bound into the wrapping AAD.
+    credential_id: Mapped[str | None] = mapped_column(String(1400), nullable=True, index=True)
     salt: Mapped[bytes] = mapped_column(LargeBinary(32))
     kdf: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # params for passphrase
     wrapped_uk: Mapped[dict] = mapped_column(JSON)

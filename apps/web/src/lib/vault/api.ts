@@ -27,6 +27,12 @@ export const vaultApi = {
       method: "PUT",
       body: JSON.stringify({ version, data }),
     }),
+  addPrfMethod: (m: { credential_id: string; salt: string; wrapped_uk: Envelope }) =>
+    api<{ id: string }>("/api/vault/unlock-methods/prf", { method: "POST", body: JSON.stringify(m) }),
+  removeUnlockMethod: async (id: string) => {
+    const res = await fetch(`/api/vault/unlock-methods/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("Couldn't remove it. Please try again.");
+  },
   remove: async (vid: string, id: string) => {
     const res = await fetch(`/api/vault/vaults/${encodeURIComponent(vid)}/items/${encodeURIComponent(id)}`, {
       method: "DELETE",

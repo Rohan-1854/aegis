@@ -65,6 +65,13 @@ class SetupRequest(BaseModel):
     personal_vault: PersonalVaultSetup
 
 
+class PrfMethod(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential_id: Annotated[B64U, StringConstraints(min_length=16, max_length=1366)]
+    salt: Annotated[B64U, exact_bytes(16)]
+    wrapped_uk: KeyEnvelope
+
+
 class NewItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: UUID

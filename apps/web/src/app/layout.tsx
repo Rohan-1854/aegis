@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { connection } from "next/server";
 import { Nav } from "@/components/Nav";
 import "./globals.css";
 
@@ -11,7 +12,9 @@ export const metadata: Metadata = {
   description: "Check suspicious messages, links and emails in seconds. Protect your family's digital life.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Render per request so Next.js can stamp every script with this request's CSP nonce.
+  await connection();
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-slate-50 text-slate-900">

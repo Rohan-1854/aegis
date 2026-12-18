@@ -147,3 +147,64 @@ def test_vault_actions_are_audited_without_content(alice):
     alice.get("/api/vault/keys")
     acts = alice.get("/api/audit/me").json()
     assert {"vault.setup", "vault.keys_fetched"} <= {a["action"] for a in acts}
+
+
+# ------------------------------------------------------------------ passkey (PRF) unlock methods
+def add_credential(user_id: str) -> str:
+    from app.core.db import Credential
+
+    raw = os.urandom(32)
+    db = SessionLocal()
+    try:
+        db.add(Credential(user_id=user_id, credential_id=raw, public_key=os.urandom(77), sign_count=0))
+        db.commit()
+    finally:
+        db.close()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def prf_body(cred_id: str):
+    return {"credential_id": cred_id, "salt": b64(16), "wrapped_uk": env(48)}
+
+
+def test_prf_method_lifecycle(client):
+    uid, tok = make_user("carol")
+    as_user(client, tok)
+    cred = add_credential(uid)
+    # needs a vault first
+    assert client.post("/api/vault/unlock-methods/prf", json=prf_body(cred), headers=ORIGIN).status_code == 409
+    client.post("/api/vault/setup", json=setup_body(), headers=ORIGIN)
+
+    assert client.post("/api/vault/unlock-methods/prf", json=prf_body(cred), headers=ORIGIN).status_code == 201
+    # re-enrolling the same passkey replaces, never duplicates
+    assert client.post("/api/vault/unlock-methods/prf", json=prf_body(cred), headers=ORIGIN).status_code == 201
+    methods = client.get("/api/vault/keys").json()["unlock_methods"]
+    prf = [m for m in methods if m["type"] == "prf"]
+    assert len(prf) == 1 and prf[0]["credential_id"] == cred
+
+    recovery = next(m for m in methods if m["type"] == "recovery")
+    assert client.delete(f"/api/vault/unlock-methods/{recovery['id']}", headers=ORIGIN).status_code == 409
+    assert client.delete(f"/api/vault/unlock-methods/{prf[0]['id']}", headers=ORIGIN).status_code == 204
+    assert [m["type"] for m in client.get("/api/vault/keys").json()["unlock_methods"]] == ["recovery"]
+
+
+def test_cannot_enrol_someone_elses_passkey(client):
+    victim_id, _ = make_user("victim")
+    victim_cred = add_credential(victim_id)
+    uid, tok = make_user("mallory")
+    as_user(client, tok)
+    client.post("/api/vault/setup", json=setup_body(), headers=ORIGIN)
+    assert client.post("/api/vault/unlock-methods/prf", json=prf_body(victim_cred), headers=ORIGIN).status_code == 404
+    assert client.post("/api/vault/unlock-methods/prf", json=prf_body(b64(32)), headers=ORIGIN).status_code == 404
+
+
+def test_cannot_delete_other_users_methods(client):
+    uid, tok = make_user("dave")
+    as_user(client, tok)
+    client.post("/api/vault/setup", json=setup_body(), headers=ORIGIN)
+    cred = add_credential(uid)
+    client.post("/api/vault/unlock-methods/prf", json=prf_body(cred), headers=ORIGIN)
+    mid = next(m["id"] for m in client.get("/api/vault/keys").json()["unlock_methods"] if m["type"] == "prf")
+    _, other = make_user("eve")
+    as_user(client, other)
+    assert client.delete(f"/api/vault/unlock-methods/{mid}", headers=ORIGIN).status_code == 404

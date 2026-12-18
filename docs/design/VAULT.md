@@ -1,4 +1,4 @@
-# Aegis Vault: design (Phase 2) · DRAFT for review
+# Aegis Vault: design (Phase 2) · approved 2026-12-18
 
 **Goal:** a family vault for passwords, ID documents, notes and emergency info.
 **Promise:** the Aegis server never sees your data or your keys. If our database leaks,
@@ -158,9 +158,9 @@ Extras:
 
 | Step | Deliverable |
 |---|---|
-| 2a | Crypto library + tests; key setup; recovery-key Emergency Kit; unlock with recovery key |
-| 2b | Passkey PRF unlock (one-gesture sign-in + unlock); optional passphrase |
-| 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock |
+| 2a | Crypto library + tests; key setup; recovery-key Emergency Kit; unlock with recovery key ✅ |
+| 2b | Passkey PRF unlock (one-gesture sign-in + unlock) ✅ · strict nonce CSP ✅ · optional passphrase (later) |
+| 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock ✅ |
 | 2d | Encrypted files / ID scans (chunked) |
 | 2e | Family vaults: invites, sharing, member removal + key rotation |
 | 2f | Emergency access; breach check; vault health → Security Score |

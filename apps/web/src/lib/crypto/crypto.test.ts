@@ -1,11 +1,12 @@
-import { writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AAD, b64u, decryptBytes, DecryptionError, eciesUnwrap, eciesWrap, encryptBytes, encryptJson,
   exportPublicKey, fromB64u, generateUserKeyPair, generateWrappableKey, pad, unpad, utf8,
 } from "./core";
-import { createKeys, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithRecoveryKey, type KeysResponse } from "./keyring";
+import { createKeys, makePrfMethod, openItem, openVaultKey, PasskeyNotEnrolledError, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey, type KeysResponse } from "./keyring";
+import { takePrfResult } from "./prf";
 import { generateRecoveryKey, parseRecoveryKey, RecoveryKeyFormatError } from "./recovery";
 
 const USER = "11111111-1111-4111-8111-111111111111";
@@ -154,8 +155,64 @@ describe("interop vectors for the Python cross-check", () => {
     const alicePriv = b64u(await crypto.subtle.exportKey("pkcs8", alice.privateKey));
 
     const out = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1")), "../../../../../backend/tests/fixtures/crypto_vectors.json");
+    expect(env.v).toBe(1);
+    // Committed fixture; only (re)written when missing or on request, to avoid churn.
+    if (existsSync(out) && !process.env.REGEN_VECTORS) return;
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, JSON.stringify({ key: b64u(raw), aad, env, ecies: { env: ecies, recipient_pkcs8: alicePriv, recipient_pub: alicePub, aad: "vk-ctx" } }, null, 2));
     expect(env.v).toBe(1);
+  });
+});
+
+describe("passkey PRF unlock", () => {
+  async function enrolled() {
+    const { payload, recoveryKey, keys } = await setup();
+    const r = await unlockWithRecoveryKey(USER, keys, recoveryKey, { exportableUserKey: true });
+    expect(r.userKey?.extractable).toBe(true);
+    const prfOut = crypto.getRandomValues(new Uint8Array(32));
+    const credId = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    const method = await makePrfMethod(USER, r.userKey!, credId, new Uint8Array(prfOut));
+    keys.unlock_methods.push({ id: "p1", type: "prf", ...method });
+    return { payload, keys, prfOut, credId, method };
+  }
+
+  it("unlocks with the passkey's PRF output and opens the vault", async () => {
+    const { payload, keys, prfOut, credId } = await enrolled();
+    const id = await unlockWithPrf(USER, keys, credId, new Uint8Array(prfOut));
+    expect(id.privateKey.extractable).toBe(false);
+    await expect(openVaultKey(id, payload.personal_vault.id, payload.personal_vault.wrapped_vk)).resolves.toBeTruthy();
+  });
+
+  it("wipes the PRF output after use", async () => {
+    const { keys, prfOut, credId } = await enrolled();
+    const copy = new Uint8Array(prfOut);
+    await unlockWithPrf(USER, keys, credId, copy);
+    expect(copy.every((b) => b === 0)).toBe(true);
+  });
+
+  it("rejects a different passkey's secret", async () => {
+    const { keys, credId } = await enrolled();
+    await expect(unlockWithPrf(USER, keys, credId, crypto.getRandomValues(new Uint8Array(32)))).rejects.toBeInstanceOf(DecryptionError);
+  });
+
+  it("binds the wrapping to the credential id (server can't relabel it)", async () => {
+    const { keys, prfOut, method } = await enrolled();
+    const otherId = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    keys.unlock_methods.push({ id: "p2", type: "prf", ...method, credential_id: otherId });
+    await expect(unlockWithPrf(USER, keys, otherId, new Uint8Array(prfOut))).rejects.toBeInstanceOf(DecryptionError);
+  });
+
+  it("reports a passkey that was never enrolled", async () => {
+    const { keys, prfOut } = await enrolled();
+    await expect(unlockWithPrf(USER, keys, "unknown-cred", new Uint8Array(prfOut))).rejects.toBeInstanceOf(PasskeyNotEnrolledError);
+  });
+
+  it("strips the PRF secret from extension results before they're sent", () => {
+    const results: Record<string, unknown> = { prf: { results: { first: new Uint8Array(32).fill(7).buffer } }, credProps: { rk: true } };
+    const out = takePrfResult(results);
+    expect(out?.length).toBe(32);
+    expect(results.prf).toBeUndefined();
+    expect(JSON.stringify(results)).not.toContain("7,7");
+    expect(takePrfResult({})).toBeNull();
   });
 });

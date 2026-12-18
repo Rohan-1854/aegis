@@ -29,7 +29,7 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Tampering | Audit history edited | Hash-chained rows, `verify_chain()` (done, tested); Postgres REVOKE UPDATE/DELETE (infra/postgres) |
 | Repudiation | "I didn't log in from there" | Audit log of logins, logouts, session revocation with IP and device, visible to the user (done) |
 | Info disclosure | Session token theft from DB | Only SHA-256 of the token stored (done) |
-| Info disclosure | XSS steals session | httpOnly cookie, CSP, React escaping, links in results never rendered clickable (done; nonce-CSP TODO) |
+| Info disclosure | XSS steals session or vault keys | httpOnly cookie; strict per-request nonce CSP with 'strict-dynamic', no 'unsafe-inline' scripts, base-uri 'none' (done, verified in browser: injected inline handlers and javascript: URLs blocked); React escaping; vault keys non-extractable |
 | Info disclosure | Pasted messages leak | Not stored, not logged; only verdict and score logged for signed-in users (done) |
 | Info disclosure | Cross-tenant reads | Every query scoped by user_id; Postgres RLS policies (SQL ready, apply with migrations) |
 | DoS | Scan or auth flooding | Per-IP rate limits (in-memory now → Redis), 100 KB input cap (done) |
@@ -41,10 +41,11 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Info disclosure | QR images leak personal data | Decoded in the browser; only the decoded text is sent (done) |
 | DoS | Worker used as bulk lookup service | Per-request caps (10 domains, 10 links, 20 URLs), RDAP cache 24h (done) |
 | Elevation | Container breakout | Non-root, read-only FS, cap_drop ALL, no-new-privileges (compose, done) |
+| Info disclosure | Passkey PRF secret leaks to the server | Removed from WebAuthn extension results before any request; kept in memory only, single-use, wiped after use or 2 min (done, unit-tested) |
+| Spoofing | Attacker attaches their own passkey to a victim's vault | Server only accepts credential ids registered to the signed-in user; wrapping needs the User Key, which needs the recovery key (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch
 - Rate limiter is per-process memory → move to Redis.
-- CSP still allows `'unsafe-inline'` scripts → nonce-based CSP.
 - Dev uses SQLite and `create_all`; production needs Postgres and Alembic migrations.
 - Account recovery is not built yet (lose every passkey = lose the account). Plan: recovery codes and a second passkey nudge (nudge done).
