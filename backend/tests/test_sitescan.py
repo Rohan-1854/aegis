@@ -423,3 +423,21 @@ def test_failure_counter_is_atomic(client, monkeypatch):
         site_routes._still_owned(a, sa)
         site_routes._still_owned(b, sb)
     assert client.get("/api/sites").json()[0]["verified"] is False  # 2 failures counted, not 1
+
+
+@pytest.mark.parametrize("check", [
+    {"id": "exposed:/.env", "category": "exposure", "status": "fail", "severity": "high", "title": "Exposed: /.env"},
+    {"id": "exposed", "category": "exposure", "status": "pass", "severity": "high", "title": "No files exposed"},
+    {"id": "legacy_tls", "category": "https", "status": "warn", "severity": "low", "title": "Old TLS"},
+    {"category": "https", "status": "pass"},
+])
+def test_passive_result_with_owner_only_findings_is_rejected(client, monkeypatch, check):
+    def fake(path, body, timeout):
+        assert body["deep"] is False
+        return {**fake_result(body["host"], False), "checks": [check]}
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 503
+    assert client.get("/api/sites").json()[0]["last"] is None  # nothing stored

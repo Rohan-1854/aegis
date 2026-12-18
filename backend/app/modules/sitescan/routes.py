@@ -194,13 +194,26 @@ def _still_owned(db: Session, s: Site) -> bool:
     return False
 
 
+def _has_owner_only_findings(checks: list) -> bool:
+    """Exposed-file results and a real legacy-TLS verdict exist only in deep scans; a passive
+    result carrying them is malformed (or forged) and must not be stored."""
+    for c in checks:
+        cid = c.get("id") if isinstance(c, dict) else None
+        if not isinstance(cid, str):
+            return True
+        if cid == "exposed" or cid.startswith("exposed:") or (cid == "legacy_tls" and c.get("status") != "info"):
+            return True
+    return False
+
+
 def perform_scan(db: Session, s: Site) -> SiteScan:
     """Run a scan for a site, store it, prune history, and alert on regressions."""
     deep = _still_owned(db, s)
     prev = _latest(db, s.id, deep=deep)  # compare like with like: passive vs deep coverage
     result = _scanner("/site-scan", {"host": s.host, "deep": deep}, 90)
     if (result.get("host") != s.host or not isinstance(result.get("checks"), list)
-            or result.get("deep") is not deep or result.get("coverage") != ("deep" if deep else "passive")):
+            or result.get("deep") is not deep or result.get("coverage") != ("deep" if deep else "passive")
+            or (not deep and _has_owner_only_findings(result["checks"]))):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan returned an unexpected result")
     scan = SiteScan(site_id=s.id, score=int(result["score"]), grade=str(result["grade"])[:2], deep=deep, result=result)
     db.add(scan)
