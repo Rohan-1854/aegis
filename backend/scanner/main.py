@@ -16,7 +16,7 @@ from fastapi import FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
 from scanner import intel, sitescan
-from scanner.netguard import BlockedRequest
+from scanner.netguard import BlockedRequest, BudgetExceeded
 
 ENV = os.getenv("AEGIS_ENV", "development")
 TOKEN = os.getenv("AEGIS_SCANNER_TOKEN") or ("dev-only-scanner-token" if ENV == "development" else "")
@@ -67,6 +67,8 @@ def site_scan(body: SiteScanRequest, x_scanner_token: str | None = Header(defaul
     _auth(x_scanner_token)
     try:
         return sitescan.run(body.host, deep=body.deep)
+    except BudgetExceeded:  # fixed text; the API treats any non-200 as "try later", never as no proof
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
@@ -76,6 +78,8 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
     _auth(x_scanner_token)
     try:
         return {"method": sitescan.verify(body.host, body.token)}
+    except BudgetExceeded:  # fixed text; the API treats any non-200 as "try later", never as no proof
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 

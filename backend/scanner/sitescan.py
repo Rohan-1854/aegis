@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 from app.modules.sitescan.hosts import normalize_host  # pure function, shared with the API
 from scanner import intel
-from scanner.netguard import BlockedRequest, FetchResult, TLSInfo, legacy_tls_accepted, safe_request, tls_probe
+from scanner.netguard import BlockedRequest, BudgetExceeded, FetchResult, TLSInfo, legacy_tls_accepted, safe_request, tls_probe
 
 WEIGHT = {"high": 10, "medium": 5, "low": 2}
 CATEGORIES = {
@@ -273,6 +273,8 @@ def exposure_checks(host: str, fetch=safe_request) -> list[Check]:
     for path, what, looks_real in PROBES:
         try:
             r = fetch(f"https://{host}{path}", max_redirects=0, max_body=32_768, timeout=5.0)
+        except BudgetExceeded:
+            raise  # never read a spent budget as "nothing there"
         except BlockedRequest:
             continue
         if r.status == 200 and looks_real(r.body or b""):
@@ -289,6 +291,8 @@ def security_txt_check(host: str, fetch=safe_request) -> Check:
     try:
         r = fetch(f"https://{host}/.well-known/security.txt", max_redirects=2, max_body=32_768)
         ok = r.status == 200 and b"contact:" in (r.body or b"").lower()
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except BlockedRequest:
         ok = False
     if ok:
@@ -328,6 +332,8 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
         if key not in cache:
             try:
                 cache[key] = doh(name, rtype)
+            except BudgetExceeded:
+                raise  # never read a spent budget as "nothing there"
             except (BlockedRequest, ValueError, OSError):
                 cache[key] = []
         return cache[key]
@@ -335,6 +341,8 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
     def safe(fn, *a, **k):
         try:
             return fn(*a, **k)
+        except BudgetExceeded:
+            raise  # never read a spent budget as "nothing there"
         except (BlockedRequest, OSError, ValueError):
             return None
 
@@ -381,12 +389,16 @@ def verify(host: str, token: str, fetch=safe_request, dns_lookup=doh) -> str | N
     try:
         if want in dns_lookup(f"_aegis-verify.{host}", "TXT"):
             return "dns"
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except (BlockedRequest, ValueError, OSError):
         pass
     try:
         r = fetch(f"https://{host}/.well-known/aegis-verify.txt", max_redirects=0, max_body=4096)
         if r.status == 200 and want in (r.body or b"").decode("utf-8", "replace"):
             return "file"
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except BlockedRequest:
         pass
     return None

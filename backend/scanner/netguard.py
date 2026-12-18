@@ -13,6 +13,9 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
+import time
+from collections import deque
 
 import certifi
 from dataclasses import dataclass, field
@@ -36,6 +39,65 @@ class BlockedRequest(Exception):
     """The request was refused for safety reasons."""
 
 
+class BudgetExceeded(BlockedRequest):
+    """A connection budget is spent. Callers must not treat this as "nothing there":
+    the scan fails as a whole (scanner/sitescan.py) and the API treats it as unavailable."""
+
+
+# The DoH resolver we chose ourselves; lookups there are not traffic to the scanned site.
+RESOLVER_HOSTS = frozenset({"cloudflare-dns.com"})
+
+
+class ConnectionBudget:
+    """Sliding-window budget on outbound connection attempts, charged before connecting.
+
+    Per destination host (covers redirect targets and probes, whoever asked for them) and
+    globally. Memory is bounded: at most `max_hosts` tracked hosts; when full, only hosts
+    whose window has fully expired are dropped, never live budgets, and a new host is
+    refused if none can be dropped (fail closed). In-memory because the scanner runs as
+    one process; several replicas need a shared, isolated coordinator first (chat.md #32).
+    Starting values are policy, to be checked against local measurements before release.
+    """
+
+    def __init__(self, per_host: int = 60, global_limit: int = 600, window: float = 60.0,
+                 max_hosts: int = 10_000, exempt: frozenset[str] = RESOLVER_HOSTS, clock=time.monotonic):
+        self.per_host, self.global_limit, self.window = per_host, global_limit, window
+        self.max_hosts, self.exempt, self.clock = max_hosts, exempt, clock
+        self._hosts: dict[str, deque[float]] = {}
+        self._all: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def _prune(self, q: deque[float], now: float) -> None:
+        while q and q[0] <= now - self.window:
+            q.popleft()
+
+    def take(self, host: str) -> None:
+        host = host.lower().rstrip(".")
+        if host in self.exempt:
+            return
+        with self._lock:
+            now = self.clock()
+            self._prune(self._all, now)
+            if len(self._all) >= self.global_limit:
+                raise BudgetExceeded("global connection budget spent")
+            q = self._hosts.get(host)
+            if q is None:
+                if len(self._hosts) >= self.max_hosts:
+                    for h in [h for h, hq in self._hosts.items() if not hq or hq[-1] <= now - self.window]:
+                        del self._hosts[h]
+                    if len(self._hosts) >= self.max_hosts:
+                        raise BudgetExceeded("too many destinations in this window")
+                q = self._hosts[host] = deque()
+            self._prune(q, now)
+            if len(q) >= self.per_host:
+                raise BudgetExceeded("per-host connection budget spent")
+            q.append(now)
+            self._all.append(now)
+
+
+BUDGET = ConnectionBudget()
+
+
 def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
@@ -45,7 +107,11 @@ def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
 
 
 def resolve_public(host: str, port: int) -> str:
-    """Resolve host and return one IP, refusing if ANY answer is non-public."""
+    """Resolve host and return one IP, refusing if ANY answer is non-public.
+
+    Every outbound connection resolves through here first, so this is where an attempt is
+    charged to the connection budget (before DNS, before connecting)."""
+    BUDGET.take(host)
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as e:
