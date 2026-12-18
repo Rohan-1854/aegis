@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Container images pinned by digest (branch `ci/image-pins`)
+- Base images (`python:3.13-slim`, `node:24-alpine`) and the Compose Postgres image are pinned by digest,
+  so a re-pushed tag can't change what we build or run. Weekly Dependabot PRs (7-day cooldown) move the pins.
+  Redis is pinned in its own change (PR #8).
+
 ## CI supply-chain hardening (branch `ci/supply-chain`, PR pending)
 - Every GitHub Action pinned to a full commit SHA; the Semgrep container pinned by digest.
 - Trivy action moved to v0.35.0 (the old `0.28.0` tag was deleted after the March 2026 compromise,

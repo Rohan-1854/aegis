@@ -17,3 +17,12 @@ updates:
     directory: /apps/web
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+  # Container images are pinned by digest (tag kept for readability); these PRs move the pins.
+  - package-ecosystem: docker
+    directories: [/backend, /apps/web]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
