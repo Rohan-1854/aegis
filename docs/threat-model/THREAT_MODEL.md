@@ -57,6 +57,10 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Info disclosure | Health summary leaks vault contents | Only 7 integers, strict schema (done, tested) |
 | Elevation | Site Scan used as an SSRF proxy into internal networks | Hostname validation (no IPs/internal TLDs) + netguard: public IPs only, pinned connection, ports 80/443, size/time caps; scanner isolated (done, tested) |
 | Abuse | Site Scan used to probe other people's sites | Passive visitor-level checks only unless ownership is proven (DNS TXT or file token); probe contents never stored or returned; per-site and per-user rate limits (done, tested) |
+| Elevation | Push subscription endpoint used for SSRF | Endpoints must be https on known push-service hosts; no redirects (done, tested) |
+| Spoofing | Someone adds another person's email or Telegram to receive their alerts, or to spam | Email proven by a 6-digit code (hashed, 15 min, 5 attempts, rate limited); Telegram by a one-time link from the logged-in account, private chats only (done, tested) |
+| Info disclosure | Alert content leaks through email/Telegram/push providers | Fixed generic text only, no names or vault data; push payloads end-to-end encrypted (RFC 8291) (done, tested) |
+| Denial of service | Alerts break or slow the action that triggered them | Outbox + background worker; rule errors are caught and logged (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

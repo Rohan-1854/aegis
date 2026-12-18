@@ -2,6 +2,14 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Phase 4: Alerts
+- Bell in the menu with an unread count, and an Alerts page.
+- Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);
+  choose "urgent only", "important and urgent" or "everything" per destination.
+- Alerts for new-device sign-ins, emergency access (requested, released, opened), blocked invites,
+  family changes, newly breached passwords, and websites that get worse (exposed file, new problem, grade drop).
+- Websites are rescanned automatically every week.
+
 ## Phase 3: Site Scan (`12e081a`)
 - Website report card with A–F grade, score and a "How to fix" for every problem.
 - Checks: certificate, expiry, TLS version, http→https redirect, HSTS, CSP, nosniff,

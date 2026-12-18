@@ -44,6 +44,24 @@ class Settings(BaseSettings):
     scanner_token: str = ""
     scanner_timeout_seconds: float = 8.0
 
+    # Alerts. The worker thread delivers alerts, polls Telegram and rescans sites weekly.
+    alerts_worker: bool = True
+    app_url: str = "http://localhost:3000"  # used in links inside emails / Telegram messages
+    # Email (SMTP). Empty host: in development, emails are written to outbox_dir instead.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = "Aegis <alerts@localhost>"
+    smtp_starttls: bool = True
+    outbox_dir: str = "./outbox"
+    # Telegram bot (create one with @BotFather). Empty: Telegram alerts are unavailable.
+    telegram_bot_token: str = ""
+    telegram_bot_username: str = ""
+    # Web Push VAPID key: PEM text or a file path. Empty: dev key generated in storage_dir.
+    vapid_private_key: str = ""
+    vapid_subject: str = "mailto:security@localhost"
+
     @property
     def effective_scanner_token(self) -> str:
         if self.scanner_token:

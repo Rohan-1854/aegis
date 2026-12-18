@@ -12,6 +12,7 @@ __pycache__/
 .pytest_cache/
 *.db
 backend/storage/
+backend/outbox/
 
 # node
 node_modules/

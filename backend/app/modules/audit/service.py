@@ -63,7 +63,14 @@ def record(
         event.row_hash = _digest(prev, _payload(event))
         db.add(event)
         db.commit()
-        return event
+    _alert(db, event)  # outside the chain lock
+    return event
+
+
+def _alert(db: Session, event: AuditEvent) -> None:
+    from app.modules.alerts.service import on_audit  # late import: alerts depends on audit models
+
+    on_audit(db, event)
 
 
 def verify_chain(db: Session) -> tuple[bool, int | None]:

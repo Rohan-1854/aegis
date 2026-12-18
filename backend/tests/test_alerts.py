@@ -1,0 +1,294 @@
+"""Alerts: rules, delivery/outbox, channels (email, Telegram, push), privacy and access control."""
+import re
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from app.core.config import get_settings
+from app.core.db import AuditEvent, SessionLocal
+from app.modules.alerts import senders, service, worker
+from app.modules.alerts.models import AlertChannel, AlertCode, AlertDelivery, Notification
+from app.modules.audit.service import record
+from app.modules.sitescan import routes as site_routes
+from tests.conftest import ORIGIN
+from tests.test_vault_api import as_user, make_user
+from tests.test_vault_emergency import backdate, em  # noqa: F401  (fixture)
+
+CHROME_WIN = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36"
+SAFARI_IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+
+
+class FakeReq:
+    def __init__(self, ua):
+        self.headers = {"user-agent": ua}
+        self.client = type("C", (), {"host": "203.0.113.5"})()
+
+
+@pytest.fixture
+def outbox():
+    d = Path(get_settings().outbox_dir)
+    for f in d.glob("*.eml"):
+        f.unlink()
+    return d
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """Capture external sends instead of making network calls."""
+    calls = []
+    monkeypatch.setattr(senders, "send_telegram", lambda chat, text: calls.append(("telegram", chat, text)))
+    monkeypatch.setattr(senders, "send_push", lambda sub, payload, urgent: calls.append(("push", sub["endpoint"], payload)))
+    return calls
+
+
+def drain():
+    with SessionLocal() as db:
+        return service.process_pending(db)
+
+
+def latest_code(outbox: Path) -> str:
+    mails = sorted(outbox.glob("*.eml"))
+    return re.search(r"Your code is (\d{6})", mails[-1].read_text(encoding="utf-8"))[1]
+
+
+def alerts(client):
+    return client.get("/api/alerts").json()
+
+
+# ------------------------------------------------------------------ rules
+def test_device_names():
+    assert service.device_of(CHROME_WIN) == "Chrome on Windows"
+    assert service.device_of(SAFARI_IPHONE) == "Safari on iPhone"
+    assert service.device_of(None) == "a browser on an unknown device"
+
+
+def test_new_device_sign_in(client):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    with SessionLocal() as db:
+        record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # first ever: no alert
+        record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # same device: no alert
+        record(db, "auth.login", "success", FakeReq(SAFARI_IPHONE), user_id=uid)  # new device: alert
+        record(db, "auth.login", "success", FakeReq(SAFARI_IPHONE), user_id=uid)  # known now
+    [a] = alerts(client)
+    assert a["kind"] == "auth.new_device" and a["severity"] == "high" and "Safari on iPhone" in a["title"]
+    assert client.get("/api/alerts/unread").json() == {"count": 1, "high": 1}
+    client.post("/api/alerts/read", json={}, headers=ORIGIN)
+    assert client.get("/api/alerts/unread").json()["count"] == 0
+
+
+def test_emergency_alerts_reach_the_right_people(em, sent):  # noqa: F811
+    c, gid = em["c"], em["gid"]
+    as_user(c, em["b"])
+    c.post(f"/api/vault/emergency/{gid}/request", headers=ORIGIN)
+    as_user(c, em["a"])
+    kinds = [a["kind"] for a in alerts(c)]
+    assert "vault.emergency_requested" in kinds
+    as_user(c, em["b"])
+    assert "vault.emergency_requested" not in [a["kind"] for a in alerts(c)]  # not to the requester
+
+    backdate(gid, 49)
+    with SessionLocal() as db:
+        worker.announce_released(db)
+        worker.announce_released(db)  # once only
+    as_user(c, em["a"])
+    assert [a["kind"] for a in alerts(c)].count("vault.emergency_released") == 1
+    as_user(c, em["b"])
+    assert [a["kind"] for a in alerts(c)].count("vault.emergency_available") == 1
+    c.get(f"/api/vault/emergency/{gid}/items")
+    c.get(f"/api/vault/emergency/{gid}/items")
+    as_user(c, em["a"])
+    assert [a["kind"] for a in alerts(c)].count("vault.emergency_opened") == 1  # deduplicated
+
+
+def test_alert_failure_never_breaks_the_action(client, monkeypatch):
+    uid, tok = make_user("alice")
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(service, "notify", boom)
+    with SessionLocal() as db:
+        record(db, "vault.passkey_unlock_enabled", "success", None, user_id=uid)  # must not raise
+        assert db.scalar(select(AuditEvent).where(AuditEvent.user_id == uid))
+
+
+# ------------------------------------------------------------------ email channel
+def test_email_verify_and_delivery(client, outbox, sent):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    assert client.post("/api/alerts/channels/email", json={"email": "not-an-email"}, headers=ORIGIN).status_code == 422
+    ch = client.post("/api/alerts/channels/email", json={"email": "alice@example.org"}, headers=ORIGIN).json()
+    assert ch["verified"] is False and ch["address"] == "alice@example.org"
+    assert client.post("/api/alerts/channels/email", json={"email": "ALICE@example.org"}, headers=ORIGIN).status_code == 409
+    code = latest_code(outbox)
+    with SessionLocal() as db:
+        assert code not in str([c.code_hash for c in db.scalars(select(AlertCode))])  # only a hash is stored
+
+    # unverified channels get nothing
+    client.post("/api/alerts/test", headers=ORIGIN)
+    assert drain() == 0
+
+    wrong = "000000" if code != "000000" else "111111"
+    assert client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": wrong}, headers=ORIGIN).status_code == 400
+    assert client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": code}, headers=ORIGIN).json()["verified"]
+
+    before = len(list(outbox.glob("*.eml")))
+    with SessionLocal() as db:
+        service.notify(db, uid, "x", "high", "Hello", "Body text", "/vault")
+        service.notify(db, uid, "y", "low", "Quiet", "Low alerts stay in the app", "/vault")  # below 'medium'
+    assert drain() == 1
+    mails = sorted(outbox.glob("*.eml"))
+    assert len(mails) == before + 1
+    text = mails[-1].read_text(encoding="utf-8")
+    assert "Subject: Aegis: Hello" in text and "http://localhost:3000/vault" in text
+
+
+def test_code_attempts_are_limited(client, outbox):
+    _, tok = make_user("alice")
+    as_user(client, tok)
+    ch = client.post("/api/alerts/channels/email", json={"email": "a@example.org"}, headers=ORIGIN).json()
+    code = latest_code(outbox)
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": wrong}, headers=ORIGIN)
+    r = client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": code}, headers=ORIGIN)
+    assert r.status_code == 400 and "expired" in r.json()["detail"]  # locked; must request a new code
+
+
+# ------------------------------------------------------------------ push + telegram
+PUSH = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc123",
+        "keys": {"p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                 "auth": "BTBZMqHH6r4Tts7J_aSIgg"}}
+
+
+def test_push_channel(client, sent):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    bad = {**PUSH, "endpoint": "https://internal.example.org/hook"}
+    assert client.post("/api/alerts/channels/push", json=bad, headers=ORIGIN).status_code == 422  # SSRF guard
+    ch = client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN).json()
+    again = client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN).json()
+    assert again["id"] == ch["id"]  # same browser: no duplicate
+    client.post("/api/alerts/test", headers=ORIGIN)
+    assert drain() == 1 and sent[-1][0] == "push" and sent[-1][2]["url"] == "/alerts"
+    assert client.get("/api/alerts/config").json()["push_key"]
+
+
+def test_gone_subscription_is_turned_off(client, monkeypatch):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    ch = client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN).json()
+
+    def gone(*a, **k):
+        raise senders.GoneError("subscription expired")
+
+    monkeypatch.setattr(senders, "send_push", gone)
+    client.post("/api/alerts/test", headers=ORIGIN)
+    drain()
+    [c] = client.get("/api/alerts/channels").json()
+    assert c["id"] == ch["id"] and c["verified"] is False and "expired" in c["last_error"]
+
+
+def test_transient_failure_retries_with_backoff(client, monkeypatch):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN)
+
+    def flaky(*a, **k):
+        raise senders.SendError("push: http_503")
+
+    monkeypatch.setattr(senders, "send_push", flaky)
+    client.post("/api/alerts/test", headers=ORIGIN)
+    assert drain() == 0
+    with SessionLocal() as db:
+        d = db.scalar(select(AlertDelivery).join(Notification).where(Notification.user_id == uid))
+        assert d.status == "pending" and d.attempts == 1 and d.error == "push: http_503"
+    assert drain() == 0  # not due yet
+
+
+def test_telegram_link(client, sent, monkeypatch):
+    uid, tok = make_user("alice")
+    as_user(client, tok)
+    assert client.post("/api/alerts/channels/telegram", headers=ORIGIN).status_code == 503  # bot not configured
+    monkeypatch.setattr(senders, "telegram_configured", lambda: True)
+    monkeypatch.setattr(get_settings(), "telegram_bot_username", "AegisTestBot")
+    link = client.post("/api/alerts/channels/telegram", headers=ORIGIN).json()["link"]
+    token = link.split("?start=")[1]
+    assert link.startswith("https://t.me/AegisTestBot?start=")
+    with SessionLocal() as db:
+        worker.handle_telegram_update(db, {"message": {"chat": {"id": 42, "type": "group"}, "text": f"/start {token}"}})
+        assert client.get("/api/alerts/channels").json() == []  # group chats are ignored
+        worker.handle_telegram_update(db, {"message": {"chat": {"id": 42, "type": "private", "first_name": "A"}, "text": f"/start {token}"}})
+        worker.handle_telegram_update(db, {"message": {"chat": {"id": 99, "type": "private"}, "text": f"/start {token}"}})  # reused
+    [ch] = client.get("/api/alerts/channels").json()
+    assert ch["type"] == "telegram" and ch["verified"] and ch["address"] is None
+    assert "expired" in sent[-1][2]  # the second chat was refused
+    client.post("/api/alerts/test", headers=ORIGIN)
+    drain()
+    assert sent[-1][:2] == ("telegram", 42)
+
+
+# ------------------------------------------------------------------ privacy + access
+def test_external_messages_are_generic(em, sent):  # noqa: F811
+    c, gid = em["c"], em["gid"]
+    as_user(c, em["a"])
+    c.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN)
+    as_user(c, em["b"])
+    c.post(f"/api/vault/emergency/{gid}/request", headers=ORIGIN)
+    drain()
+    payload = sent[-1][2]
+    assert "Emergency access" in payload["title"]
+    assert "bob" not in str(payload).lower()  # no names leave Aegis
+
+
+def test_channels_and_alerts_are_private(client):
+    _, a = make_user("alice")
+    as_user(client, a)
+    ch = client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN).json()
+    client.post("/api/alerts/test", headers=ORIGIN)
+    _, b = make_user("bob")
+    as_user(client, b)
+    assert client.get("/api/alerts").json() == [] and client.get("/api/alerts/channels").json() == []
+    assert client.delete(f"/api/alerts/channels/{ch['id']}", headers=ORIGIN).status_code == 404
+    assert client.put(f"/api/alerts/channels/{ch['id']}", json={"min_severity": "low"}, headers=ORIGIN).status_code == 404
+    assert client.post("/api/alerts/read", json={}, headers=ORIGIN).json()["marked"] == 0
+    as_user(client, a)
+    assert client.get("/api/alerts/unread").json()["count"] == 1
+    assert client.put(f"/api/alerts/channels/{ch['id']}", json={"min_severity": "loud"}, headers=ORIGIN).status_code == 422
+
+
+def test_requires_login(client):
+    assert client.get("/api/alerts").status_code == 401
+    assert client.post("/api/alerts/channels/push", json=PUSH, headers=ORIGIN).status_code == 401
+
+
+# ------------------------------------------------------------------ site + health hooks
+def test_site_regression_alerts(client, monkeypatch):
+    _, tok = make_user("alice")
+    as_user(client, tok)
+    results = iter([
+        {"score": 92, "grade": "A", "checks": []},
+        {"score": 70, "grade": "C", "checks": []},
+        {"score": 60, "grade": "D", "checks": [{"id": "exposed:/.env", "category": "exposure", "status": "fail",
+                                                  "severity": "high", "title": "Exposed: /.env"}]},
+    ])
+    monkeypatch.setattr(site_routes, "_scanner", lambda path, body, t: {**next(results), "host": body["host"], "deep": True})
+    sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    with SessionLocal() as db:
+        from app.modules.sitescan.models import Site
+        for _ in range(3):
+            site_routes.perform_scan(db, db.get(Site, sid))
+    kinds = [a["kind"] for a in alerts(client)]
+    assert kinds == ["site.exposed", "site.grade_drop"]
+
+
+def test_new_breach_alert(client):
+    _, tok = make_user("alice")
+    as_user(client, tok)
+    body = {"score": 80, "total": 10, "weak": 0, "reused": 0, "breached": 0, "expiring": 0, "breach_checked": True}
+    client.put("/api/vault/health", json=body, headers=ORIGIN)
+    client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)
+    client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)  # unchanged: no repeat
+    assert [a["kind"] for a in alerts(client)] == ["vault.breached"]

@@ -50,11 +50,18 @@ class HealthIn(BaseModel):
 @router.put("/health")
 def put_health(body: HealthIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     h = db.get(VaultHealth, user.id) or VaultHealth(user_id=user.id)
+    before = h.breached if h.breach_checked else 0
     for k, v in body.model_dump().items():
         setattr(h, k, v)
     h.updated_at = utcnow()
     db.add(h)
     db.commit()
+    if body.breach_checked and body.breached > (before or 0):
+        from app.modules.alerts.service import notify
+
+        notify(db, user.id, "vault.breached", "high", "A password in your Vault appeared in a data breach",
+               "Change it on that website now (and anywhere else you used it). Open your Vault's health panel to see which one.",
+               "/vault", dedupe_key=str(body.breached), dedupe_minutes=24 * 60)
     return {"ok": True}
 
 

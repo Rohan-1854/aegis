@@ -17,6 +17,7 @@ export function proxy(request: NextRequest) {
     "img-src 'self' blob: data:",
     "font-src 'self'",
     "connect-src 'self'",
+    "worker-src 'self'", // only /sw.js (push alerts)
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",

@@ -121,12 +121,12 @@ def verify_site(sid: str, request: Request, user: User = Depends(current_user), 
     return _site_out(db, s)
 
 
-@router.post("/{sid}/scan", dependencies=[Depends(rate_limit("site_scan", "rate_limit_scan"))])
-def scan_site(sid: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    s = _site(db, sid, user)
-    last = _latest(db, s.id)
-    if last and _aware(last.created_at) > utcnow() - MIN_INTERVAL:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "This site was scanned moments ago. Try again in a couple of minutes.")
+GRADES = "ABCDF"
+
+
+def perform_scan(db: Session, s: Site) -> SiteScan:
+    """Run a scan for a site, store it, prune history, and alert on regressions."""
+    prev = _latest(db, s.id)
     result = _scanner("/site-scan", {"host": s.host, "deep": s.verified}, 90)
     if result.get("host") != s.host or not isinstance(result.get("checks"), list):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan returned an unexpected result")
@@ -137,8 +137,40 @@ def scan_site(sid: str, request: Request, user: User = Depends(current_user), db
     for o in old:
         db.delete(o)
     db.commit()
+    if prev:
+        _alert_regressions(db, s, prev, scan)
+    return scan
+
+
+def _alert_regressions(db: Session, s: Site, prev: SiteScan, scan: SiteScan) -> None:
+    from app.modules.alerts.service import notify
+
+    was = {c["id"] for c in prev.result.get("checks", []) if c.get("status") == "fail"}
+    new_fails = [c for c in scan.result.get("checks", []) if c.get("status") == "fail" and c["id"] not in was]
+    if any(c["category"] == "exposure" for c in new_fails):
+        c = next(c for c in new_fails if c["category"] == "exposure")
+        notify(db, s.user_id, "site.exposed", "high", f"{s.host}: sensitive file exposed",
+               f"{c['title']}. Anyone can download it. Block it on your web server now, then change any passwords "
+               "or keys it contained.", "/sites", dedupe_key=f"{s.id}:{c['id']}", dedupe_minutes=24 * 60)
+    elif new_fails:
+        notify(db, s.user_id, "site.new_problem", "high" if any(c["severity"] == "high" for c in new_fails) else "medium",
+               f"{s.host}: new security problem", "New since the last scan: " + "; ".join(c["title"] for c in new_fails[:3]) + ".",
+               "/sites", dedupe_key=f"{s.id}:" + ",".join(sorted(c["id"] for c in new_fails)), dedupe_minutes=24 * 60)
+    elif GRADES.find(scan.grade) > GRADES.find(prev.grade) >= 0:
+        notify(db, s.user_id, "site.grade_drop", "medium", f"{s.host} dropped from {prev.grade} to {scan.grade}",
+               f"Its score went from {prev.score} to {scan.score}. Open Site Scan to see what changed.", "/sites",
+               dedupe_key=f"{s.id}:{scan.grade}", dedupe_minutes=24 * 60)
+
+
+@router.post("/{sid}/scan", dependencies=[Depends(rate_limit("site_scan", "rate_limit_scan"))])
+def scan_site(sid: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    s = _site(db, sid, user)
+    last = _latest(db, s.id)
+    if last and _aware(last.created_at) > utcnow() - MIN_INTERVAL:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "This site was scanned moments ago. Try again in a couple of minutes.")
+    scan = perform_scan(db, s)
     record(db, "site.scanned", "success", request, user_id=user.id, details={"host": s.host, "grade": scan.grade})
-    return {**result, "id": scan.id}
+    return {**scan.result, "id": scan.id}
 
 
 @router.get("/{sid}/report")

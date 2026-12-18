@@ -7,6 +7,8 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.core.config import get_settings
 from app.core.db import init_db
 from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
+from app.modules.alerts import worker as alerts_worker
+from app.modules.alerts.routes import router as alerts_router
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.scamcheck.routes import router as scamcheck_router
@@ -23,7 +25,10 @@ settings = get_settings()
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()  # dev convenience; production uses Alembic migrations
+    stop = alerts_worker.start()
     yield
+    if stop:
+        stop.set()
 
 
 app = FastAPI(
@@ -58,6 +63,7 @@ app.include_router(emergency_router)
 app.include_router(health_router)
 app.include_router(score_router)
 app.include_router(sites_router)
+app.include_router(alerts_router)
 
 
 @app.get("/api/health")

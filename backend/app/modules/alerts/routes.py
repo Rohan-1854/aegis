@@ -1,0 +1,230 @@
+"""Alerts API: the in-app alert list and the user's delivery channels."""
+import secrets
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.core.db import User, get_db, utcnow
+from app.core.security import _aware, current_user, rate_limit
+from app.modules.alerts import senders
+from app.modules.alerts.models import AlertChannel, AlertCode, Notification
+from app.modules.alerts.service import LEVEL, notify, valid_email
+from app.modules.alerts.webpush import valid_endpoint
+from app.modules.alerts.worker import code_hash
+from app.modules.audit.service import record
+
+router = APIRouter(prefix="/api/alerts", tags=["alerts"])
+
+MAX_CHANNELS = 10
+CODE_TTL = timedelta(minutes=15)
+MAX_CODE_ATTEMPTS = 5
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ReadBody(Strict):
+    ids: list[str] | None = Field(default=None, max_length=200)  # None = all
+
+
+class NewEmail(Strict):
+    email: str = Field(max_length=254)
+
+
+class VerifyCode(Strict):
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class PushKeys(Strict):
+    p256dh: str = Field(pattern=r"^[A-Za-z0-9_-]{80,100}$")
+    auth: str = Field(pattern=r"^[A-Za-z0-9_-]{16,32}$")
+
+
+class NewPush(Strict):
+    endpoint: str = Field(max_length=1024)
+    keys: PushKeys
+    label: str = Field(default="This browser", max_length=80)
+
+
+class ChannelUpdate(Strict):
+    min_severity: str = Field(pattern=r"^(high|medium|low)$")
+
+
+def _out(c: AlertChannel) -> dict:
+    shown = {"email": lambda t: t.get("email"), "telegram": lambda t: None, "push": lambda t: None}[c.type](c.target)
+    return {"id": c.id, "type": c.type, "label": c.label, "address": shown, "verified": c.verified,
+            "min_severity": c.min_severity, "last_error": c.last_error, "created_at": c.created_at.isoformat(),
+            "endpoint": c.target.get("endpoint") if c.type == "push" else None}
+
+
+def _channel(db: Session, cid: str, user: User) -> AlertChannel:
+    c = db.get(AlertChannel, cid)
+    if not c or c.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+    return c
+
+
+def _room(db: Session, user: User) -> None:
+    if db.scalar(select(func.count()).select_from(AlertChannel).where(AlertChannel.user_id == user.id)) >= MAX_CHANNELS:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"You can have up to {MAX_CHANNELS} alert destinations")
+
+
+# ------------------------------------------------------------------ alerts
+@router.get("")
+def list_alerts(limit: int = 50, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
+                      .order_by(Notification.created_at.desc()).limit(max(1, min(limit, 200))))
+    return [{"id": n.id, "kind": n.kind, "severity": n.severity, "title": n.title, "body": n.body, "link": n.link,
+             "at": n.created_at.isoformat(), "read": n.read_at is not None} for n in rows]
+
+
+@router.get("/unread")
+def unread(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    q = select(Notification.severity, func.count()).where(Notification.user_id == user.id, Notification.read_at.is_(None)) \
+        .group_by(Notification.severity)
+    counts = dict(db.execute(q).all())
+    return {"count": sum(counts.values()), "high": counts.get("high", 0)}
+
+
+@router.post("/read")
+def mark_read(body: ReadBody, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    q = update(Notification).where(Notification.user_id == user.id, Notification.read_at.is_(None))
+    if body.ids is not None:
+        q = q.where(Notification.id.in_(body.ids))
+    n = db.execute(q.values(read_at=utcnow())).rowcount
+    db.commit()
+    return {"marked": n}
+
+
+@router.post("/test", dependencies=[Depends(rate_limit("alerts_test", "rate_limit_auth"))])
+def test_alert(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    notify(db, user.id, "test", "high", "Test alert", "This is a test from Aegis. If you can read this, alerts reach you here.",
+           "/alerts")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ channels
+@router.get("/config")
+def config():
+    return {"email": senders.email_configured(), "telegram": senders.telegram_configured(),
+            "telegram_bot": senders.get_settings().telegram_bot_username or None, "push_key": senders.vapid().public_b64}
+
+
+@router.get("/channels")
+def list_channels(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return [_out(c) for c in db.scalars(select(AlertChannel).where(AlertChannel.user_id == user.id).order_by(AlertChannel.created_at))]
+
+
+def _send_code(db: Session, user: User, ch: AlertChannel) -> None:
+    for old in db.scalars(select(AlertCode).where(AlertCode.channel_id == ch.id)):
+        db.delete(old)
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    db.add(AlertCode(user_id=user.id, channel_id=ch.id, purpose="email", code_hash=code_hash(f"{ch.id}:{code}"),
+                     expires_at=utcnow() + CODE_TTL))
+    db.commit()
+    try:
+        senders.send_email(ch.target["email"], "Your Aegis verification code",
+                           f"Your code is {code}\n\nEnter it in Aegis to start getting security alerts at this address. "
+                           "It expires in 15 minutes. If you didn't ask for this, ignore this email.")
+    except (senders.SendError, senders.GoneError):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "We couldn't send the email. Check the address and try again.")
+
+
+@router.post("/channels/email", status_code=201, dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
+def add_email(body: NewEmail, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    email = body.email.strip()
+    if not valid_email(email):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "That doesn't look like an email address.")
+    if not senders.email_configured():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Email alerts aren't set up on this server yet.")
+    _room(db, user)
+    dup = db.scalars(select(AlertChannel).where(AlertChannel.user_id == user.id, AlertChannel.type == "email")).all()
+    if any(c.target.get("email", "").lower() == email.lower() for c in dup):
+        raise HTTPException(status.HTTP_409_CONFLICT, "You've already added that address.")
+    ch = AlertChannel(user_id=user.id, type="email", label=email, target={"email": email}, verified=False)
+    db.add(ch)
+    db.commit()
+    _send_code(db, user, ch)
+    record(db, "alerts.channel_added", "success", request, user_id=user.id, details={"type": "email"})
+    return _out(ch)
+
+
+@router.post("/channels/{cid}/resend", dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
+def resend(cid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ch = _channel(db, cid, user)
+    if ch.type != "email" or ch.verified:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to verify")
+    _send_code(db, user, ch)
+    return {"ok": True}
+
+
+@router.post("/channels/{cid}/verify", dependencies=[Depends(rate_limit("alerts_verify", "rate_limit_auth"))])
+def verify(cid: str, body: VerifyCode, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ch = _channel(db, cid, user)
+    code = db.scalar(select(AlertCode).where(AlertCode.channel_id == ch.id, AlertCode.purpose == "email"))
+    bad = HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the latest email, or send a new code.")
+    if not code or _aware(code.expires_at) < utcnow() or code.attempts >= MAX_CODE_ATTEMPTS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Send a new one.")
+    if not secrets.compare_digest(code.code_hash, code_hash(f"{ch.id}:{body.code}")):
+        code.attempts += 1
+        db.commit()
+        raise bad
+    db.delete(code)
+    ch.verified, ch.fail_count, ch.last_error = True, 0, None
+    db.commit()
+    record(db, "alerts.channel_verified", "success", request, user_id=user.id, details={"type": "email"})
+    return _out(ch)
+
+
+@router.post("/channels/telegram", dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
+def telegram_link(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not senders.telegram_configured():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Telegram alerts aren't set up on this server yet.")
+    _room(db, user)
+    token = secrets.token_urlsafe(24)  # Telegram allows [A-Za-z0-9_-], up to 64 chars
+    db.add(AlertCode(user_id=user.id, purpose="telegram", code_hash=code_hash(token), expires_at=utcnow() + CODE_TTL))
+    db.commit()
+    return {"link": f"https://t.me/{senders.get_settings().telegram_bot_username}?start={token}",
+            "expires_at": (utcnow() + CODE_TTL).isoformat()}
+
+
+@router.post("/channels/push", status_code=201)
+def add_push(body: NewPush, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not valid_endpoint(body.endpoint):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "This browser's push service isn't supported.")
+    existing = db.scalars(select(AlertChannel).where(AlertChannel.user_id == user.id, AlertChannel.type == "push")).all()
+    same = next((c for c in existing if c.target.get("endpoint") == body.endpoint), None)
+    if same:
+        same.target, same.verified, same.fail_count, same.last_error = body.model_dump(exclude={"label"}), True, 0, None
+        db.commit()
+        return _out(same)
+    _room(db, user)
+    ch = AlertChannel(user_id=user.id, type="push", label=body.label, target=body.model_dump(exclude={"label"}),
+                      verified=True, min_severity="medium")
+    db.add(ch)
+    db.commit()
+    record(db, "alerts.channel_added", "success", request, user_id=user.id, details={"type": "push"})
+    return _out(ch)
+
+
+@router.put("/channels/{cid}")
+def update_channel(cid: str, body: ChannelUpdate, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ch = _channel(db, cid, user)
+    assert body.min_severity in LEVEL
+    ch.min_severity = body.min_severity
+    db.commit()
+    return _out(ch)
+
+
+@router.delete("/channels/{cid}", status_code=204)
+def delete_channel(cid: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    ch = _channel(db, cid, user)
+    kind = ch.type
+    db.delete(ch)
+    db.commit()
+    record(db, "alerts.channel_removed", "success", request, user_id=user.id, details={"type": kind})
+    return Response(status_code=204)

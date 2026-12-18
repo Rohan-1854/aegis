@@ -45,6 +45,9 @@ FRIENDLY = {
     "site.removed": "Website removed from Site Scan",
     "site.verified": "Website ownership verified",
     "site.scanned": "Website scanned",
+    "alerts.channel_added": "Alert destination added",
+    "alerts.channel_verified": "Alert email address verified",
+    "alerts.channel_removed": "Alert destination removed",
 }
 
 

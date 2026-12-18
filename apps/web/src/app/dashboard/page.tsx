@@ -11,7 +11,7 @@ const MODULES = [
   { name: "Scam Check", desc: "Check messages, links and emails", status: "live", href: "/" },
   { name: "Vault", desc: "Passwords, cards & emergency info, end-to-end encrypted", status: "live", href: "/vault" },
   { name: "Site Scan", desc: "Security report card for your website", status: "live", href: "/sites" },
-  { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "Phase 4" },
+  { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "live", href: "/alerts" },
   { name: "Code Guard", desc: "Security bot for GitHub repos", status: "Phase 5" },
   { name: "AI Guard", desc: "Firewall for AI chatbots", status: "Phase 6" },
   { name: "Home Net", desc: "Wi-Fi device monitor", status: "Phase 7" },
