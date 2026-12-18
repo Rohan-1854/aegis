@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Throwaway random keys used only as cross-implementation test vectors"
+paths = ['''backend/tests/fixtures/crypto_vectors\.json''']

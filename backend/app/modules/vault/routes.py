@@ -1,0 +1,152 @@
+"""Zero-knowledge vault API. The server stores and returns encrypted blobs and
+enforces who may access which vault; it never decrypts anything."""
+import base64
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.db import User, get_db, utcnow
+from app.core.security import current_user, rate_limit
+from app.modules.audit.service import record
+from app.modules.vault.models import UnlockMethod, UserKeys, Vault, VaultItem, VaultMember
+from app.modules.vault.schemas import UUID, ItemUpdate, NewItem, SetupRequest
+
+router = APIRouter(prefix="/api/vault", tags=["vault"])
+
+MAX_ITEMS_PER_VAULT = 5000
+
+
+def _b64u(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _unb64u(s: str) -> bytes:
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def _membership(db: Session, vault_id: str, user: User) -> VaultMember:
+    m = db.scalar(select(VaultMember).where(VaultMember.vault_id == vault_id, VaultMember.user_id == user.id))
+    if not m:
+        # 404, not 403: don't reveal whether a vault exists.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Vault not found")
+    return m
+
+
+def _item_out(i: VaultItem) -> dict:
+    return {"id": i.id, "version": i.version, "enc_key": i.enc_key, "data": i.data, "updated_at": i.updated_at.isoformat()}
+
+
+# ------------------------------------------------------------------ keys
+@router.get("/keys", dependencies=[Depends(rate_limit("vault_keys", "rate_limit_auth"))])
+def get_keys(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    uk = db.get(UserKeys, user.id)
+    if not uk:
+        return {"set_up": False, "public_key": None, "enc_private_key": None, "unlock_methods": []}
+    methods = db.scalars(select(UnlockMethod).where(UnlockMethod.user_id == user.id)).all()
+    record(db, "vault.keys_fetched", "success", request, user_id=user.id)
+    return {
+        "set_up": True,
+        "public_key": _b64u(uk.public_key),
+        "enc_private_key": uk.enc_private_key,
+        "unlock_methods": [
+            {"id": m.id, "type": m.type, "salt": _b64u(m.salt), "kdf": m.kdf, "wrapped_uk": m.wrapped_uk}
+            for m in methods
+        ],
+    }
+
+
+@router.post("/setup", status_code=201)
+def setup(body: SetupRequest, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if db.get(UserKeys, user.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vault is already set up")
+    if db.get(Vault, body.personal_vault.id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vault id already used")
+    db.add(UserKeys(user_id=user.id, public_key=_unb64u(body.public_key),
+                    enc_private_key=body.enc_private_key.model_dump()))
+    db.add(UnlockMethod(user_id=user.id, type="recovery", salt=_unb64u(body.recovery.salt),
+                        wrapped_uk=body.recovery.wrapped_uk.model_dump()))
+    db.add(Vault(id=body.personal_vault.id, owner_id=user.id, kind="personal"))
+    db.flush()
+    db.add(VaultMember(vault_id=body.personal_vault.id, user_id=user.id, role="owner",
+                       wrapped_vk=body.personal_vault.wrapped_vk.model_dump()))
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vault is already set up")
+    record(db, "vault.setup", "success", request, user_id=user.id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ vaults
+@router.get("/vaults")
+def list_vaults(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = db.execute(
+        select(Vault, VaultMember).join(VaultMember, VaultMember.vault_id == Vault.id).where(VaultMember.user_id == user.id)
+    ).all()
+    counts = dict(db.execute(
+        select(VaultItem.vault_id, func.count()).where(VaultItem.vault_id.in_([v.id for v, _ in rows])).group_by(VaultItem.vault_id)
+    ).all()) if rows else {}
+    return [
+        {"id": v.id, "kind": v.kind, "role": m.role, "wrapped_vk": m.wrapped_vk, "item_count": counts.get(v.id, 0)}
+        for v, m in rows
+    ]
+
+
+# ------------------------------------------------------------------ items
+@router.get("/vaults/{vault_id}/items")
+def list_items(vault_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _membership(db, vault_id, user)
+    return [_item_out(i) for i in db.scalars(select(VaultItem).where(VaultItem.vault_id == vault_id))]
+
+
+@router.post("/vaults/{vault_id}/items", status_code=201)
+def create_item(vault_id: str, body: NewItem, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    m = _membership(db, vault_id, user)
+    if m.role not in ("owner", "admin", "member"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only access")
+    if db.scalar(select(func.count()).select_from(VaultItem).where(VaultItem.vault_id == vault_id)) >= MAX_ITEMS_PER_VAULT:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This vault is full")
+    item = VaultItem(id=body.id, vault_id=vault_id, version=1, enc_key=body.enc_key.model_dump(), data=body.data.model_dump())
+    db.add(item)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "Item id already used")
+    record(db, "vault.item_created", "success", request, user_id=user.id, details={"vault": vault_id, "item": body.id})
+    return _item_out(item)
+
+
+def _get_item(db: Session, vault_id: str, item_id: str) -> VaultItem:
+    item = db.get(VaultItem, item_id)
+    if not item or item.vault_id != vault_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Item not found")
+    return item
+
+
+@router.put("/vaults/{vault_id}/items/{item_id}")
+def update_item(vault_id: str, item_id: UUID, body: ItemUpdate, request: Request,
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _membership(db, vault_id, user)
+    item = _get_item(db, vault_id, item_id)
+    # Optimistic concurrency: the client must build exactly the next version
+    # (that number is also inside the ciphertext's AAD).
+    if body.version != item.version + 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This item was changed on another device. Reload and try again.")
+    item.version, item.data, item.updated_at = body.version, body.data.model_dump(), utcnow()
+    db.commit()
+    record(db, "vault.item_updated", "success", request, user_id=user.id, details={"vault": vault_id, "item": item_id})
+    return _item_out(item)
+
+
+@router.delete("/vaults/{vault_id}/items/{item_id}", status_code=204)
+def delete_item(vault_id: str, item_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _membership(db, vault_id, user)
+    item = _get_item(db, vault_id, item_id)
+    db.delete(item)
+    db.commit()
+    record(db, "vault.item_deleted", "success", request, user_id=user.id, details={"vault": vault_id, "item": item_id})
+    return Response(status_code=204)

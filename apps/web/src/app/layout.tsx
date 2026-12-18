@@ -17,7 +17,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col bg-slate-50 text-slate-900">
         <Nav />
         <main className="flex-1">{children}</main>
-        <footer className="border-t border-slate-200 py-6 text-center text-sm text-slate-500">
+        <footer className="print:hidden border-t border-slate-200 py-6 text-center text-sm text-slate-500">
           Aegis never stores the messages you check. Lost money to a scam in India? Call <b>1930</b> or visit cybercrime.gov.in.
         </footer>
       </body>

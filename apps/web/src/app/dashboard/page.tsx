@@ -8,7 +8,7 @@ import { api, ApiError, type ActivityItem, type Me } from "@/lib/api";
 
 const MODULES = [
   { name: "Scam Check", desc: "Check messages, links and emails", status: "live", href: "/" },
-  { name: "Vault", desc: "End-to-end encrypted family vault", status: "Phase 2" },
+  { name: "Vault", desc: "Passwords, cards & emergency info, end-to-end encrypted", status: "live", href: "/vault" },
   { name: "Site Scan", desc: "Security report card for your website", status: "Phase 3" },
   { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "Phase 4" },
   { name: "Code Guard", desc: "Security bot for GitHub repos", status: "Phase 5" },

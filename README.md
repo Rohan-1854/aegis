@@ -9,7 +9,7 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 |---|---|---|
 | 0 | Foundation: passkey login, sessions, audit log, security headers, CI security pipeline, threat model | **Done** |
 | 1 | Scam Check: messages, links, raw emails, QR codes (incl. UPI pay QRs), online checks (domain age, short-link expansion, optional Google Safe Browsing) | **Done** |
-| 2 | Vault (zero-knowledge) | Next |
+| 2 | Vault (zero-knowledge): keys, recovery-key Emergency Kit, encrypted logins/notes/cards/emergency info, generator, auto-lock | **In progress**: 2a + 2c done; next: passkey unlock, files, family sharing, emergency access |
 | 3–8 | Site Scan, Alerts, Code Guard, AI Guard, Home Net, hardening | Planned |
 
 ## Run locally (Windows)
@@ -36,7 +36,10 @@ npm run dev
 Open **http://localhost:3000**. Use `localhost`, not `127.0.0.1`, or passkeys won't work
 (the WebAuthn relying party ID is `localhost`).
 
-Tests: `cd backend; .venv\Scripts\python -m pytest -q`
+Tests: `cd backend; .venv\Scripts\python -m pytest -q` and `cd apps\web; npm test`
+
+Vault end-to-end test against the running stack (dev DB only):
+`python backend\scripts\e2e_session.py <token-file>`, then set `E2E_BASE_URL=http://localhost:3000` and `E2E_SESSION` from that file and run `npm test` in apps\web.
 
 Full stack in Docker (Postgres + Redis): copy `infra/.env.example` to `infra/.env`, fill it, then
 `docker compose -f infra/docker-compose.yml up --build`.

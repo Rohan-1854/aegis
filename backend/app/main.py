@@ -10,6 +10,7 @@ from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.scamcheck.routes import router as scamcheck_router
+from app.modules.vault.routes import router as vault_router
 
 settings = get_settings()
 
@@ -37,7 +38,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type"],
 )
 if settings.is_production:
@@ -46,6 +47,7 @@ if settings.is_production:
 app.include_router(auth_router)
 app.include_router(scamcheck_router)
 app.include_router(audit_router)
+app.include_router(vault_router)
 
 
 @app.get("/api/health")

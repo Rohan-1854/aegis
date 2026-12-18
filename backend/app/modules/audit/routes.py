@@ -14,6 +14,11 @@ FRIENDLY = {
     "auth.passkey_added": "New passkey added",
     "auth.sessions_revoked": "Signed out of all other devices",
     "scamcheck.run": "Ran a Scam Check",
+    "vault.setup": "Vault created",
+    "vault.keys_fetched": "Vault opened on a device",
+    "vault.item_created": "Vault item added",
+    "vault.item_updated": "Vault item changed",
+    "vault.item_deleted": "Vault item deleted",
 }
 
 
