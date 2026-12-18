@@ -11,3 +11,4 @@ psycopg[binary]>=3.2
 certifi
 cryptography>=44
 redis==8.2.1
+alembic==1.20.1

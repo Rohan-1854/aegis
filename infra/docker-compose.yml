@@ -31,6 +31,20 @@ services:
     mem_limit: 192m
     networks: [data]
 
+  migrate:
+    build: ../backend
+    command: ["sh", "-ec", "python -m alembic upgrade head && python -m alembic check"]
+    healthcheck: { disable: true }
+    environment:
+      AEGIS_MIGRATION_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [data]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
   api:
     build: ../backend
     environment:
@@ -44,6 +58,7 @@ services:
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
     depends_on:
       db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
     networks: [data, scan, edge]
     read_only: true
     tmpfs: [/tmp]
