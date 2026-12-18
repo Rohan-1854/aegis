@@ -49,13 +49,13 @@ export const sitesApi = {
 };
 
 /** Order checks worst-first within a category: fail, warn, info, pass; high severity before low. */
-export function sortChecks(checks: SiteCheck[]): SiteCheck[] {
+export function sortChecks<T extends Pick<SiteCheck, "status" | "severity">>(checks: T[]): T[] {
   const st: Record<CheckStatus, number> = { fail: 0, warn: 1, info: 2, pass: 3 };
   const sv = { high: 0, medium: 1, low: 2 };
   return [...checks].sort((a, b) => st[a.status] - st[b.status] || sv[a.severity] - sv[b.severity]);
 }
 
-export function summarize(checks: SiteCheck[]) {
+export function summarize(checks: Pick<SiteCheck, "status">[]) {
   return {
     fail: checks.filter((c) => c.status === "fail").length,
     warn: checks.filter((c) => c.status === "warn").length,

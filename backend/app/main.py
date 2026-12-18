@@ -10,6 +10,7 @@ from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from app.modules.alerts import worker as alerts_worker
 from app.modules.alerts.routes import router as alerts_router
 from app.modules.audit.routes import router as audit_router
+from app.modules.codeguard.routes import router as code_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.scamcheck.routes import router as scamcheck_router
 from app.modules.sitescan.routes import router as sites_router
@@ -64,6 +65,7 @@ app.include_router(health_router)
 app.include_router(score_router)
 app.include_router(sites_router)
 app.include_router(alerts_router)
+app.include_router(code_router)
 
 
 @app.get("/api/health")

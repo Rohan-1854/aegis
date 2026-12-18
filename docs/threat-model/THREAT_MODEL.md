@@ -61,6 +61,8 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Spoofing | Someone adds another person's email or Telegram to receive their alerts, or to spam | Email proven by a 6-digit code (hashed, 15 min, 5 attempts, rate limited); Telegram by a one-time link from the logged-in account, private chats only (done, tested) |
 | Info disclosure | Alert content leaks through email/Telegram/push providers | Fixed generic text only, no names or vault data; push payloads end-to-end encrypted (RFC 8291) (done, tested) |
 | Denial of service | Alerts break or slow the action that triggered them | Outbox + background worker; rule errors are caught and logged (done, tested) |
+| Elevation | Malicious repository attacks the scanner (zip/tar bomb, path traversal, symlinks, code execution) | Tarball streamed in memory, never extracted; size/file caps; symlinks ignored; no repo code executed; runs in the isolated scanner (done, tested) |
+| Info disclosure | Code Guard spreads secrets it finds | Public repos only; secrets redacted to 4 characters in reports, alerts and storage (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

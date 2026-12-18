@@ -10,5 +10,6 @@ One number from 0 to 100 on the dashboard, with a tip for each part that isn't f
 | An emergency contact | 10 |
 | Vault health (weak, reused, breached, expiring) | 55 |
 | Website security (average of your sites' latest scans; only once you've scanned a site) | 40 |
+| Code security (average of your repositories' latest checks; only once you've checked one) | 30 |
 
-When website security is included, the total is scaled back to 100. Home Net will add a part later.
+When website or code security is included, the total is scaled back to 100. Home Net will add a part later.

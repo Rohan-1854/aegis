@@ -46,6 +46,9 @@ FRIENDLY = {
     "site.verified": "Website ownership verified",
     "site.scanned": "Website scanned",
     "alerts.channel_added": "Alert destination added",
+    "code.added": "Repository added to Code Guard",
+    "code.removed": "Repository removed from Code Guard",
+    "code.scanned": "Repository checked by Code Guard",
     "alerts.channel_verified": "Alert email address verified",
     "alerts.channel_removed": "Alert destination removed",
 }

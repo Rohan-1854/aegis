@@ -12,7 +12,7 @@ const MODULES = [
   { name: "Vault", desc: "Passwords, cards & emergency info, end-to-end encrypted", status: "live", href: "/vault" },
   { name: "Site Scan", desc: "Security report card for your website", status: "live", href: "/sites" },
   { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "live", href: "/alerts" },
-  { name: "Code Guard", desc: "Security bot for GitHub repos", status: "Phase 5" },
+  { name: "Code Guard", desc: "Security check-up for GitHub repos", status: "live", href: "/code" },
   { name: "AI Guard", desc: "Firewall for AI chatbots", status: "Phase 6" },
   { name: "Home Net", desc: "Wi-Fi device monitor", status: "Phase 7" },
 ];
@@ -103,7 +103,7 @@ export default function Dashboard() {
             {score?.parts.filter((p) => p.tip).map((p) => (
               <li key={p.id} className="flex items-start gap-2">
                 <span className="text-amber-500">!</span>
-                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : "/vault"} className="text-indigo-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link>}</span>
+                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : p.id === "code" ? "/code" : "/vault"} className="text-indigo-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : p.id === "code" ? "Open Code Guard →" : "Open Vault →"}</Link>}</span>
               </li>
             ))}
             {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}

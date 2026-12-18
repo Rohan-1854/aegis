@@ -111,6 +111,20 @@ def rescan_sites(db: Session) -> None:
                 log.warning("weekly rescan of a site failed: %s", type(e).__name__)
 
 
+def rescan_repos(db: Session) -> None:
+    from app.modules.codeguard.models import Repo
+    from app.modules.codeguard.routes import _latest, perform_scan
+
+    for r in db.scalars(select(Repo)).all():
+        last = _latest(db, r.id)
+        if last and _aware(last.created_at) < utcnow() - RESCAN_EVERY:
+            try:
+                perform_scan(db, r)
+            except Exception as e:
+                db.rollback()
+                log.warning("weekly rescan of a repository failed: %s", type(e).__name__)
+
+
 def purge(db: Session) -> None:
     for c in db.scalars(select(AlertCode).where(AlertCode.expires_at < utcnow())):
         db.delete(c)
@@ -120,7 +134,7 @@ def purge(db: Session) -> None:
 # ------------------------------------------------------------------ loop
 def run_once(db: Session, now: float, last: dict[str, float]) -> None:
     jobs = [("deliver", 5, service.process_pending), ("telegram", 5, poll_telegram), ("released", 60, announce_released),
-            ("unstick", 300, service.unstick), ("purge", 3600, purge), ("rescan", 3600, rescan_sites)]
+            ("unstick", 300, service.unstick), ("purge", 3600, purge), ("rescan", 3600, rescan_sites), ("rescan_code", 3600, rescan_repos)]
     for name, every, fn in jobs:
         if now - last.get(name, 0) >= every:
             last[name] = now
@@ -137,7 +151,7 @@ def start() -> threading.Event | None:
     stop = threading.Event()
 
     def loop():
-        last: dict[str, float] = {"rescan": time.time()}  # first weekly-rescan check an hour after start
+        last: dict[str, float] = {"rescan": time.time(), "rescan_code": time.time()}  # first weekly-rescan check an hour after start
         while not stop.is_set():
             with SessionLocal() as db:
                 run_once(db, time.time(), last)

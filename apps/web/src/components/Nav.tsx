@@ -50,6 +50,7 @@ export function Nav() {
           <Link href="/" className="text-slate-600 hover:text-slate-900">Scam Check</Link>
           {me && <Link href="/vault" className="text-slate-600 hover:text-slate-900">Vault</Link>}
           {me && <Link href="/sites" className="text-slate-600 hover:text-slate-900">Site Scan</Link>}
+          {me && <Link href="/code" className="text-slate-600 hover:text-slate-900">Code Guard</Link>}
           {me && (
             <Link href="/alerts" aria-label={`Alerts${unread.count ? `, ${unread.count} unread` : ""}`} className="relative text-slate-600 hover:text-slate-900">
               <span aria-hidden>🔔</span>

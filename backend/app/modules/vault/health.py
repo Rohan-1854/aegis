@@ -125,5 +125,12 @@ def security_score(user: User = Depends(current_user), db: Session = Depends(get
         avg, tip, _n = site
         parts.append({"id": "site", "label": "Website security", "max": 40, "points": round(avg * 40 / 100),
                       "tip": tip or (None if avg >= 90 else "Open Site Scan to see how to raise your website's grade.")})
+    from app.modules.codeguard.routes import code_score
+
+    code = code_score(db, user.id)
+    if code:
+        avg, tip = code
+        parts.append({"id": "code", "label": "Code security", "max": 30, "points": round(avg * 30 / 100),
+                      "tip": tip or (None if avg >= 90 else "Open Code Guard to see how to raise your repository's grade.")})
     raw, raw_max = sum(p["points"] for p in parts), sum(p["max"] for p in parts)
     return {"score": round(100 * raw / raw_max) if raw_max else 0, "max": 100, "parts": parts}

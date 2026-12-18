@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
-from scanner import intel, sitescan
+from scanner import codeguard, intel, sitescan
 from scanner.netguard import BlockedRequest
 
 ENV = os.getenv("AEGIS_ENV", "development")
@@ -78,6 +78,21 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
         return {"method": sitescan.verify(body.host, body.token)}
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+class CodeScanRequest(BaseModel):
+    repo: str = Field(max_length=200)
+
+
+@app.post("/code-scan")
+def code_scan(body: CodeScanRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return codeguard.run(body.repo)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+    except BlockedRequest as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, "rate limited" if "rate limit" in str(e) else "upstream failed")
 
 
 @app.get("/health")

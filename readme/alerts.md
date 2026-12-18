@@ -10,6 +10,7 @@ you haven't read, and the **Alerts** page lists them.
 - A password in your Vault showing up in a new data breach.
 - Your website getting worse: an exposed sensitive file, a new problem, or a lower grade.
   Websites are rescanned every week automatically.
+- A secret or other high-risk problem newly found in one of your GitHub repositories (rechecked weekly).
 
 **Where alerts go:** always in the app, plus anywhere you add on the Alerts page:
 - **This browser or phone**: pop-up notifications. On iPhone, add Aegis to the Home Screen first.

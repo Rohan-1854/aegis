@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { GRADE_STYLE, sortChecks, summarize, type Category, type SiteReport } from "@/lib/sites/api";
+import { useState, type ReactNode } from "react";
+import { GRADE_STYLE, sortChecks, summarize, type SiteCheck, type SiteReport } from "@/lib/sites/api";
 
 const ICON = { pass: "✓", warn: "!", fail: "✕", info: "i" } as const;
 const TONE = {
@@ -10,9 +10,28 @@ const TONE = {
   fail: "bg-red-100 text-red-800",
   info: "bg-slate-200 text-slate-700",
 } as const;
-const ORDER: Category[] = ["https", "headers", "email", "dns", "exposure"];
+
+/** What every report card needs; Site Scan and Code Guard both produce this shape. */
+export interface Report {
+  score: number;
+  grade: string;
+  scanned_at: string;
+  categories: Record<string, string>;
+  checks: (Omit<SiteCheck, "category"> & { category: string })[];
+}
 
 export function SiteReportView({ report, verified }: { report: SiteReport; verified: boolean }) {
+  return (
+    <ReportCard report={report} note={!report.deep && !verified && (
+      <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">
+        This is a <b>visitor&apos;s-eye</b> scan. Verify you own this site to also check for exposed files
+        (like a leaked <code>.env</code> or <code>.git</code> folder).
+      </p>
+    )} />
+  );
+}
+
+export function ReportCard({ report, note }: { report: Report; note?: ReactNode }) {
   const [showPassed, setShowPassed] = useState(false);
   const counts = summarize(report.checks);
 
@@ -34,14 +53,9 @@ export function SiteReportView({ report, verified }: { report: SiteReport; verif
         </label>
       </div>
 
-      {!report.deep && !verified && (
-        <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm text-slate-700">
-          This is a <b>visitor&apos;s-eye</b> scan. Verify you own this site to also check for exposed files
-          (like a leaked <code>.env</code> or <code>.git</code> folder).
-        </p>
-      )}
+      {note}
 
-      {ORDER.map((cat) => {
+      {Object.keys(report.categories).map((cat) => {
         const all = report.checks.filter((c) => c.category === cat);
         if (!all.length) return null;
         const shown = sortChecks(all).filter((c) => showPassed || c.status !== "pass");
