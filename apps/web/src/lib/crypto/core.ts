@@ -64,6 +64,9 @@ export const AAD = {
   inviteSecret: (vaultId: string, inviteId: string) => `aegis/v1/invite-secret|${vaultId}|${inviteId}`,
   inviteMac: (vaultId: string, inviteId: string, userId: string, publicKey: string) =>
     `aegis/v1/invite|${vaultId}|${inviteId}|${userId}|${publicKey}`,
+  emergencySecret: (grantId: string) => `aegis/v1/emergency-secret|${grantId}`,
+  emergencyMac: (grantId: string, userId: string, publicKey: string) => `aegis/v1/emergency|${grantId}|${userId}|${publicKey}`,
+  emergencyVaultKey: (vaultId: string, contactId: string, grantId: string) => `aegis/v1/emergency-vk|${vaultId}|${contactId}|${grantId}`,
   itemKey: (vaultId: string, itemId: string) => `aegis/v1/ik|${vaultId}|${itemId}`,
   itemData: (vaultId: string, itemId: string, version: number) => `aegis/v1/item|${vaultId}|${itemId}|${version}|data`,
   fileKey: (vaultId: string, itemId: string, fileId: string) => `aegis/v1/fk|${vaultId}|${itemId}|${fileId}`,

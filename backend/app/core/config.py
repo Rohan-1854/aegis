@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # Rate limits (requests per window, per client key)
     rate_limit_auth: int = 10
     rate_limit_scan: int = 30
+    rate_limit_breach: int = 300  # one lookup per password; a vault check makes many
     rate_limit_window_seconds: int = 60
 
     # Max size of a pasted message/email for Scam Check (bytes)

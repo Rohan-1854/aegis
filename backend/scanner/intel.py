@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -134,3 +135,22 @@ def safe_browsing(urls: list[str], api_key: str, fetch=safe_request) -> dict[str
     for m in json.loads(r.body or b"{}").get("matches", []):
         hits.setdefault(m["threat"]["url"], []).append(m["threatType"])
     return hits
+
+
+PWNED_PREFIX = re.compile(r"^[0-9A-F]{5}$")
+PWNED_LINE = re.compile(r"^[0-9A-F]{35}:[0-9]+$")
+
+
+def pwned_range(prefix: str, fetch=safe_request) -> str:
+    """HIBP Pwned Passwords k-anonymity range. Only a 5-hex-char SHA-1 prefix is sent;
+    padding hides how many real suffixes came back. The caller compares locally."""
+    if not PWNED_PREFIX.match(prefix):
+        raise BlockedRequest("bad prefix")
+    r = fetch(f"https://api.pwnedpasswords.com/range/{prefix}", headers={"Add-Padding": "true"},
+              max_redirects=0, max_body=2_000_000, timeout=6.0)
+    if r.status != 200:
+        raise BlockedRequest(f"pwned http_{r.status}")
+    lines = [ln.strip() for ln in (r.body or b"").decode("ascii", "replace").splitlines() if ln.strip()]
+    if not lines or not all(PWNED_LINE.match(ln) for ln in lines):
+        raise BlockedRequest("pwned: unexpected response")
+    return "\n".join(lines)

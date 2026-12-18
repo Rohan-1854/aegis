@@ -60,6 +60,46 @@ class VaultMember(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class VaultHealth(Base):
+    """Only numbers computed in the browser: never which items, never any secret."""
+
+    __tablename__ = "vault_health"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    score: Mapped[int] = mapped_column(Integer, default=0)
+    total: Mapped[int] = mapped_column(Integer, default=0)
+    weak: Mapped[int] = mapped_column(Integer, default=0)
+    reused: Mapped[int] = mapped_column(Integer, default=0)
+    breached: Mapped[int] = mapped_column(Integer, default=0)
+    expiring: Mapped[int] = mapped_column(Integer, default=0)
+    breach_checked: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EmergencyGrant(Base):
+    """Break-glass access to an owner's personal vault for a trusted contact.
+
+    invited -> accepted (contact proved the link secret) -> active (owner wrapped the VK to
+    the contact) -> requested -> released after `wait_hours` unless the owner denies.
+    The wrapped key is withheld by the server until release; it can't read it either way.
+    """
+
+    __tablename__ = "vault_emergency"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)  # chosen by the owner's client
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    vault_id: Mapped[str] = mapped_column(ForeignKey("vaults.id", ondelete="CASCADE"))
+    contact_user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="invited")
+    wait_hours: Mapped[int] = mapped_column(Integer, default=48)
+    enc_secret: Mapped[dict] = mapped_column(JSON)  # invite secret, encrypted with the owner's VK
+    mac: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    wrapped_vk: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # ECIES to the contact
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # for the invite link
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VaultInvite(Base):
     """A one-time invitation to a family vault. The invite secret lives only in the
     link's #fragment and, encrypted with the VK, here, so the server can't forge a MAC."""

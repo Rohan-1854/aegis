@@ -6,6 +6,7 @@ import type { Usage } from "@/lib/vault/api";
 import type { OpenFile } from "@/lib/vault/items";
 
 interface Props {
+  readOnly?: boolean;
   files: OpenFile[];
   usage: Usage | null;
   onAttach: (file: File, onProgress: (done: number, total: number) => void) => Promise<void>;
@@ -20,7 +21,7 @@ export function formatBytes(n: number): string {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-export function Attachments({ files, usage, onAttach, onOpen, onDelete }: Props) {
+export function Attachments({ readOnly = false, files, usage, onAttach, onOpen, onDelete }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,8 +94,8 @@ export function Attachments({ files, usage, onAttach, onOpen, onDelete }: Props)
     <div className="mt-6 border-t border-slate-100 pt-5">
       <div className="flex items-center justify-between gap-3">
         <h3 className="text-sm font-semibold">Files {files.length > 0 && <span className="font-normal text-slate-500">({files.length})</span>}</h3>
-        <button type="button" disabled={!!busy} onClick={() => input.current?.click()}
-          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-50">📎 Attach file</button>
+        {!readOnly && <button type="button" disabled={!!busy} onClick={() => input.current?.click()}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-50">📎 Attach file</button>}
         <input ref={input} type="file" className="hidden" onChange={attach} aria-label="Attach a file" />
       </div>
       <p className="mt-1 text-xs text-slate-500">
@@ -117,7 +118,7 @@ export function Attachments({ files, usage, onAttach, onOpen, onDelete }: Props)
                 </button>
               )}
               <button disabled={!!busy} onClick={() => download(f)} className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100 disabled:opacity-50">Download</button>
-              <button disabled={!!busy} onClick={() => remove(f)} className="rounded border border-red-200 px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50">Delete</button>
+              {!readOnly && <button disabled={!!busy} onClick={() => remove(f)} className="rounded border border-red-200 px-2 py-0.5 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50">Delete</button>}
             </li>
           ))}
         </ul>

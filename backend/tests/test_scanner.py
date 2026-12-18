@@ -128,3 +128,27 @@ def test_worker_limits_input_size(monkeypatch):
     c = TestClient(main.app)
     r = c.post("/enrich", json={"domains": [f"d{i}.com" for i in range(11)]}, headers={"X-Scanner-Token": "t"})
     assert r.status_code == 422
+
+
+def test_pwned_range_sends_only_prefix_with_padding():
+    seen = {}
+
+    def fake(url, **kw):
+        seen["url"], seen["headers"] = url, kw.get("headers")
+        return FetchResult(status=200, body=b"0018A45C4D1DEF81644B54AB7F969B88D65:3\r\n00D4F6E8FA6EECAD2A3AA415EEC418D38EC:0\r\n")
+
+    out = intel.pwned_range("21BD1", fetch=fake)
+    assert seen["url"] == "https://api.pwnedpasswords.com/range/21BD1"
+    assert seen["headers"] == {"Add-Padding": "true"}
+    assert out.splitlines()[0] == "0018A45C4D1DEF81644B54AB7F969B88D65:3"
+
+
+@pytest.mark.parametrize("prefix", ["21bd1", "21BD", "21BD12", "../x"])
+def test_pwned_range_rejects_bad_prefix(prefix):
+    with pytest.raises(BlockedRequest):
+        intel.pwned_range(prefix, fetch=lambda *a, **k: None)
+
+
+def test_pwned_range_rejects_unexpected_body():
+    with pytest.raises(BlockedRequest):
+        intel.pwned_range("21BD1", fetch=lambda *a, **k: FetchResult(status=200, body=b"<html>captive portal</html>"))

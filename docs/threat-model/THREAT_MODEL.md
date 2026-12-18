@@ -51,6 +51,10 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Tampering | Server swaps a member's key during re-key | Member keys pinned (encrypted with the VK) at confirmation; re-key refuses on mismatch (done, tested) |
 | Info disclosure | Removed member keeps reading new data | Full re-key on removal: new VK, new item keys, epoch bound into AAD, per-device epoch high-water mark, old-epoch writes refused (done, tested; file contents re-wrapped only, documented) |
 | Elevation | Member performs owner actions (invite, remove, delete, re-key) | Owner-only routes, 403 for members and 404 for outsiders (done, tested) |
+| Info disclosure | Breach check leaks passwords | k-anonymity: only 5 hex chars of SHA-1 leave the browser; padded HIBP responses; lookups go via the isolated scanner (done, tested live) |
+| Spoofing | Server swaps an emergency contact's key | Same MAC proof as family invites, verified in the owner's browser; wrapped key bound to (vault, contact, grant) (done, tested) |
+| Elevation | Contact gets access early or without the owner knowing | Key withheld until the wait ends; owner banner + audit on request and on every open; owner can deny or revoke anytime. Limitation: the wait is server-enforced (documented) |
+| Info disclosure | Health summary leaks vault contents | Only 7 integers, strict schema (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

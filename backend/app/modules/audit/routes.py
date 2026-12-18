@@ -33,6 +33,14 @@ FRIENDLY = {
     "vault.member_removed": "Someone was removed from a family vault",
     "vault.member_left": "Someone left a family vault",
     "vault.key_rotated": "Vault key changed (re-encrypted)",
+    "vault.emergency_invited": "Emergency contact invite created",
+    "vault.emergency_accepted": "Emergency contact invite accepted",
+    "vault.emergency_active": "Emergency contact added",
+    "vault.emergency_rejected": "Emergency contact invite blocked: security check failed",
+    "vault.emergency_revoked": "Emergency contact removed",
+    "vault.emergency_requested": "⚠️ Your emergency contact requested access to your Vault",
+    "vault.emergency_denied": "Emergency access request denied",
+    "vault.emergency_opened": "Your emergency contact opened your Vault",
 }
 
 

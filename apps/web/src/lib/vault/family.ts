@@ -60,21 +60,30 @@ export async function acceptInvite(identity: UnlockedIdentity, inviteId: string,
   await vaultApi.acceptInvite(inviteId, await inviteMac(secret, vaultId, inviteId, identity));
 }
 
-// ------------------------------------------------------------------ pending join (link opened before unlocking)
+// ------------------------------------------------------------------ pending links (opened before unlocking)
 const JOIN_KEY = "aegis:pending-join";
 
-/** Move an invite from the URL fragment into this tab's session storage and clean the URL. */
-export function captureJoinFromUrl(parse: (h: string) => { inviteId: string; secret: string } | null): void {
-  const j = parse(window.location.hash);
-  if (!j) return;
-  sessionStorage.setItem(JOIN_KEY, JSON.stringify(j));
+export type PendingLink = { kind: "family"; inviteId: string; secret: string } | { kind: "emergency"; grantId: string; secret: string };
+
+/** Move an invite secret from the URL fragment into this tab's session storage and clean the URL. */
+export function captureJoinFromUrl(
+  parseFamily: (h: string) => { inviteId: string; secret: string } | null,
+  parseEmergency: (h: string) => { grantId: string; secret: string } | null,
+): void {
+  const f = parseFamily(window.location.hash);
+  const e = f ? null : parseEmergency(window.location.hash);
+  const link: PendingLink | null = f ? { kind: "family", ...f } : e ? { kind: "emergency", ...e } : null;
+  if (!link) return;
+  sessionStorage.setItem(JOIN_KEY, JSON.stringify(link));
   history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-export function pendingJoin(): { inviteId: string; secret: string } | null {
+export function pendingJoin(): PendingLink | null {
   try {
     const v = JSON.parse(sessionStorage.getItem(JOIN_KEY) ?? "null");
-    return v && typeof v.inviteId === "string" && typeof v.secret === "string" ? v : null;
+    if (v?.kind === "family" && typeof v.inviteId === "string" && typeof v.secret === "string") return v;
+    if (v?.kind === "emergency" && typeof v.grantId === "string" && typeof v.secret === "string") return v;
+    return null;
   } catch {
     return null;
   }

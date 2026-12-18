@@ -66,7 +66,8 @@ export async function createFamilyVault(id: UnlockedIdentity, name: string) {
 }
 
 // ------------------------------------------------------------------ invites
-async function macKey(secret: Uint8Array<ArrayBuffer>, usage: "sign" | "verify"): Promise<CryptoKey> {
+/** HMAC key from a link secret. Shared by family invites and emergency invites (messages differ). */
+export async function macKey(secret: Uint8Array<ArrayBuffer>, usage: "sign" | "verify"): Promise<CryptoKey> {
   const base = await subtle.importKey("raw", secret, "HKDF", false, ["deriveKey"]);
   return subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: utf8("aegis/v1/invite-mac") },
     base, { name: "HMAC", hash: "SHA-256", length: 256 }, false, [usage]);

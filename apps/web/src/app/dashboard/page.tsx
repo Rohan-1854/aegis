@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { notifyAuthChanged } from "@/components/Nav";
 import { api, ApiError, type ActivityItem, type Me } from "@/lib/api";
+import { emergencyApi, healthApi, type EmergencyAlert, type ScorePart } from "@/lib/vault/api";
 
 const MODULES = [
   { name: "Scam Check", desc: "Check messages, links and emails", status: "live", href: "/" },
@@ -28,12 +29,16 @@ export default function Dashboard() {
   const [me, setMe] = useState<Me | null>(null);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [score, setScore] = useState<{ score: number; parts: ScorePart[] } | null>(null);
+  const [alerts, setAlerts] = useState<EmergencyAlert[]>([]);
 
   useEffect(() => {
     (async () => {
       try {
         setMe(await api<Me>("/api/auth/me"));
         setActivity(await api<ActivityItem[]>("/api/audit/me"));
+        setScore(await healthApi.score().catch(() => null));
+        setAlerts(await emergencyApi.alerts().catch(() => []));
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) router.replace("/login");
       }
@@ -44,6 +49,12 @@ export default function Dashboard() {
     await api("/api/auth/logout", { method: "POST" });
     notifyAuthChanged();
     router.push("/");
+  }
+
+  async function deny(id: string) {
+    await emergencyApi.deny(id);
+    setAlerts(await emergencyApi.alerts());
+    setNotice("Request denied. Your contact can't open your vault.");
   }
 
   async function revokeOthers() {
@@ -64,20 +75,38 @@ export default function Dashboard() {
         <button onClick={logout} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-100">Sign out</button>
       </div>
 
+      {alerts.map((a) => (
+        <div key={a.id} role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 p-5">
+          <p className="text-red-900">
+            <b>⚠️ {a.contact} {a.released ? "has emergency access to your Vault." : "asked for emergency access to your Vault."}</b>
+            <span className="block text-sm">
+              {a.released ? "If this isn't OK, deny it now." : `They get read-only access on ${new Date(a.release_at).toLocaleString()} unless you deny.`}
+            </span>
+          </p>
+          <button onClick={() => deny(a.id)} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-500">Deny</button>
+        </div>
+      ))}
+
       <section className="mt-8 grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl bg-indigo-600 p-6 text-white sm:col-span-1">
           <p className="text-sm opacity-80">Security Score</p>
-          <p className="mt-2 text-5xl font-bold">—</p>
-          <p className="mt-2 text-sm opacity-80">Your score appears once Site Scan and Vault are set up (Phase 3).</p>
+          <p className="mt-2 text-5xl font-bold">{score ? score.score : "—"}<span className="text-xl opacity-70"> / 100</span></p>
+          <ul className="mt-3 space-y-1 text-xs opacity-90">
+            {score?.parts.map((p) => <li key={p.id}>{p.points === p.max ? "✓" : "○"} {p.label} · {p.points}/{p.max}</li>)}
+          </ul>
+          <p className="mt-2 text-xs opacity-70">Site Scan and Home Net add to this as they arrive.</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:col-span-2">
           <p className="font-semibold">Things to do</p>
           <ul className="mt-3 space-y-2 text-sm">
             <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Account protected by a passkey</li>
-            <li className="flex items-center gap-2">
-              <span className={me.passkeys.length > 1 ? "text-emerald-600" : "text-amber-500"}>{me.passkeys.length > 1 ? "✓" : "!"}</span>
-              {me.passkeys.length > 1 ? "Backup passkey added" : "Add a second passkey (e.g. your phone) so you&apos;re never locked out"}
-            </li>
+            {score?.parts.filter((p) => p.tip).map((p) => (
+              <li key={p.id} className="flex items-start gap-2">
+                <span className="text-amber-500">!</span>
+                <span>{p.tip} {p.id !== "passkeys" && <Link href="/vault" className="text-indigo-600 hover:underline">Open Vault →</Link>}</span>
+              </li>
+            ))}
+            {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}
             <li className="flex items-center gap-2"><span className="text-slate-400">○</span> Try Scam Check on a message you weren&apos;t sure about</li>
           </ul>
         </div>

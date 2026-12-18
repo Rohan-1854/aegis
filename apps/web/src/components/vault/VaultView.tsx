@@ -9,6 +9,8 @@ import { ItemEditor } from "./ItemEditor";
 
 interface Props {
   title?: string;
+  readOnly?: boolean; // emergency access: view and copy only
+  lockLabel?: string;
   items: OpenItem[];
   lockInSeconds: number;
   onLock: () => void;
@@ -33,7 +35,7 @@ function safeHref(url: string): string | null {
   }
 }
 
-export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
+export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock now", items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -67,7 +69,7 @@ export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCre
           <h1 className="text-2xl font-bold">{title}</h1>
           <p className="text-sm text-slate-500">🔓 Unlocked · auto-locks in {mins > 0 ? `${mins} min` : `${lockInSeconds} s`} of inactivity</p>
         </div>
-        <button onClick={onLock} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Lock now</button>
+        <button onClick={onLock} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">{lockLabel}</button>
       </div>
 
       <div className="mt-6 grid gap-6 md:grid-cols-[280px_1fr]">
@@ -75,7 +77,7 @@ export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCre
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
           <div className="mt-3 flex flex-wrap gap-2">
-            {(Object.keys(ITEM_TYPES) as ItemType[]).map((t) => (
+            {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).map((t) => (
               <button key={t} onClick={() => setMode({ kind: "new", type: t })}
                 className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100">+ {ITEM_TYPES[t].label}</button>
             ))}
@@ -126,7 +128,7 @@ export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCre
                   <p className="text-xs uppercase tracking-wide text-slate-500">{ITEM_TYPES[selected.value.type].label}</p>
                   <h2 className="text-xl font-semibold">{selected.value.title}</h2>
                 </div>
-                <div className="flex gap-2">
+                <div className={`flex gap-2 ${readOnly ? "hidden" : ""}`}>
                   <button onClick={() => setMode({ kind: "edit", id: selected.id })} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">Edit</button>
                   <button onClick={async () => {
                     const n = files.filter((f) => f.itemId === selected.id).length;
@@ -161,7 +163,7 @@ export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCre
                   );
                 })}
               </dl>
-              <Attachments key={selected.id} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
+              <Attachments key={selected.id} readOnly={readOnly} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
                 onAttach={(file, progress) => onAttach(selected, file, progress)} onOpen={onOpenFile} onDelete={onDeleteFile} />
               <p className="mt-6 text-xs text-slate-400">Last changed {new Date(selected.updatedAt).toLocaleString()} · version {selected.version}</p>
             </>

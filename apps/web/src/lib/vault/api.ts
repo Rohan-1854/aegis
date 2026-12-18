@@ -60,6 +60,70 @@ async function ok(res: Response, fallback: string) {
   throw new Error(msg);
 }
 
+export interface Person { user_id: string; display_name: string; username: string; public_key: string | null }
+
+export interface MyGrant {
+  id: string;
+  vault_id: string;
+  status: "invited" | "accepted" | "active" | "requested" | "released";
+  wait_hours: number;
+  enc_secret: Envelope;
+  mac: string | null;
+  contact: Person | null;
+  invite_expired: boolean;
+  requested_at: string | null;
+  release_at: string | null;
+}
+
+export interface TrustedGrant {
+  id: string;
+  owner: string;
+  owner_id: string;
+  status: "active" | "requested" | "released" | "accepted";
+  wait_hours: number;
+  vault_id: string | null;
+  requested_at: string | null;
+  release_at: string | null;
+  wrapped_vk: EciesEnvelope | null;
+}
+
+export interface EmergencyAlert { id: string; contact: string; release_at: string; released: boolean }
+
+export interface ScorePart { id: string; label: string; max: number; points: number; tip: string | null }
+
+export const emergencyApi = {
+  create: (body: { id: string; enc_secret: Envelope; wait_hours: number }) =>
+    api<{ id: string; vault_id: string; expires_at: string }>("/api/vault/emergency", { method: "POST", body: JSON.stringify(body) }),
+  mine: () => api<MyGrant[]>("/api/vault/emergency/mine"),
+  alerts: () => api<EmergencyAlert[]>("/api/vault/emergency/alerts"),
+  confirm: (gid: string, wrapped_vk: EciesEnvelope) =>
+    api(`/api/vault/emergency/${encodeURIComponent(gid)}/confirm`, { method: "POST", body: JSON.stringify({ wrapped_vk }) }),
+  deny: (gid: string) => api(`/api/vault/emergency/${encodeURIComponent(gid)}/deny`, { method: "POST" }),
+  revoke: async (gid: string, reason: "revoked" | "bad_mac" = "revoked") => {
+    await ok(await fetch(`/api/vault/emergency/${encodeURIComponent(gid)}?reason=${reason}`, { method: "DELETE", credentials: "same-origin" }),
+      "Couldn't remove the contact.");
+  },
+  viewInvite: (gid: string) =>
+    api<{ id: string; owner: string; wait_hours: number; expired: boolean; status: string }>(`/api/vault/emergency/invite/${encodeURIComponent(gid)}`),
+  accept: (gid: string, mac: string) =>
+    api(`/api/vault/emergency/invite/${encodeURIComponent(gid)}/accept`, { method: "POST", body: JSON.stringify({ mac }) }),
+  trusted: () => api<TrustedGrant[]>("/api/vault/emergency/trusted"),
+  request: (gid: string) => api<{ release_at: string }>(`/api/vault/emergency/${encodeURIComponent(gid)}/request`, { method: "POST" }),
+  items: (gid: string) => api<ServerItem[]>(`/api/vault/emergency/${encodeURIComponent(gid)}/items`),
+  files: (gid: string) => api<ServerFile[]>(`/api/vault/emergency/${encodeURIComponent(gid)}/files`),
+  chunk: async (gid: string, fid: string, i: number) => {
+    const res = await ok(await fetch(`/api/vault/emergency/${encodeURIComponent(gid)}/files/${encodeURIComponent(fid)}/chunks/${i}`,
+      { credentials: "same-origin", cache: "no-store" }), "Couldn't download the file.");
+    return new Uint8Array(await res.arrayBuffer());
+  },
+};
+
+export const healthApi = {
+  save: (h: { score: number; total: number; weak: number; reused: number; breached: number; expiring: number; breach_checked: boolean }) =>
+    api("/api/vault/health", { method: "PUT", body: JSON.stringify(h) }),
+  score: () => api<{ score: number; max: number; parts: ScorePart[] }>("/api/score"),
+};
+
 export const vaultApi = {
   keys: () => api<KeysResponse>("/api/vault/keys"),
   setup: (p: SetupPayload) => api<{ ok: true }>("/api/vault/setup", { method: "POST", body: JSON.stringify(p) }),

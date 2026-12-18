@@ -39,6 +39,19 @@ def _auth(token: str | None) -> None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unauthorized")
 
 
+class PwnedRequest(BaseModel):
+    prefix: str = Field(pattern=r"^[0-9A-F]{5}$")
+
+
+@app.post("/pwned-range")
+def pwned(body: PwnedRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return {"range": intel.pwned_range(body.prefix)}
+    except (BlockedRequest, OSError) as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"lookup failed: {type(e).__name__}")
+
+
 @app.get("/health")
 def health():
     return {"status": "ok", "safe_browsing": bool(GSB_KEY)}

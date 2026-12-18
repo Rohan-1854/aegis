@@ -125,6 +125,30 @@ As built (2e):
 - **Honest limitation:** the timing is enforced by the server. The server still can't read the
   data, but a compromised server could release it to the contact early.
 
+As built (2f):
+- **Scope:** only the owner's *personal* vault, which is never re-keyed, so the wrapped key stays valid.
+- **Same proof as family invites:** the contact MACs their public key with the link secret, and the
+  owner's browser verifies it before wrapping. The wrapped key's AAD binds (vault, contact, grant).
+- **Up to 3 contacts.** The wait is 24 h – 7 days (default 48 h). The owner can deny, even after
+  release, which re-locks the grant. Removing a contact ends their access.
+- **Read-only:** the contact can only list and download; there are no write routes for them. Each
+  open is written to the *owner's* audit log.
+- **Alerts:** requests show as a red banner on the owner's dashboard and vault, and in the audit
+  log. Email/phone alerts come with the Alerts module (Phase 4).
+
+## 6b. Breach check and vault health (2f)
+
+- **HIBP Pwned Passwords range API (k-anonymity).** The browser sends only the first 5 hex
+  characters of SHA-1(password). The API relays them to the isolated scanner, which asks HIBP with
+  `Add-Padding: true` and validates the response format. The browser compares the other 35
+  characters locally. SHA-1 is HIBP's lookup format only; it is never stored.
+- **Health:** weak (strength meter), reused (same password on more than one login), breached, and
+  expired or expiring (within 60 days) cards and ID documents. All of this is computed in the
+  browser; the server receives only seven numbers (strict schema, no extra fields).
+- **Security Score (0–100):** backup passkey 15, vault set up 10, fingerprint unlock 10, emergency
+  contact 10, vault health 55. Each part comes with a plain-language tip. Site Scan and Home Net
+  will add parts later.
+
 ## 7. Item types (v1)
 
 Login (site, username, password, notes) · Secure note · Payment card · ID document (fields + scan)
@@ -188,7 +212,7 @@ Extras:
 | 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock ✅ |
 | 2d | Encrypted files / ID scans (chunked) ✅ |
 | 2e | Family vaults: invites, sharing, member removal + key rotation ✅ |
-| 2f | Emergency access; breach check; vault health → Security Score |
+| 2f | Emergency access; breach check; vault health → Security Score ✅ |
 
 ## 12. Decisions for you
 

@@ -2,13 +2,18 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EmergencyJoinCard } from "@/components/vault/EmergencyJoinCard";
+import { EmergencyPanel } from "@/components/vault/EmergencyPanel";
 import { FamilyPanel } from "@/components/vault/FamilyPanel";
+import { HealthPanel } from "@/components/vault/HealthPanel";
+import { TrustedPanel } from "@/components/vault/TrustedPanel";
 import { JoinCard } from "@/components/vault/JoinCard";
 import { VaultSetup } from "@/components/vault/Setup";
 import { VaultUnlock } from "@/components/vault/Unlock";
 import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
+import { parseEmergencyFragment } from "@/lib/crypto/emergency";
 import { decryptVaultName, KeyChangedError, parseInviteFragment } from "@/lib/crypto/family";
 import {
   makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
@@ -17,9 +22,10 @@ import {
 import { FileTooLargeError, MAX_FILE_BYTES, openFileContent, openFileMeta, sealFile } from "@/lib/crypto/files";
 import { RecoveryKeyFormatError } from "@/lib/crypto/recovery";
 import { friendlyPasskeyError, getPrfAssertion } from "@/lib/passkey";
-import { vaultApi, type Usage, type VaultInfo } from "@/lib/vault/api";
+import { emergencyApi, vaultApi, type TrustedGrant, type Usage, type VaultInfo } from "@/lib/vault/api";
+import { confirmAcceptedContacts, openReleased } from "@/lib/vault/emergency";
 import { checkEpoch, EpochRollbackError, recordEpoch } from "@/lib/vault/epochs";
-import { captureJoinFromUrl, confirmAcceptedInvites, createFamily, pendingJoin, rekey } from "@/lib/vault/family";
+import { captureJoinFromUrl, confirmAcceptedInvites, createFamily, pendingJoin, rekey, type PendingLink } from "@/lib/vault/family";
 import { takePendingPrf } from "@/lib/vault/handoff";
 import { ITEM_TYPES, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
 
@@ -56,7 +62,8 @@ export default function VaultPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [notice, setNotice] = useState<Notice>(null);
   const [lockIn, setLockIn] = useState(AUTO_LOCK_SECONDS);
-  const [join, setJoin] = useState<{ inviteId: string; secret: string } | null>(null);
+  const [join, setJoin] = useState<PendingLink | null>(null);
+  const [emergencyView, setEmergencyView] = useState<{ grantId: string; owner: string; vaultId: string; items: OpenItem[]; files: OpenFile[]; unreadable: number } | null>(null);
   const lastActivity = useRef(0);
 
   // ---------------------------------------------------------------- open vaults once we have an identity
@@ -81,6 +88,21 @@ export default function VaultPage() {
   const ownerTasks = useCallback(async (identity: UnlockedIdentity, vaults: OpenVault[]) => {
     const news: string[] = [];
     let changed = false;
+    const personal = vaults.find((v) => v.info.kind === "personal");
+    if (personal) {
+      try {
+        const { added, blocked } = await confirmAcceptedContacts(identity, personal.info);
+        if (added.length) news.push(`${added.join(", ")} is now your emergency contact.`);
+        if (blocked.length) news.push(`⚠️ An emergency-contact invite (accepted as ${blocked.join(", ")}) failed its security check and was cancelled.`);
+        for (const a of await emergencyApi.alerts()) {
+          news.push(a.released
+            ? `⚠️ ${a.contact} has emergency access to your vault. If that's not OK, press Deny under Emergency access.`
+            : `⚠️ ${a.contact} asked for emergency access. They get in on ${new Date(a.release_at).toLocaleString()} unless you press Deny under Emergency access.`);
+        }
+      } catch {
+        news.push("Couldn't check your emergency contacts. It will retry next time.");
+      }
+    }
     for (const v of vaults) {
       if (v.info.kind !== "family" || v.info.role !== "owner") continue;
       try {
@@ -143,7 +165,7 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
-      captureJoinFromUrl(parseInviteFragment); // invite links: move the #secret out of the URL first
+      captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
       try {
         const me = await api<Me>("/api/auth/me");
         const keys = await vaultApi.keys();
@@ -170,6 +192,7 @@ export default function VaultPage() {
   const lock = useCallback(() => {
     // Dropping every reference lets the CryptoKeys be garbage-collected.
     setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
+    setEmergencyView(null);
     setNotice(null);
   }, []);
 
@@ -269,6 +292,13 @@ export default function VaultPage() {
     await refresh(id, `"${name}" is ready. Invite your family from the panel below.`);
   }
 
+  async function openEmergency(g: TrustedGrant) {
+    if (state.kind !== "unlocked") return;
+    const r = await openReleased(state.identity, g);
+    setEmergencyView({ grantId: g.id, owner: g.owner, ...r });
+    window.scrollTo(0, 0);
+  }
+
   // ---------------------------------------------------------------- items
   async function create(v: ItemValue) {
     if (state.kind !== "unlocked") return;
@@ -358,7 +388,21 @@ export default function VaultPage() {
               {state.unreadable} item(s) or file(s) couldn&apos;t be decrypted and were hidden. They may be damaged or tampered with.
             </p>
           )}
-          {join && <JoinCard invite={join} identity={state.identity} onDone={() => setJoin(null)} />}
+          {join?.kind === "family" && <JoinCard invite={join} identity={state.identity} onDone={() => setJoin(null)} />}
+          {join?.kind === "emergency" && <EmergencyJoinCard link={join} identity={state.identity} onDone={() => setJoin(null)} />}
+          {emergencyView ? (
+            <>
+              <p role="alert" className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                🆘 Emergency access to <b>{emergencyView.owner}</b>&apos;s vault. Read-only. {emergencyView.owner} can see that you opened it.
+                {emergencyView.unreadable > 0 && ` ${emergencyView.unreadable} item(s) couldn't be decrypted.`}
+              </p>
+              <VaultView title={`${emergencyView.owner}'s vault`} readOnly lockLabel="← Back to my vault" items={emergencyView.items}
+                lockInSeconds={lockIn} onLock={() => setEmergencyView(null)}
+                onCreate={async () => {}} onUpdate={async () => {}} onDelete={async () => {}}
+                files={emergencyView.files} usage={null} onAttach={async () => {}} onDeleteFile={async () => {}}
+                onOpenFile={(f) => openFileContent(f.fileKey, emergencyView.vaultId, f.id, f.chunkCount, f.meta, (i) => emergencyApi.chunk(emergencyView.grantId, f.id, i))} />
+            </>
+          ) : (<>
           <VaultSwitcher vaults={state.vaults} current={state.vaultId} onSelect={switchTo} onCreate={newFamily} />
           <VaultView title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
             files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
@@ -368,6 +412,9 @@ export default function VaultPage() {
               onChanged={(msg) => refresh(currentVault.info.id, msg)}
               onGone={(msg) => refresh(undefined, msg)} />
           )}
+          <HealthPanel key={state.vaultId} items={state.items} report={currentVault?.info.kind === "personal"} />
+          {currentVault?.info.kind === "personal" && <EmergencyPanel vaultKey={currentVault.key} />}
+          {currentVault?.info.kind === "personal" && <TrustedPanel onOpen={openEmergency} />}
           <details className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
             <summary className="cursor-pointer font-semibold">Unlock settings</summary>
             <ul className="mt-3 space-y-2">
@@ -385,6 +432,7 @@ export default function VaultPage() {
               ))}
             </ul>
           </details>
+          </>)}
         </>
       )}
     </div>
