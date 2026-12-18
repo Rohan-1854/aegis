@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: stricter owner-only checks (branch `sitescan/proof-freshness`, PR pending)
+- The old TLS 1.0/1.1 test now runs only for verified owners; other sites show it as "not tested" (no score impact).
+- Ownership is re-checked before every full scan, including weekly rescans. One failure runs that scan
+  passively; two in a row remove the verification and send an alert.
+- Grade-drop and new-problem alerts only compare scans of the same depth (passive vs full).
+
 ## Phase 4: Alerts (`1616861`)
 - Bell in the menu with an unread count, and an Alerts page.
 - Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);

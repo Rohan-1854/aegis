@@ -247,3 +247,104 @@ def test_scanner_unavailable(client):
     person(client, "alice")
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
     assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 503
+
+
+# ------------------------------------------------------------------ passive mode makes no legacy-TLS handshake
+def _offline_run(monkeypatch, deep):
+    legacy_calls = []
+    monkeypatch.setattr(sitescan, "tls_probe", lambda host: TLSInfo(ok=True, version="TLSv1.3", not_after="Jun  1 00:00:00 2027 GMT"))
+    monkeypatch.setattr(sitescan, "legacy_tls_accepted", lambda host: legacy_calls.append(host) or True)
+    monkeypatch.setattr(sitescan, "safe_request", lambda url, **k: res(final="https://example.org/"))
+    monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
+    monkeypatch.setattr(sitescan, "security_txt_check", lambda host: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
+    monkeypatch.setattr(sitescan, "exposure_checks", lambda host: [])
+    return sitescan.run("example.org", deep, NOW), legacy_calls
+
+
+def test_passive_scan_never_offers_legacy_tls(monkeypatch):
+    out, calls = _offline_run(monkeypatch, deep=False)
+    assert calls == []  # RFC 8996: a normal browser never offers only TLS 1.0/1.1
+    c = {x["id"]: x for x in out["checks"]}
+    assert c["legacy_tls"]["status"] == "info" and out["coverage"] == "passive"
+
+
+def test_deep_scan_tests_legacy_tls(monkeypatch):
+    out, calls = _offline_run(monkeypatch, deep=True)
+    assert calls == ["example.org"] and out["coverage"] == "deep"
+    assert {x["id"]: x for x in out["checks"]}["legacy_tls"]["status"] == "warn"
+
+
+def test_skipped_legacy_check_has_no_score_impact():
+    good = TLSInfo(ok=True, version="TLSv1.3", not_after="Jun  1 00:00:00 2027 GMT")
+    passive = sitescan.https_checks("example.org", good, res(), None, NOW, deep=False)
+    deep_clean = sitescan.https_checks("example.org", good, res(), False, NOW, deep=True)
+    assert sitescan.score(passive) == sitescan.score(deep_clean)
+
+
+# ------------------------------------------------------------------ fresh proof of ownership before every deep scan
+def test_deep_scan_needs_fresh_proof(client, monkeypatch):
+    from app.modules.alerts.models import Notification
+    from app.core.db import SessionLocal
+
+    owned = {"value": True}
+    calls = []
+
+    def fake(path, body, timeout):
+        calls.append((path, body))
+        if path == "/site-verify":
+            return {"method": "dns" if owned["value"] else None}
+        return fake_result(body["host"], body["deep"])
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    monkeypatch.setattr(site_routes, "MIN_INTERVAL", site_routes.timedelta(0))
+    uid, _ = person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "owned.example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/verify", headers=ORIGIN).json()["verified"]
+
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    assert calls[-2][0] == "/site-verify" and calls[-1][1]["deep"] is True
+
+    owned["value"] = False  # domain changed hands
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    assert calls[-1][1]["deep"] is False  # first failure already suppresses deep checks
+    assert client.get("/api/sites").json()[0]["verified"] is True  # one blip doesn't un-verify
+
+    owned["value"] = True  # success resets the count
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    assert calls[-1][1]["deep"] is True
+
+    owned["value"] = False
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    site = client.get("/api/sites").json()[0]
+    assert site["verified"] is False and site["verify"] is not None  # token shown again to re-verify
+    with SessionLocal() as db:
+        n = db.query(Notification).filter(Notification.user_id == uid, Notification.kind == "site.unverified").one()
+        assert "owned.example.org" not in n.title + n.body  # generic text: host stays in-app
+
+
+def test_regressions_compare_same_coverage(client, monkeypatch):
+    """A passive scan after a deep one must not alert as a regression (or count as an improvement)."""
+    from app.modules.alerts.models import Notification
+    from app.core.db import SessionLocal
+
+    owned = {"value": True}
+
+    def fake(path, body, timeout):
+        if path == "/site-verify":
+            return {"method": "dns" if owned["value"] else None}
+        if body["deep"]:
+            return fake_result(body["host"], True, score=95, grade="A", fails=())
+        return fake_result(body["host"], False, score=60, grade="D", fails=("No DMARC policy", "No HSTS"))
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    monkeypatch.setattr(site_routes, "MIN_INTERVAL", site_routes.timedelta(0))
+    uid, _ = person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "owned.example.org"}, headers=ORIGIN).json()["id"]
+    client.post(f"/api/sites/{sid}/verify", headers=ORIGIN)
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)  # deep, grade A
+    owned["value"] = False
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)  # passive, grade D: different coverage
+    with SessionLocal() as db:
+        kinds = [n.kind for n in db.query(Notification).filter(Notification.user_id == uid)]
+    assert not any(k.startswith("site.grade_drop") or k == "site.new_problem" for k in kinds)

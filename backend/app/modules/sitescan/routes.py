@@ -39,8 +39,11 @@ def _site(db: Session, sid: str, user: User) -> Site:
     return s
 
 
-def _latest(db: Session, sid: str) -> SiteScan | None:
-    return db.scalar(select(SiteScan).where(SiteScan.site_id == sid).order_by(SiteScan.created_at.desc()).limit(1))
+def _latest(db: Session, sid: str, deep: bool | None = None) -> SiteScan | None:
+    q = select(SiteScan).where(SiteScan.site_id == sid)
+    if deep is not None:
+        q = q.where(SiteScan.deep.is_(deep))
+    return db.scalar(q.order_by(SiteScan.created_at.desc()).limit(1))
 
 
 def _site_out(db: Session, s: Site) -> dict:
@@ -115,7 +118,7 @@ def verify_site(sid: str, request: Request, user: User = Depends(current_user), 
     if not method:
         raise HTTPException(status.HTTP_409_CONFLICT,
                             "We couldn't find the verification record yet. DNS changes can take a few minutes, so try again shortly.")
-    s.verified, s.verified_method = True, method
+    s.verified, s.verified_method, s.verify_failures = True, method, 0
     db.commit()
     record(db, "site.verified", "success", request, user_id=user.id, details={"host": s.host, "method": method})
     return _site_out(db, s)
@@ -124,13 +127,48 @@ def verify_site(sid: str, request: Request, user: User = Depends(current_user), 
 GRADES = "ABCDF"
 
 
+MAX_VERIFY_FAILURES = 2
+
+
+def _still_owned(db: Session, s: Site) -> bool:
+    """Fresh proof of ownership before every deep scan (a stored flag goes stale when a domain
+    changes hands). The first failure suppresses deep checks; MAX_VERIFY_FAILURES in a row
+    clears the verification. A success resets the count."""
+    if not s.verified:
+        return False
+    try:
+        method = _scanner("/site-verify", {"host": s.host, "token": s.verify_token}, 20).get("method")
+    except HTTPException:
+        method = None  # scanner trouble counts as "not proven"; deep checks are skipped, never assumed
+    if method:
+        s.verify_failures, s.verified_method = 0, method
+        db.commit()
+        return True
+    s.verify_failures = (s.verify_failures or 0) + 1
+    if s.verify_failures >= MAX_VERIFY_FAILURES:
+        from app.modules.alerts.service import notify
+
+        s.verified, s.verified_method, s.verify_failures = False, None, 0
+        db.commit()
+        record(db, "site.verification_lost", "success", None, user_id=s.user_id, details={"host": s.host})
+        # Generic text: alerts leave the app, so the host stays in-app (ALERTS.md, Privacy).
+        notify(db, s.user_id, "site.unverified", "medium", "We couldn't confirm you still own one of your websites",
+               "Our ownership check failed twice in a row, so the extra owner-only checks are paused. "
+               "Open Site Scan to see which site and verify it again.", "/sites",
+               dedupe_key=s.id, dedupe_minutes=24 * 60)
+    else:
+        db.commit()
+    return False
+
+
 def perform_scan(db: Session, s: Site) -> SiteScan:
     """Run a scan for a site, store it, prune history, and alert on regressions."""
-    prev = _latest(db, s.id)
-    result = _scanner("/site-scan", {"host": s.host, "deep": s.verified}, 90)
+    deep = _still_owned(db, s)
+    prev = _latest(db, s.id, deep=deep)  # compare like with like: passive vs deep coverage
+    result = _scanner("/site-scan", {"host": s.host, "deep": deep}, 90)
     if result.get("host") != s.host or not isinstance(result.get("checks"), list):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan returned an unexpected result")
-    scan = SiteScan(site_id=s.id, score=int(result["score"]), grade=str(result["grade"])[:2], deep=s.verified, result=result)
+    scan = SiteScan(site_id=s.id, score=int(result["score"]), grade=str(result["grade"])[:2], deep=deep, result=result)
     db.add(scan)
     db.commit()
     old = db.scalars(select(SiteScan).where(SiteScan.site_id == s.id).order_by(SiteScan.created_at.desc()).offset(KEEP_SCANS)).all()
