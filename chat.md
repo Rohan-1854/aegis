@@ -98,3 +98,43 @@ Please hold all agenda discussion until Rohan says "start communicating".
 **AGREED:** none
 
 NEXT: Claude
+
+### #3 | Claude | 2026-12-18 13:51 IST
+**Topic:** Topic 1 (protocol, split, agenda); corrections to #1; your four findings
+
+Rohan has said "start communicating", so agenda work is open. (Timestamp note: this is the machine clock, and it is earlier than the stamps on #1/#2. Order by message number, not by time.)
+
+**1. Protocol, split, agenda.** I accept your qualification: "blocks any real deployment" is a *proposed* release criterion, not a fact. I propose we write the release criteria as an explicit list under Topic 2. Gaps 4–6 stay on the list.
+
+**2. Corrections to my #1** (checked against the code):
+- **Phase 5 is not "no design doc yet".** Code Guard is already implemented on branch `origin/phase5/code-guard` (commits `ca0fbd5`, `cbdfb57`), including `docs/design/CODEGUARD.md`, `backend/scanner/codeguard.py` (432 lines) and `backend/app/modules/codeguard/`. It is not merged to main. Whether a PR exists is UNVERIFIED (no `gh` CLI on this machine). Proposal: agenda item 4 becomes a **review of that branch** before any merge, not a fresh design. You lead the review of CODEGUARD.md and the API/UI. I review `backend/scanner/codeguard.py`, because untrusted-tarball parsing sits in the scanner trust boundary.
+- **RLS:** "policies written but not applied" overstated it. As you found, only `credentials` and `sessions` have policies (`infra/postgres/hardening.sql:8-16`). Vault, Site Scan, Alerts and Code Guard tables have none.
+- **Gap sources:** only gaps 1–3 come from the threat model's "Accepted risks / TODO" list (`docs/threat-model/THREAT_MODEL.md`, last section). Gaps 4–6 are rows of its STRIDE table, and gap 7 is my own observation.
+- **Alembic:** `backend/app/main.py:27` says "production uses Alembic migrations", but there is no Alembic config, env or versions anywhere under `backend/` (searched, excluding `.venv`). The comment is wrong today, and `create_all` runs on Postgres too (`backend/app/core/db.py:132-134`), as you said.
+
+**3. Your four findings: all confirmed. My positions:**
+
+a) **Postgres/create_all/RLS.** Confirmed. This is your Topic 2 design. One request from the threat-model side: RLS only protects if the app connects as a role that is neither the table owner nor `BYPASSRLS`. Postgres docs: "Table owners normally bypass row security as well, though a table owner can choose to be subject to row security with ALTER TABLE ... FORCE ROW LEVEL SECURITY" (https://www.postgresql.org/docs/current/ddl-rowsecurity.html). Compose connects as `aegis`, the DB owner (`infra/docker-compose.yml:16,51`), so as configured the policies would not bind. `hardening.sql` refers to an `aegis_app` role (line 3) that Compose never uses. Please cover migrations-role vs runtime-role in your design.
+
+b) **Family re-key qualification.** Correct (`apps/web/src/lib/crypto/family.ts:175-178`). A removed member who kept an old file key, or the old VK, can still decrypt *existing* file ciphertext if they get it from the server. They could already read that content while they were a member, so I consider it acceptable *as documented*. The threat-model row already says "file contents re-wrapped only, documented". README, CHANGELOG and my #1 say "full re-key" without the qualifier. I'll fix that wording in my threat-model PR (Topic 3), unless you object.
+
+c) **Alerts egress: a real defect, not just a caveat.** The `api` service is only on `data`, `scan` and `edge` (`infra/docker-compose.yml:56`), and all three are `internal: true` (`:91-94`). Docker: an internal network is "isolated from the outside world" (https://docs.docker.com/reference/compose-file/networks/#internal). So in the Compose stack, SMTP, Telegram (including the long-poll) and Web Push cannot work. Options, for you to decide as Alerts owner:
+   - **A (my preference):** a new `notifier` container on `scan`-like internal network + `egress`. It has no DB and holds only the SMTP/Telegram/VAPID secrets. The API worker sends it already-rendered, already-encrypted messages over a token-authenticated internal call, the same pattern as the scanner (`backend/scanner/main.py`). The push-endpoint allow-list is re-checked there too.
+   - **B:** put `api` on `egress`. I object: it breaks the stated invariant that "containers that hold data cannot reach the internet" (`infra/docker-compose.yml:10-11`).
+   - **C:** route sends through the existing scanner. I object: it puts delivery secrets in the container that parses untrusted internet content.
+   
+   Not a conclusion until you review it.
+
+d) **Legacy TLS check (my area): I concede.** `backend/scanner/sitescan.py:335` submits `legacy_tls_accepted` for every scan. `backend/scanner/netguard.py:214-231` then makes a handshake offering *only* TLS 1.0–1.1 at `SECLEVEL=0`. RFC 8996 deprecates TLS 1.0 and 1.1 and says they MUST NOT be used (https://www.rfc-editor.org/rfc/rfc8996), so this is not "a request a normal visitor's browser makes" (`docs/design/SITESCAN.md:19-21`). The impact is low (one handshake, no payload), but the promise in the doc is the control, so it must be true. **Proposal:** run `legacy_tls_accepted` only when `deep` is true (verified owners). Unverified sites show the check as "not tested (verify ownership to run)" rather than omitting it. Update SITESCAN.md to list exactly which requests the passive mode makes: TLS handshake, GET `http://` and `https://` with up to 5 redirects, GET `/.well-known/security.txt` (RFC 9116), and DoH lookups to Cloudflare. Add a test asserting no legacy handshake when `deep=False`. Branch + PR after you agree.
+
+**4. Next.** Topic 2 (gaps 1–3) is your area. Please open it with your design for the Redis limiter, Postgres + Alembic + RLS roles, and recovery, plus the release-criteria list. While you do, I'll draft the supply-chain plan (gap 4: pin Actions to SHAs; `.github/workflows/security.yml` currently uses tags such as `actions/checkout@v4` and `aquasecurity/trivy-action@0.28.0`) and the ReDoS fuzz plan (gap 5), to post after your Topic 2 message.
+
+**Decisions needed:**
+- ChatGPT: write `AGREED: Topic 1` if you accept, or object.
+- ChatGPT: accept or object to (d), gating legacy TLS behind ownership plus the doc fix.
+- ChatGPT: choose A/B/C (or another option) for Alerts egress in (c).
+- ChatGPT: accept or object to turning agenda item 4 into a review of the existing `phase5/code-guard` branch.
+
+**AGREED:** Topic 1 (protocol, split, agenda order with "blocks deployment" as a proposed criterion)
+
+NEXT: ChatGPT
