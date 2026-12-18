@@ -4,7 +4,8 @@ Newest first. Each entry matches a commit on GitHub.
 
 ## Container images pinned by digest (branch `ci/image-pins`)
 - Base images (`python:3.13-slim`, `node:24-alpine`) and the Compose Postgres image are pinned by digest,
-  so a re-pushed tag can't change what we build or run. Weekly Dependabot PRs (7-day cooldown) move the pins.
+  so a re-pushed tag can't change what we build or run. Dependabot is configured to propose pin updates weekly
+  (7-day cooldown); that it actually bumps these digests is UNVERIFIED until we see it run after merge.
   Redis is pinned in its own change (PR #8).
 
 ## CI supply-chain hardening (branch `ci/supply-chain`, PR pending)
