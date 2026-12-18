@@ -1,12 +1,15 @@
 import os
+import re
 import secrets
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import APIRouter
 from redis.exceptions import ConnectionError, NoPermissionError
 
+from app import main
 from app.core import security
 from app.core.config import Settings
 from app.core.limits import RedisLimiter, network_key
@@ -38,6 +41,52 @@ def test_ip_and_account_limits(client, monkeypatch):
     monkeypatch.setattr(security.limiter, "retry_after", record)
     assert client.get("/api/vault/keys", headers={"X-Forwarded-For": "192.0.2.45"}).status_code == 200
     assert seen == ["vault_keys:ip:unknown", f"vault_keys:user:{uid}"]
+
+
+def _limited_routes():
+    dependency_type = security.rate_limit("inventory", "rate_limit_auth").__code__
+    for router in vars(main).values():
+        if not isinstance(router, APIRouter):
+            continue
+        for route in router.routes:
+            for dependency in route.dependencies:
+                callback = dependency.dependency
+                if getattr(callback, "__code__", None) is dependency_type:
+                    for method in route.methods:
+                        yield pytest.param(method, route.path, id=f"{method} {route.path}")
+
+
+ROUTES = list(_limited_routes())
+
+
+def test_route_inventory_is_complete():
+    # Revisit the outage policy whenever a protected route is added or removed.
+    assert len(ROUTES) == 22
+
+
+@pytest.mark.parametrize("method,path", ROUTES)
+def test_route_charges_validated_account(client, monkeypatch, method, path):
+    uid, token = make_user("inventory")
+    as_user(client, token)
+    charges = []
+
+    public = path in {"/api/auth/register/options", "/api/auth/register/verify",
+                      "/api/auth/login/options", "/api/auth/login/verify"}
+
+    def charge(key, limit, window):
+        charges.append(key)
+        # Stop before the handler can perform work. Public auth only checks IP.
+        return 1 if ":user:" in key or public else 0
+
+    monkeypatch.setattr(security.limiter, "retry_after", charge)
+    url = re.sub(r"\{[^}]+\}", "00000000-0000-4000-8000-000000000001", path)
+    response = client.request(method, url, headers=ORIGIN, json={})
+    assert response.status_code == 429
+    bucket = charges[0].split(":")[0]
+    expected = [f"{bucket}:ip:unknown"]
+    if not public:
+        expected.append(f"{bucket}:user:{uid}")
+    assert charges == expected
 
 
 def test_outage_policy(client, monkeypatch):

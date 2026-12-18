@@ -46,6 +46,7 @@ class RedisLimiter:
         password = settings.redis_password.get_secret_value()
         if not password or not settings.redis_host:
             raise ValueError("Redis host and password are required for shared rate limiting")
+        # Rotating the password starts fresh windows. Old buckets expire normally.
         self._key = hmac.digest(password.encode(), b"aegis/limiter/v1", "sha256")
         self.client = Redis(
             host=settings.redis_host, port=settings.redis_port, username="limiter", password=password,
