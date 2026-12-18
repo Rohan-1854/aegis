@@ -63,3 +63,20 @@ def test_html_tag_strip_still_strips_tags():
     _, body = analyse_email(raw)
     assert "Verify" in body and "account" in body and "<b>" not in body and "<p>" not in body
     assert "http://login.example.net/x" in body  # hrefs are still kept for URL checks
+
+
+@pytest.mark.parametrize("html, kept, gone", [
+    ("Pay <> now", ["Pay", "now"], ["<>"]),                         # empty brackets: now stripped (old pattern kept them)
+    ("<a<b>Verify account", ["<a", "Verify account"], ["<b>"]),     # "<" inside a tag: only the innermost tag goes
+    ("<<p>>Verify", ["<", ">", "Verify"], ["<p>"]),                 # doubled brackets: the stray ones stay as text
+    ('Click <a href="x" here', ['<a href="x" here'], []),          # never closed: left as text, nothing lost
+    ("2 > 1 and 1 < 2", ["2 > 1 and 1 < 2"], []),                   # comparison signs are not tags
+])
+def test_html_tag_strip_malformed_markup(html, kept, gone):
+    from app.modules.scamcheck.engine import analyse_email
+
+    _, body = analyse_email(redos_cases.EMAIL_HEAD + html)
+    for k in kept:
+        assert k in body
+    for g in gone:
+        assert g not in body
