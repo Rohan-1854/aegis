@@ -1,0 +1,14 @@
+# Aegis guides
+
+Plain-language guides to each module, plus the changelog. The root [README](../README.md)
+covers setup; [docs/](../docs) holds the design docs and threat model.
+
+| Guide | What's in it |
+|---|---|
+| [CHANGELOG.md](CHANGELOG.md) | What changed, phase by phase |
+| [scam-check.md](scam-check.md) | Checking messages, links, emails and QR codes |
+| [vault.md](vault.md) | The encrypted vault: unlocking, recovery, files, family, emergency access, health |
+| [site-scan.md](site-scan.md) | Website report card and ownership verification |
+| [security-score.md](security-score.md) | How the 0–100 Security Score is calculated |
+
+These guides are updated with every change.

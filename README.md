@@ -9,9 +9,11 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 |---|---|---|
 | 0 | Foundation: passkey login, sessions, audit log, security headers, CI security pipeline, threat model | **Done** |
 | 1 | Scam Check: messages, links, raw emails, QR codes (incl. UPI pay QRs), online checks (domain age, short-link expansion, optional Google Safe Browsing) | **Done** |
-| 2 | Vault (zero-knowledge): keys, recovery-key Emergency Kit, encrypted logins/notes/cards/emergency info, generator, auto-lock | **In progress**: 2a, 2b (passkey unlock), 2c, 2d (encrypted files / ID scans), 2e (family vaults), 2f (emergency access, breach check, vault health → Security Score) done; strict nonce CSP. **Phase 2 complete** |
-| 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | Done |
+| 2 | Vault (zero-knowledge): recovery key, passkey unlock, encrypted items, files and ID scans, family vaults, emergency access, breach check, vault health → Security Score ([design](docs/design/VAULT.md)) | **Done** |
+| 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | **Done** |
 | 4–8 | Alerts, Code Guard, AI Guard, Home Net, hardening | Planned |
+
+More: [readme/](readme/README.md) has a guide per module and the [changelog](readme/CHANGELOG.md).
 
 ## Run locally (Windows)
 
@@ -26,7 +28,7 @@ py -3.14 -m venv .venv          # first time only
 
 # 2. Scanner worker (online checks; optional, Scam Check works offline without it)
 cd backend
-.venv\Scripts\python -m uvicorn scanner.main:app --reload --reload-dir scanner --port 8100
+.venv\Scripts\python -m uvicorn scanner.main:app --port 8100   # restart after scanner changes
 
 # 3. Web  (http://localhost:3000)
 cd apps\web
@@ -52,10 +54,14 @@ backend/app/core/            config, DB models, security middleware, sessions, r
 backend/app/modules/auth/    passkey (WebAuthn) registration and login
 backend/app/modules/audit/   hash-chained, append-only audit log
 backend/app/modules/scamcheck/  scam detection engine and API
-backend/scanner/             isolated worker for online lookups (SSRF-hardened HTTP, RDAP, short links)
+backend/app/modules/vault/   zero-knowledge vault API: items, files, families, emergency access, health, score
+backend/app/modules/sitescan/  Site Scan API (sites, ownership verification, scan history)
+backend/scanner/             isolated worker for all outbound requests (SSRF-hardened HTTP, RDAP, short links, HIBP, Site Scan)
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
+docs/design/                 design docs (Vault, Site Scan)
+readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit
 ```
 
