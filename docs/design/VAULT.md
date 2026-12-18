@@ -1,0 +1,172 @@
+# Aegis Vault: design (Phase 2) · DRAFT for review
+
+**Goal:** a family vault for passwords, ID documents, notes and emergency info.
+**Promise:** the Aegis server never sees your data or your keys. If our database leaks,
+attackers get only encrypted data.
+
+---
+
+## 1. What the server can and cannot see
+
+| Server CAN see | Server can NOT see |
+|---|---|
+| That you have a vault, who is a member | Item titles, contents, usernames, passwords, file names |
+| Number of items, approximate size (padded), last-changed times | Any key that can decrypt them |
+| Your public key | Your private key, recovery key, passkey secrets |
+
+## 2. Key hierarchy
+
+```
+ Unlock methods (any one opens the vault)
+ ┌──────────────────────┐ ┌──────────────────────┐ ┌───────────────────────┐
+ │ Passkey + PRF        │ │ Recovery key          │ │ Vault passphrase      │
+ │ (fingerprint/face)   │ │ (printed Emergency    │ │ (optional fallback,   │
+ │ → HKDF               │ │  Kit, 128-bit) → HKDF │ │  Argon2id 64 MiB)     │
+ └─────────┬────────────┘ └──────────┬───────────┘ └──────────┬────────────┘
+           └──────── each wraps (AES-256-GCM) ────────────────┘
+                                │
+                     User Key  (UK, random 256-bit)
+                                │ encrypts
+                     User private key (X25519)  ── public key stored in clear
+                                │ unwraps (ECIES: X25519 + HKDF + AES-GCM)
+                     Vault Key (VK, random 256-bit, one per vault)
+                                │ wraps
+                     Item Key (IK, random 256-bit, one per item / file)
+                                │ encrypts
+                     Item data (AES-256-GCM)
+```
+
+Why this many layers:
+- **Several unlock methods, one User Key.** Adding a new phone or resetting the passphrase
+  re-wraps one small key; nothing else is re-encrypted.
+- **One key per vault.** Sharing a family vault means wrapping its VK to each member's
+  public key. Removing a member means rotating the VK.
+- **One key per item.** Lets us later share a single item, and limits the damage of any single key mistake.
+
+## 3. Unlocking
+
+- **Passkey + PRF (preferred).** The WebAuthn PRF extension makes the passkey output a secret
+  that never leaves the device. Sign-in and vault unlock become one fingerprint/face gesture.
+  The PRF salt is stored per credential and sent in the login options.
+- **Fallback.** PRF support varies by platform and authenticator (Windows Hello in particular
+  may not support it). Every account therefore also has the **recovery key**, shown once at
+  vault setup in a printable Emergency Kit. The user must re-type its last group to confirm
+  they saved it. An **optional passphrase** (Argon2id via WASM, m=64 MiB, t=3) can be added for
+  devices without PRF.
+- **Zero-knowledge has a cost:** if every unlock method is lost, the data is unrecoverable.
+  Nobody, including Aegis, can reset it. Family emergency access (§6) softens this.
+
+Keys live only in memory as non-extractable WebCrypto keys, never in localStorage. The vault
+auto-locks after 15 minutes idle and on sign-out.
+
+## 4. Encryption format
+
+- **Algorithm:** AES-256-GCM with a 96-bit random IV per encryption.
+- **Envelope:** `{ v: 1, iv, ct }`. The version allows future algorithm changes, e.g. post-quantum.
+- **AAD (associated data)** binds every ciphertext to its place:
+  `aegis/v1/item | vault_id | item_id | version | field`.
+  The server can't swap one item's ciphertext into another item or vault, or replay an old
+  version under a new number. Decryption fails instead.
+- **Files** are encrypted in 1 MiB chunks. Each chunk's AAD includes its index and an "is last"
+  flag, so reordering or truncating a file is detected.
+- **Sizes are padded** to buckets (e.g. 1 KiB for items, 64 KiB for files), so length doesn't
+  reveal content.
+- **Primitives:** browser WebCrypto only (AES-GCM, HKDF-SHA-256, X25519), plus Argon2id
+  (`hash-wasm`) for the optional passphrase. No home-made cryptography.
+
+## 5. Family sharing
+
+1. The owner creates an invite. The link carries a one-time secret **after the `#`**, which
+   browsers never send to the server.
+2. The invitee opens it and signs up or signs in. Their browser sends their public key with
+   a MAC computed with that secret.
+3. The owner's browser checks the MAC, so a server that swapped in its own public key is caught.
+   It then wraps the vault key to the invitee's public key.
+4. Members' key fingerprints are pinned on each device. If a member's key ever changes, the app
+   warns before sharing anything.
+
+Removing a member: generate a new VK, re-wrap items' item keys, and re-share with the remaining
+members. The removed person keeps anything they already copied, which no system can prevent.
+
+## 6. Emergency access ("break-glass")
+
+- The owner picks a trusted contact (an Aegis user) and a waiting period (default **48 h**).
+- **Ahead of time,** the owner's browser wraps the chosen vault's key to the contact's public key.
+  The server stores it but **withholds it**.
+- **Request:** the contact asks for access. The owner is alerted immediately by email (and phone
+  later) and can deny with one tap.
+- **Release:** if the owner doesn't deny before the wait ends, the server releases the wrapped
+  key, and only the contact can decrypt it.
+- **Honest limitation:** the timing is enforced by the server. The server still can't read the
+  data, but a compromised server could release it to the contact early.
+
+## 7. Item types (v1)
+
+Login (site, username, password, notes) · Secure note · Payment card · ID document (fields + scan)
+· Emergency info (blood group, allergies, medicines, doctor, contacts) · File.
+
+Extras:
+- **Password generator** that runs entirely in the browser.
+- **Breach check:** uses HIBP Pwned Passwords k-anonymity. Only the first 5 characters of a
+  password's SHA-1 hash leave the device. The request goes through our scanner worker, so your
+  IP is never sent to the third party.
+- **Vault health:** counts weak, reused and breached passwords. This feeds the Security Score.
+
+## 8. Server side
+
+- **New tables:**
+  - `user_keys` (public key, encrypted private key)
+  - `unlock_methods` (type, credential id, salt, KDF params, wrapped UK)
+  - `vaults`, `vault_members` (role, wrapped VK)
+  - `items` (encrypted blob, version)
+  - `files` (chunk refs)
+  - `invites`
+  - `emergency_grants`
+- **Access control:** every route checks vault membership and role. Postgres row-level security
+  adds a second wall.
+- **Edits:** `version` must equal the current version + 1, which stops two devices silently
+  overwriting each other.
+- **Storage:** encrypted files go to local disk in development and S3-compatible storage later.
+  Limits are 25 MB per file and 1 GB per family to start.
+- **Audit log:** every vault action, e.g. "Rohan's phone unlocked the Family vault" or "Item
+  shared". It records metadata only.
+
+## 9. Threats specific to the vault
+
+| Threat | Mitigation |
+|---|---|
+| Database stolen | Only ciphertext and wrapped keys; recovery key 128-bit random; passphrase Argon2id |
+| Server swaps a member's public key | Invite secret in URL fragment + MAC; pinned fingerprints |
+| Server swaps/replays ciphertext | AAD binding (vault, item, version, field) |
+| XSS steals keys | Non-extractable keys, strict CSP (nonce-based, moved forward from the Phase 0 TODO), no third-party scripts, React escaping |
+| **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. Mitigations: CSP + Subresource Integrity, published build hashes, and later a browser extension/desktop app that ships code independently. We document this openly. |
+| Lost device | Revoke its passkey; unlock methods per device; remote session revoke (exists) |
+| Rollback (server returns an older vault) | v1: per-item versions in AAD. v2: signed vault manifest with a counter cached on each device |
+
+## 10. How we'll prove it works
+
+- **Known-answer tests** for every primitive, plus **cross-checks**: the browser encrypts, Python
+  `cryptography` decrypts, and the reverse.
+- **Tamper tests:** flip one bit, swap the AAD, reorder chunks, replay an old version. Each must
+  fail to decrypt.
+- **Plaintext-leak test:** a test captures every API request during a full vault session and
+  asserts that no plaintext appears.
+- **Audit before launch:** use the `performing-cryptographic-audit-of-application` skill, then
+  `performing-web-application-penetration-test`.
+
+## 11. Build order (Phase 2)
+
+| Step | Deliverable |
+|---|---|
+| 2a | Crypto library + tests; key setup; recovery-key Emergency Kit; unlock with recovery key |
+| 2b | Passkey PRF unlock (one-gesture sign-in + unlock); optional passphrase |
+| 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock |
+| 2d | Encrypted files / ID scans (chunked) |
+| 2e | Family vaults: invites, sharing, member removal + key rotation |
+| 2f | Emergency access; breach check; vault health → Security Score |
+
+## 12. Decisions for you
+
+1. **Recovery approach:** recovery key (mandatory) + passkey PRF + *optional* passphrase. *(recommended)*
+2. **Emergency access wait:** default 48 h, owner can choose 24 h – 7 days.
+3. **Limits:** 25 MB per file, 1 GB per family.
