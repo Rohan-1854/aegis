@@ -61,7 +61,7 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Spoofing | Someone adds another person's email or Telegram to receive their alerts, or to spam | Email proven by a 6-digit code (hashed, 15 min, 5 attempts, rate limited); Telegram by a one-time link from the logged-in account, private chats only (done, tested) |
 | Info disclosure | Alert content leaks through email/Telegram/push providers | Fixed generic text only, no names or vault data; push payloads end-to-end encrypted (RFC 8291) (done, tested) |
 | Denial of service | Alerts break or slow the action that triggered them | Outbox + background worker; rule errors are caught and logged (done, tested) |
-| Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
+| Supply chain | Malicious dependency or action (e.g. the 2026-03 trivy-action tag compromise, GHSA-69fq-xp46-6x23) | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI; every action pinned to a commit SHA, Semgrep image pinned by digest, Trivy binary version pinned; Python installs hash-checked (`--require-hashes`, runtime and test locks split); weekly Dependabot PRs; CycloneDX SBOMs on main (implemented in `ci/supply-chain`). Signing deferred until the first published image (agreed in chat.md, Topic 2 G) |
 
 ## Accepted risks / TODO before public launch
 - Rate limiter is per-process memory → move to Redis.

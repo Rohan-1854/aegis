@@ -2,6 +2,14 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI supply-chain hardening (branch `ci/supply-chain`, PR pending)
+- Every GitHub Action pinned to a full commit SHA; the Semgrep container pinned by digest.
+- Trivy action moved to v0.35.0 (the old `0.28.0` tag was deleted after the March 2026 compromise,
+  GHSA-69fq-xp46-6x23) with the Trivy binary pinned to v0.69.3.
+- Python dependencies are hash-locked (`requirements.txt` for the app, `requirements-dev.txt` for tests);
+  the runtime image no longer contains pytest.
+- Weekly Dependabot update PRs; CycloneDX SBOMs for backend and web on every push to main.
+
 ## Phase 4: Alerts (`1616861`)
 - Bell in the menu with an unread count, and an Alerts page.
 - Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);
