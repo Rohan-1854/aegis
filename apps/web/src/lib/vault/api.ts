@@ -9,6 +9,39 @@ export interface VaultInfo {
   role: "owner" | "admin" | "member";
   wrapped_vk: EciesEnvelope;
   item_count: number;
+  enc_name: Envelope | null;
+  key_epoch: number;
+  needs_rotation: boolean;
+  member_count: number;
+  owner_name: string | null;
+}
+
+export interface Member {
+  user_id: string;
+  display_name: string;
+  username: string;
+  role: "owner" | "admin" | "member";
+  public_key: string | null;
+  enc_pin: Envelope | null;
+  added_at: string;
+}
+
+export interface Invite {
+  id: string;
+  status: "pending" | "accepted";
+  enc_secret: Envelope;
+  expires_at: string;
+  expired: boolean;
+  mac: string | null;
+  invitee: { user_id: string; display_name: string; username: string; public_key: string | null } | null;
+}
+
+export interface InviteInfo {
+  id: string;
+  vault_id: string;
+  inviter: string;
+  expired: boolean;
+  status: "pending" | "accepted" | "accepted_by_you" | "member";
 }
 
 export type ServerItem = EncryptedItem & { updated_at: string };
@@ -32,10 +65,10 @@ export const vaultApi = {
   setup: (p: SetupPayload) => api<{ ok: true }>("/api/vault/setup", { method: "POST", body: JSON.stringify(p) }),
   vaults: () => api<VaultInfo[]>("/api/vault/vaults"),
   items: (vid: string) => api<ServerItem[]>(`/api/vault/vaults/${encodeURIComponent(vid)}/items`),
-  create: (vid: string, item: EncryptedItem) =>
+  create: (vid: string, item: EncryptedItem, epoch = 1) =>
     api<ServerItem>(`/api/vault/vaults/${encodeURIComponent(vid)}/items`, {
       method: "POST",
-      body: JSON.stringify({ id: item.id, enc_key: item.enc_key, data: item.data }),
+      body: JSON.stringify({ id: item.id, enc_key: item.enc_key, data: item.data, epoch }),
     }),
   update: (vid: string, id: string, version: number, data: Envelope) =>
     api<ServerItem>(`/api/vault/vaults/${encodeURIComponent(vid)}/items/${encodeURIComponent(id)}`, {
@@ -51,11 +84,11 @@ export const vaultApi = {
   files: (vid: string) => api<ServerFile[]>(`${v(vid)}/files`),
   usage: (vid: string) => api<Usage>(`${v(vid)}/usage`),
   /** Upload an already-encrypted file: reserve, send each chunk, then complete. */
-  uploadFile: async (vid: string, itemId: string, f: SealedFile, onProgress?: (done: number, total: number) => void) => {
+  uploadFile: async (vid: string, itemId: string, f: SealedFile, epoch: number, onProgress?: (done: number, total: number) => void) => {
     await api(`${v(vid)}/items/${encodeURIComponent(itemId)}/files`, {
       method: "POST",
       body: JSON.stringify({
-        id: f.id, enc_key: f.enc_key, enc_meta: f.enc_meta,
+        epoch, id: f.id, enc_key: f.enc_key, enc_meta: f.enc_meta,
         chunk_count: f.chunks.length, total_bytes: f.chunks.reduce((n, c) => n + c.length, 0),
       }),
     });
@@ -76,6 +109,28 @@ export const vaultApi = {
     await ok(await fetch(`${v(vid)}/files/${encodeURIComponent(fileId)}`, { method: "DELETE", credentials: "same-origin" }),
       "Couldn't delete the file. Please try again.");
   },
+  // ---- family vaults
+  createFamily: (body: unknown) => api<{ id: string }>("/api/vault/family", { method: "POST", body: JSON.stringify(body) }),
+  deleteVault: async (vid: string) => {
+    await ok(await fetch(v(vid), { method: "DELETE", credentials: "same-origin" }), "Couldn't delete the vault.");
+  },
+  members: (vid: string) => api<Member[]>(`${v(vid)}/members`),
+  leave: async (vid: string) => {
+    await ok(await fetch(`${v(vid)}/members/me`, { method: "DELETE", credentials: "same-origin" }), "Couldn't leave the vault.");
+  },
+  invites: (vid: string) => api<Invite[]>(`${v(vid)}/invites`),
+  createInvite: (vid: string, body: { id: string; enc_secret: Envelope; epoch: number }) =>
+    api<{ id: string; expires_at: string }>(`${v(vid)}/invites`, { method: "POST", body: JSON.stringify(body) }),
+  cancelInvite: async (vid: string, iid: string, reason: "cancelled" | "bad_mac" = "cancelled") => {
+    await ok(await fetch(`${v(vid)}/invites/${encodeURIComponent(iid)}?reason=${reason}`, { method: "DELETE", credentials: "same-origin" }),
+      "Couldn't cancel the invite.");
+  },
+  confirmInvite: (vid: string, iid: string, body: { epoch: number; wrapped_vk: EciesEnvelope; enc_pin: Envelope }) =>
+    api(`${v(vid)}/invites/${encodeURIComponent(iid)}/confirm`, { method: "POST", body: JSON.stringify(body) }),
+  viewInvite: (iid: string) => api<InviteInfo>(`/api/vault/invites/${encodeURIComponent(iid)}`),
+  acceptInvite: (iid: string, mac: string) =>
+    api(`/api/vault/invites/${encodeURIComponent(iid)}/accept`, { method: "POST", body: JSON.stringify({ mac }) }),
+  rotate: (vid: string, body: unknown) => api<{ epoch: number }>(`${v(vid)}/rotate`, { method: "POST", body: JSON.stringify(body) }),
   remove: async (vid: string, id: string) => {
     const res = await fetch(`/api/vault/vaults/${encodeURIComponent(vid)}/items/${encodeURIComponent(id)}`, {
       method: "DELETE",

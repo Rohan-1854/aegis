@@ -47,6 +47,10 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Elevation | Malicious uploaded file (HTML/SVG) runs script when opened | Decrypted downloads forced to octet-stream; inline preview only for raster images; chunks served as attachment, no-store (done) |
 | DoS | Storage exhaustion | 25 MB per file, 1 GB per owner, strict chunk layout, 20 files/item, stale uploads purged after 1 h (done, tested) |
 | Tampering | Path traversal via file ids | Ids validated as canonical UUIDs at the route and again in storage (done, tested) |
+| Spoofing | Server swaps an invitee's public key for its own | Invite secret only in the URL #fragment; invitee MACs (vault, invite, user, public key); owner's browser verifies before sharing; failures cancelled + audited (done, tested) |
+| Tampering | Server swaps a member's key during re-key | Member keys pinned (encrypted with the VK) at confirmation; re-key refuses on mismatch (done, tested) |
+| Info disclosure | Removed member keeps reading new data | Full re-key on removal: new VK, new item keys, epoch bound into AAD, per-device epoch high-water mark, old-epoch writes refused (done, tested; file contents re-wrapped only, documented) |
+| Elevation | Member performs owner actions (invite, remove, delete, re-key) | Owner-only routes, 403 for members and 404 for outsiders (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

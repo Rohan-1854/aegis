@@ -37,6 +37,10 @@ class Envelope(BaseModel):
     ct: Annotated[B64U, StringConstraints(min_length=22, max_length=MAX_ITEM_CT)]  # >= 16-byte tag
 
 
+class MetaEnvelope(Envelope):
+    ct: Annotated[B64U, StringConstraints(min_length=22, max_length=4096)]
+
+
 class KeyEnvelope(Envelope):
     ct: Annotated[B64U, StringConstraints(min_length=22, max_length=512)]
 
@@ -77,14 +81,71 @@ class NewItem(BaseModel):
     id: UUID
     enc_key: KeyEnvelope
     data: Envelope
+    epoch: int = 1  # vault-key epoch the item key was wrapped under
 
 
-class MetaEnvelope(Envelope):
-    ct: Annotated[B64U, StringConstraints(min_length=22, max_length=4096)]
+class FamilyVault(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    wrapped_vk: EciesEnvelope  # to the creator's own public key
+    enc_name: MetaEnvelope
+    enc_pin: KeyEnvelope
+
+
+class NewInvite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    enc_secret: KeyEnvelope
+    epoch: int
+
+
+class AcceptInvite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mac: Annotated[B64U, exact_bytes(32)]
+
+
+class ConfirmMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    epoch: int
+    wrapped_vk: EciesEnvelope
+    enc_pin: KeyEnvelope
+
+
+class RotatedMember(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    wrapped_vk: EciesEnvelope
+    enc_pin: KeyEnvelope
+
+
+class RotatedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    version: int
+    enc_key: KeyEnvelope
+    data: Envelope
+
+
+class RotatedFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    enc_key: KeyEnvelope
+
+
+class Rotation(BaseModel):
+    """Re-key a vault: new VK for the remaining members, new item keys, re-wrapped file keys."""
+    model_config = ConfigDict(extra="forbid")
+    epoch: int  # must be current + 1
+    remove_user_id: UUID | None = None
+    members: list[RotatedMember]
+    enc_name: MetaEnvelope | None = None
+    items: list[RotatedItem]
+    files: list[RotatedFile]
 
 
 class NewFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    epoch: int = 1
     id: UUID
     enc_key: KeyEnvelope
     enc_meta: MetaEnvelope

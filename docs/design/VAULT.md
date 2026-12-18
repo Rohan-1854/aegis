@@ -88,8 +88,30 @@ auto-locks after 15 minutes idle and on sign-out.
 4. Members' key fingerprints are pinned on each device. If a member's key ever changes, the app
    warns before sharing anything.
 
-Removing a member: generate a new VK, re-wrap items' item keys, and re-share with the remaining
-members. The removed person keeps anything they already copied, which no system can prevent.
+Removing a member: generate a new VK, give **every item a new item key** (its data re-encrypted as
+the next version), re-wrap file keys, and re-share the VK only with the remaining members, each to
+their **pinned** public key. This is one atomic server call that must cover every member, item and
+file, or it is refused. The removed person keeps anything they already copied, which no system can
+prevent.
+
+As built (2e):
+- **Pins:** each member's confirmed public key is stored encrypted with the VK. When re-keying, the
+  owner's browser uses the pinned key and refuses to continue if the server reports a different one.
+- **Key epochs:** each re-key bumps the vault's epoch, which is bound into every wrapped-VK AAD.
+  Each device remembers the highest epoch it has opened and refuses an older one, so the server
+  can't hand a member a pre-removal key. Writes made with an old epoch are rejected.
+- **Leaving:** a member can leave at any time. The vault is then flagged, and the owner's next
+  unlock re-keys it automatically.
+- **Invites** are single-use, expire after 7 days, and are reset by any re-key.
+- **Confirmation is automatic** on the owner's next unlock, after the MAC check. A failed check
+  cancels the invite, warns the owner, and is audited.
+- **Limits:** 5 family vaults per owner, 10 people per vault. Storage counts against the owner's 1 GB.
+- **Known limits:**
+  - File *contents* keep their file keys on removal (re-wrapped, not re-encrypted), so a removed
+    member who saved a file key could still read that file's old ciphertext if they obtained it.
+  - Members can edit everything in a family vault; there are no read-only roles yet.
+  - The epoch high-water mark is per device: a member's first open on a brand-new device has
+    nothing to compare against.
 
 ## 6. Emergency access ("break-glass")
 
@@ -165,7 +187,7 @@ Extras:
 | 2b | Passkey PRF unlock (one-gesture sign-in + unlock) ✅ · strict nonce CSP ✅ · optional passphrase (later) |
 | 2c | Items: logins, notes, cards, emergency info; password generator; auto-lock ✅ |
 | 2d | Encrypted files / ID scans (chunked) ✅ |
-| 2e | Family vaults: invites, sharing, member removal + key rotation |
+| 2e | Family vaults: invites, sharing, member removal + key rotation ✅ |
 | 2f | Emergency access; breach check; vault health → Security Score |
 
 ## 12. Decisions for you

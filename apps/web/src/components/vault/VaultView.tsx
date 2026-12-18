@@ -8,6 +8,7 @@ import { Attachments } from "./Attachments";
 import { ItemEditor } from "./ItemEditor";
 
 interface Props {
+  title?: string;
   items: OpenItem[];
   lockInSeconds: number;
   onLock: () => void;
@@ -32,7 +33,7 @@ function safeHref(url: string): string | null {
   }
 }
 
-export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
+export function VaultView({ title = "Vault", items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -63,7 +64,7 @@ export function VaultView({ items, lockInSeconds, onLock, onCreate, onUpdate, on
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold">Vault</h1>
+          <h1 className="text-2xl font-bold">{title}</h1>
           <p className="text-sm text-slate-500">🔓 Unlocked · auto-locks in {mins > 0 ? `${mins} min` : `${lockInSeconds} s`} of inactivity</p>
         </div>
         <button onClick={onLock} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">Lock now</button>

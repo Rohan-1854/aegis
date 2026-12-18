@@ -128,8 +128,11 @@ export class PasskeyNotEnrolledError extends Error {
   }
 }
 
-export function openVaultKey(id: UnlockedIdentity, vaultId: string, wrapped: EciesEnvelope): Promise<CryptoKey> {
-  return eciesUnwrap(wrapped, id.privateKey, id.publicKey, AAD.vaultKey(vaultId, id.userId), ["wrapKey", "unwrapKey"]);
+/** Open a vault key. `extractable` is only for the owner, briefly, to share or re-key the vault. */
+export function openVaultKey(
+  id: UnlockedIdentity, vaultId: string, wrapped: EciesEnvelope, epoch = 1, opts: { extractable?: boolean } = {},
+): Promise<CryptoKey> {
+  return eciesUnwrap(wrapped, id.privateKey, id.publicKey, AAD.vaultKey(vaultId, id.userId, epoch), ["wrapKey", "unwrapKey", "encrypt", "decrypt"], opts);
 }
 
 // ------------------------------------------------------------------ items

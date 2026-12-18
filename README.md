@@ -9,7 +9,7 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 |---|---|---|
 | 0 | Foundation: passkey login, sessions, audit log, security headers, CI security pipeline, threat model | **Done** |
 | 1 | Scam Check: messages, links, raw emails, QR codes (incl. UPI pay QRs), online checks (domain age, short-link expansion, optional Google Safe Browsing) | **Done** |
-| 2 | Vault (zero-knowledge): keys, recovery-key Emergency Kit, encrypted logins/notes/cards/emergency info, generator, auto-lock | **In progress**: 2a, 2b (passkey unlock), 2c, 2d (encrypted files / ID scans) done; strict nonce CSP; next: family sharing, emergency access |
+| 2 | Vault (zero-knowledge): keys, recovery-key Emergency Kit, encrypted logins/notes/cards/emergency info, generator, auto-lock | **In progress**: 2a, 2b (passkey unlock), 2c, 2d (encrypted files / ID scans), 2e (family vaults) done; strict nonce CSP; next: emergency access, breach check, vault health |
 | 3–8 | Site Scan, Alerts, Code Guard, AI Guard, Home Net, hardening | Planned |
 
 ## Run locally (Windows)

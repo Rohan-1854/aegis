@@ -56,7 +56,14 @@ export const utf8 = (s: string) => enc.encode(s);
 export const AAD = {
   userKey: (userId: string, method: string) => `aegis/v1/uk|${userId}|${method}`,
   privateKey: (userId: string) => `aegis/v1/privkey|${userId}`,
-  vaultKey: (vaultId: string, recipientUserId: string) => `aegis/v1/vk|${vaultId}|${recipientUserId}`,
+  /** Epoch 1 keeps the original string so existing vaults stay readable. */
+  vaultKey: (vaultId: string, recipientUserId: string, epoch = 1) =>
+    `aegis/v1/vk|${vaultId}|${recipientUserId}${epoch === 1 ? "" : `|e${epoch}`}`,
+  vaultName: (vaultId: string) => `aegis/v1/vault-name|${vaultId}`,
+  memberPin: (vaultId: string, userId: string) => `aegis/v1/pin|${vaultId}|${userId}`,
+  inviteSecret: (vaultId: string, inviteId: string) => `aegis/v1/invite-secret|${vaultId}|${inviteId}`,
+  inviteMac: (vaultId: string, inviteId: string, userId: string, publicKey: string) =>
+    `aegis/v1/invite|${vaultId}|${inviteId}|${userId}|${publicKey}`,
   itemKey: (vaultId: string, itemId: string) => `aegis/v1/ik|${vaultId}|${itemId}`,
   itemData: (vaultId: string, itemId: string, version: number) => `aegis/v1/item|${vaultId}|${itemId}|${version}|data`,
   fileKey: (vaultId: string, itemId: string, fileId: string) => `aegis/v1/fk|${vaultId}|${itemId}|${fileId}`,
@@ -145,6 +152,20 @@ export async function unwrapKey(
   }
 }
 
+/**
+ * Like unwrapKey, but the result can be re-wrapped. Used only for short-lived copies when
+ * a key must be shared or re-wrapped (vault key to a new member, file keys on rotation).
+ */
+export async function unwrapKeyForRewrap(env: Envelope, kek: CryptoKey, aad: string, usages: KeyUsage[]): Promise<CryptoKey> {
+  checkEnvelope(env);
+  try {
+    return await subtle.unwrapKey("raw", fromB64u(env.ct), kek, await gcmParams(aad, fromB64u(env.iv)),
+      { name: "AES-GCM", length: 256 }, true, usages);
+  } catch {
+    throw new DecryptionError();
+  }
+}
+
 function checkEnvelope(env: Envelope) {
   if (!env || env.v !== FORMAT_VERSION || typeof env.iv !== "string" || typeof env.ct !== "string") {
     throw new DecryptionError("Unsupported or malformed encrypted data.");
@@ -178,9 +199,11 @@ export async function eciesUnwrap(
   myPubB64: string,
   aad: string,
   usages: KeyUsage[],
+  opts: { extractable?: boolean } = {},
 ): Promise<CryptoKey> {
   const epk = await importPublicKey(env.epk);
   const kek = await eciesKek(myPriv, epk, fromB64u(env.epk), fromB64u(myPubB64));
+  if (opts.extractable) return unwrapKeyForRewrap(env, kek, aad, usages);
   return unwrapKey("raw", env, kek, aad, { name: "AES-GCM", length: 256 }, usages);
 }
 

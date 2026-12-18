@@ -131,11 +131,17 @@ def list_vaults(user: User = Depends(current_user), db: Session = Depends(get_db
     rows = db.execute(
         select(Vault, VaultMember).join(VaultMember, VaultMember.vault_id == Vault.id).where(VaultMember.user_id == user.id)
     ).all()
+    member_counts = dict(db.execute(
+        select(VaultMember.vault_id, func.count()).where(VaultMember.vault_id.in_([v.id for v, _ in rows])).group_by(VaultMember.vault_id)
+    ).all()) if rows else {}
+    owners = {u.id: u.display_name for u in db.scalars(select(User).where(User.id.in_({v.owner_id for v, _ in rows})))} if rows else {}
     counts = dict(db.execute(
         select(VaultItem.vault_id, func.count()).where(VaultItem.vault_id.in_([v.id for v, _ in rows])).group_by(VaultItem.vault_id)
     ).all()) if rows else {}
     return [
-        {"id": v.id, "kind": v.kind, "role": m.role, "wrapped_vk": m.wrapped_vk, "item_count": counts.get(v.id, 0)}
+        {"id": v.id, "kind": v.kind, "role": m.role, "wrapped_vk": m.wrapped_vk, "item_count": counts.get(v.id, 0),
+         "enc_name": v.enc_name, "key_epoch": v.key_epoch, "needs_rotation": v.needs_rotation,
+         "member_count": member_counts.get(v.id, 1), "owner_name": owners.get(v.owner_id)}
         for v, m in rows
     ]
 
@@ -152,6 +158,8 @@ def create_item(vault_id: str, body: NewItem, request: Request, user: User = Dep
     m = _membership(db, vault_id, user)
     if m.role not in ("owner", "admin", "member"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only access")
+    if body.epoch != db.get(Vault, vault_id).key_epoch:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
     if db.scalar(select(func.count()).select_from(VaultItem).where(VaultItem.vault_id == vault_id)) >= MAX_ITEMS_PER_VAULT:
         raise HTTPException(status.HTTP_409_CONFLICT, "This vault is full")
     item = VaultItem(id=body.id, vault_id=vault_id, version=1, enc_key=body.enc_key.model_dump(), data=body.data.model_dump())
@@ -259,6 +267,8 @@ def start_file(vault_id: UUID, item_id: UUID, body: NewFile, user: User = Depend
     """Reserve space for an encrypted file. Chunks are uploaded next, then /complete."""
     _writable(_membership(db, vault_id, user))
     _get_item(db, vault_id, item_id)
+    if body.epoch != db.get(Vault, vault_id).key_epoch:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
     s = get_settings()
     c, total = body.chunk_count, body.total_bytes
     # The declared layout must be exactly what the client format produces.

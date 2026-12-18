@@ -19,7 +19,9 @@ export default function LoginPage() {
     try {
       await fn();
       notifyAuthChanged();
-      router.push("/dashboard");
+      // Only same-site paths: never an open redirect.
+      const next = new URLSearchParams(window.location.search).get("next");
+      router.push(next && /^\/[a-z0-9/_-]*$/i.test(next) ? next : "/dashboard");
     } catch (e) {
       setError(friendlyPasskeyError(e));
     } finally {

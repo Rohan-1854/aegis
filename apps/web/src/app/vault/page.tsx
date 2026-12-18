@@ -2,11 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { FamilyPanel } from "@/components/vault/FamilyPanel";
+import { JoinCard } from "@/components/vault/JoinCard";
 import { VaultSetup } from "@/components/vault/Setup";
 import { VaultUnlock } from "@/components/vault/Unlock";
 import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
+import { decryptVaultName, KeyChangedError, parseInviteFragment } from "@/lib/crypto/family";
 import {
   makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
   type KeysResponse, type UnlockedIdentity,
@@ -14,7 +17,9 @@ import {
 import { FileTooLargeError, MAX_FILE_BYTES, openFileContent, openFileMeta, sealFile } from "@/lib/crypto/files";
 import { RecoveryKeyFormatError } from "@/lib/crypto/recovery";
 import { friendlyPasskeyError, getPrfAssertion } from "@/lib/passkey";
-import { vaultApi, type Usage } from "@/lib/vault/api";
+import { vaultApi, type Usage, type VaultInfo } from "@/lib/vault/api";
+import { checkEpoch, EpochRollbackError, recordEpoch } from "@/lib/vault/epochs";
+import { captureJoinFromUrl, confirmAcceptedInvites, createFamily, pendingJoin, rekey } from "@/lib/vault/family";
 import { takePendingPrf } from "@/lib/vault/handoff";
 import { ITEM_TYPES, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
 
@@ -23,13 +28,20 @@ const AUTO_LOCK_SECONDS = 15 * 60;
 type Method = KeysResponse["unlock_methods"][number];
 type Notice = { tone: "ok" | "warn"; text: string } | null;
 
+interface OpenVault {
+  info: VaultInfo;
+  key: CryptoKey;
+  name: string;
+}
+
 type State =
   | { kind: "loading" }
   | { kind: "setup"; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
   | {
-      kind: "unlocked"; me: Me; vaultId: string; vaultKey: CryptoKey; items: OpenItem[]; files: OpenFile[];
-      usage: Usage | null; unreadable: number; methods: Method[];
+      kind: "unlocked"; me: Me; identity: UnlockedIdentity; methods: Method[];
+      vaults: OpenVault[]; vaultId: string; vaultKey: CryptoKey; epoch: number;
+      items: OpenItem[]; files: OpenFile[]; usage: Usage | null; unreadable: number;
     };
 
 function isItemValue(v: unknown): v is ItemValue {
@@ -44,18 +56,57 @@ export default function VaultPage() {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [notice, setNotice] = useState<Notice>(null);
   const [lockIn, setLockIn] = useState(AUTO_LOCK_SECONDS);
+  const [join, setJoin] = useState<{ inviteId: string; secret: string } | null>(null);
   const lastActivity = useRef(0);
 
-  // ---------------------------------------------------------------- open the vault once we have an identity
-  const openWith = useCallback(async (me: Me, identity: UnlockedIdentity, methods: Method[]) => {
-    const vault = (await vaultApi.vaults()).find((v) => v.kind === "personal");
-    if (!vault) throw new Error("Vault not found.");
-    const vaultKey = await openVaultKey(identity, vault.id, vault.wrapped_vk);
+  // ---------------------------------------------------------------- open vaults once we have an identity
+  const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
+    const vaults: OpenVault[] = [];
+    const problems: string[] = [];
+    for (const info of await vaultApi.vaults()) {
+      try {
+        checkEpoch(me.id, info.id, info.key_epoch);
+        const key = await openVaultKey(identity, info.id, info.wrapped_vk, info.key_epoch);
+        recordEpoch(me.id, info.id, info.key_epoch);
+        const name = info.kind === "personal" ? "Personal" : info.enc_name ? await decryptVaultName(key, info.id, info.enc_name) : "Family vault";
+        vaults.push({ info, key, name });
+      } catch (e) {
+        problems.push(e instanceof EpochRollbackError ? e.message : "One shared vault couldn't be opened. Its key may have been changed or tampered with.");
+      }
+    }
+    return { vaults, problems };
+  }, []);
+
+  /** Owner housekeeping: add verified invitees, re-key vaults someone left. */
+  const ownerTasks = useCallback(async (identity: UnlockedIdentity, vaults: OpenVault[]) => {
+    const news: string[] = [];
+    let changed = false;
+    for (const v of vaults) {
+      if (v.info.kind !== "family" || v.info.role !== "owner") continue;
+      try {
+        if (v.info.needs_rotation) {
+          await rekey(identity, v.info, v.key, null);
+          news.push(`Someone left "${v.name}", so it was re-encrypted with a new key.`);
+          changed = true;
+          continue; // invites were reset by the re-key
+        }
+        const { added, blocked } = await confirmAcceptedInvites(identity, v.info);
+        if (added.length) { news.push(`${added.join(", ")} joined "${v.name}".`); changed = true; }
+        if (blocked.length) news.push(`⚠️ An invite to "${v.name}" (accepted as ${blocked.join(", ")}) failed its security check and was cancelled. Nothing was shared.`);
+      } catch (e) {
+        news.push(e instanceof KeyChangedError ? `⚠️ ${e.message}` : `Couldn't finish updating "${v.name}". It will retry next time.`);
+      }
+    }
+    return { news, changed };
+  }, []);
+
+  const loadContents = useCallback(async (v: OpenVault) => {
+    const id = v.info.id;
     const items: OpenItem[] = [];
     let unreadable = 0;
-    for (const it of await vaultApi.items(vault.id)) {
+    for (const it of await vaultApi.items(id)) {
       try {
-        const { value, itemKey } = await openItem<unknown>(vaultKey, vault.id, it);
+        const { value, itemKey } = await openItem<unknown>(v.key, id, it);
         if (!isItemValue(value)) throw new DecryptionError();
         items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
       } catch {
@@ -63,22 +114,36 @@ export default function VaultPage() {
       }
     }
     const files: OpenFile[] = [];
-    for (const f of await vaultApi.files(vault.id)) {
+    for (const f of await vaultApi.files(id)) {
       try {
-        const { fileKey, meta } = await openFileMeta(vaultKey, vault.id, f);
+        const { fileKey, meta } = await openFileMeta(v.key, id, f);
         files.push({ id: f.id, itemId: f.item_id, fileKey, meta, chunkCount: f.chunk_count, createdAt: f.created_at });
       } catch {
         unreadable++;
       }
     }
-    const usage = await vaultApi.usage(vault.id).catch(() => null);
-    setLockIn(AUTO_LOCK_SECONDS);
-    setState({ kind: "unlocked", me, vaultId: vault.id, vaultKey, items, files, usage, unreadable, methods });
+    const usage = await vaultApi.usage(id).catch(() => null);
+    return { vaultId: id, vaultKey: v.key, epoch: v.info.key_epoch, items, files, usage, unreadable };
   }, []);
+
+  const openWith = useCallback(async (me: Me, identity: UnlockedIdentity, methods: Method[], prefer?: string, extra: string[] = []) => {
+    let { vaults, problems } = await openAll(me, identity);
+    const { news, changed } = await ownerTasks(identity, vaults);
+    if (changed) ({ vaults, problems } = await openAll(me, identity));
+    const current = vaults.find((v) => v.info.id === prefer) ?? vaults.find((v) => v.info.kind === "personal");
+    if (!current) throw new Error("Vault not found.");
+    const contents = await loadContents(current);
+    const messages = [...extra, ...news, ...problems];
+    setNotice(messages.length ? { tone: messages.some((m) => m.startsWith("⚠️") || problems.includes(m)) ? "warn" : "ok", text: messages.join(" ") } : null);
+    setLockIn(AUTO_LOCK_SECONDS);
+    setJoin(pendingJoin());
+    setState({ kind: "unlocked", me, identity, methods, vaults, ...contents });
+  }, [openAll, ownerTasks, loadContents]);
 
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
+      captureJoinFromUrl(parseInviteFragment); // invite links: move the #secret out of the URL first
       try {
         const me = await api<Me>("/api/auth/me");
         const keys = await vaultApi.keys();
@@ -96,7 +161,7 @@ export default function VaultPage() {
         pending?.output.fill(0);
         setState({ kind: "locked", me, methods: keys.unlock_methods });
       } catch (e) {
-        if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        if (e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
       }
     })();
   }, [router, openWith]);
@@ -184,11 +249,31 @@ export default function VaultPage() {
     setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
   }
 
+  // ---------------------------------------------------------------- vaults
+  async function switchTo(id: string) {
+    if (state.kind !== "unlocked" || id === state.vaultId) return;
+    const v = state.vaults.find((x) => x.info.id === id);
+    if (!v) return;
+    const contents = await loadContents(v);
+    setState((s) => (s.kind === "unlocked" ? { ...s, ...contents } : s));
+  }
+
+  async function refresh(prefer?: string, message?: string) {
+    if (state.kind !== "unlocked") return;
+    await openWith(state.me, state.identity, state.methods, prefer, message ? [message] : []);
+  }
+
+  async function newFamily(name: string) {
+    if (state.kind !== "unlocked") return;
+    const id = await createFamily(state.identity, name);
+    await refresh(id, `"${name}" is ready. Invite your family from the panel below.`);
+  }
+
   // ---------------------------------------------------------------- items
   async function create(v: ItemValue) {
     if (state.kind !== "unlocked") return;
     const sealed = await sealNewItem(state.vaultKey, state.vaultId, v);
-    const saved = await vaultApi.create(state.vaultId, sealed);
+    const saved = await vaultApi.create(state.vaultId, sealed, state.epoch);
     const { itemKey } = await openItem<ItemValue>(state.vaultKey, state.vaultId, saved);
     const item: OpenItem = { id: saved.id, version: saved.version, updatedAt: saved.updated_at, itemKey, value: v };
     setState((s) => (s.kind === "unlocked" ? { ...s, items: [...s.items, item] } : s));
@@ -216,13 +301,13 @@ export default function VaultPage() {
   async function attach(item: OpenItem, file: File, onProgress: (done: number, total: number) => void) {
     if (state.kind !== "unlocked") return;
     if (file.size > MAX_FILE_BYTES) throw new FileTooLargeError();
-    const { vaultId, vaultKey } = state;
+    const { vaultId, vaultKey, epoch } = state;
     const content = new Uint8Array(await file.arrayBuffer());
     const sealed = await sealFile(vaultKey, vaultId, item.id, content, { name: file.name, type: file.type, size: file.size });
     content.fill(0);
     let saved;
     try {
-      saved = await vaultApi.uploadFile(vaultId, item.id, sealed, onProgress);
+      saved = await vaultApi.uploadFile(vaultId, item.id, sealed, epoch, onProgress);
     } catch (e) {
       vaultApi.removeFile(vaultId, sealed.id).catch(() => {}); // free the half-uploaded reservation
       throw e;
@@ -248,6 +333,7 @@ export default function VaultPage() {
 
   // ---------------------------------------------------------------- render
   const prfMethods = state.kind === "unlocked" || state.kind === "locked" ? state.methods.filter((m) => m.type === "prf") : [];
+  const currentVault = state.kind === "unlocked" ? state.vaults.find((v) => v.info.id === state.vaultId) : undefined;
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       {notice && (
@@ -272,8 +358,16 @@ export default function VaultPage() {
               {state.unreadable} item(s) or file(s) couldn&apos;t be decrypted and were hidden. They may be damaged or tampered with.
             </p>
           )}
-          <VaultView items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
+          {join && <JoinCard invite={join} identity={state.identity} onDone={() => setJoin(null)} />}
+          <VaultSwitcher vaults={state.vaults} current={state.vaultId} onSelect={switchTo} onCreate={newFamily} />
+          <VaultView title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
             files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
+          {currentVault?.info.kind === "family" && (
+            <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}`} vault={currentVault.info} name={currentVault.name}
+              vaultKey={currentVault.key} identity={state.identity}
+              onChanged={(msg) => refresh(currentVault.info.id, msg)}
+              onGone={(msg) => refresh(undefined, msg)} />
+          )}
           <details className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
             <summary className="cursor-pointer font-semibold">Unlock settings</summary>
             <ul className="mt-3 space-y-2">
@@ -292,6 +386,65 @@ export default function VaultPage() {
             </ul>
           </details>
         </>
+      )}
+    </div>
+  );
+}
+
+function VaultSwitcher({ vaults, current, onSelect, onCreate }: {
+  vaults: OpenVault[];
+  current: string;
+  onSelect: (id: string) => Promise<void>;
+  onCreate: (name: string) => Promise<void>;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onCreate(name.trim());
+      setAdding(false);
+      setName("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't create the vault.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mb-6">
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Vaults">
+        {vaults.map((v) => (
+          <button key={v.info.id} role="tab" aria-selected={v.info.id === current} onClick={() => onSelect(v.info.id)}
+            className={`rounded-full border px-4 py-1.5 text-sm ${v.info.id === current ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}>
+            {v.info.kind === "personal" ? "🔒" : "👨‍👩‍👧"} {v.name}
+            {v.info.kind === "family" && <span className="ml-1 opacity-75">· {v.info.member_count}</span>}
+          </button>
+        ))}
+        {!adding && (
+          <button onClick={() => setAdding(true)} className="rounded-full border border-dashed border-slate-400 px-4 py-1.5 text-sm text-slate-600 hover:bg-slate-100">
+            + New family vault
+          </button>
+        )}
+      </div>
+      {adding && (
+        <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2">
+          <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sharma family"
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-indigo-500" />
+          <button disabled={busy || !name.trim()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+            {busy ? "Creating…" : "Create"}
+          </button>
+          <button type="button" onClick={() => setAdding(false)} className="text-sm text-slate-500 hover:underline">Cancel</button>
+          <span className="w-full text-xs text-slate-500">The name is encrypted too. Only people you invite can see it.</span>
+          {error && <span role="alert" className="text-sm text-red-700">{error}</span>}
+        </form>
       )}
     </div>
   );

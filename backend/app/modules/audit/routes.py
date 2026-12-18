@@ -23,6 +23,16 @@ FRIENDLY = {
     "vault.passkey_unlock_removed": "Fingerprint/face unlock removed from the Vault",
     "vault.file_added": "Encrypted file added to the Vault",
     "vault.file_deleted": "File deleted from the Vault",
+    "vault.family_created": "Family vault created",
+    "vault.deleted": "Family vault deleted",
+    "vault.invite_created": "Family vault invite created",
+    "vault.invite_cancelled": "Family vault invite cancelled",
+    "vault.invite_rejected": "Family vault invite blocked: security check failed",
+    "vault.invite_accepted": "Family vault invite accepted",
+    "vault.member_added": "Someone joined a family vault",
+    "vault.member_removed": "Someone was removed from a family vault",
+    "vault.member_left": "Someone left a family vault",
+    "vault.key_rotated": "Vault key changed (re-encrypted)",
 }
 
 
