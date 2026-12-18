@@ -93,6 +93,15 @@ class FetchResult:
     status: int = 0
     body: bytes = b""
     stopped_reason: str | None = None
+    headers: list[tuple[str, str]] = field(default_factory=list)  # final response only
+
+    def header(self, name: str) -> str | None:
+        name = name.lower()
+        return next((v for k, v in self.headers if k.lower() == name), None)
+
+    def header_all(self, name: str) -> list[str]:
+        name = name.lower()
+        return [v for k, v in self.headers if k.lower() == name]
 
 
 def validate_url(url: str) -> tuple[str, str, int, str]:
@@ -127,6 +136,7 @@ def safe_request(
     timeout: float = 4.0,
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
+    truncate: bool = False,
 ) -> FetchResult:
     """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect."""
     result = FetchResult()
@@ -142,6 +152,7 @@ def safe_request(
             resp = conn.getresponse()
             status = resp.status
             location = resp.getheader("Location")
+            resp_headers = resp.getheaders()
             content = resp.read(max_body + 1) if method != "HEAD" and not (300 <= status < 400) else b""
         except (OSError, http.client.HTTPException, ssl.SSLError) as e:
             raise BlockedRequest(f"request failed: {type(e).__name__}") from e
@@ -153,8 +164,11 @@ def safe_request(
         result.final_url, result.status = current, status
         if not next_url:
             if len(content) > max_body:
-                raise BlockedRequest("response too large")
+                if not truncate:
+                    raise BlockedRequest("response too large")
+                content = content[:max_body]  # caller only needs the start (e.g. headers checks)
             result.body = content
+            result.headers = resp_headers
             return result
         if not follow_if(next_url):
             result.final_url = next_url  # where it points, without visiting it
@@ -163,3 +177,55 @@ def safe_request(
         current = next_url
     result.stopped_reason = "too_many_redirects"
     return result
+
+
+@dataclass
+class TLSInfo:
+    ok: bool
+    error: str | None = None          # verification failure, in OpenSSL's words
+    version: str | None = None        # e.g. TLSv1.3
+    not_after: str | None = None      # certificate expiry, as reported by the server
+    issuer: str | None = None
+    error_is_certificate: bool = False  # a real certificate problem, not a network blip
+
+
+def tls_probe(host: str, timeout: float = 5.0) -> TLSInfo:
+    """Connect to host:443 (pinned, public IP only) and report on its certificate."""
+    _, host, port, _ = validate_url(f"https://{host}/")
+    ip = resolve_public(host, port)
+    try:
+        raw = socket.create_connection((ip, port), timeout)
+    except OSError as e:
+        return TLSInfo(ok=False, error=f"no HTTPS service ({type(e).__name__})")
+    try:
+        with _TLS.wrap_socket(raw, server_hostname=host) as tls:
+            cert = tls.getpeercert() or {}
+            issuer = dict(x[0] for x in cert.get("issuer", ()) if x)
+            return TLSInfo(ok=True, version=tls.version(), not_after=cert.get("notAfter"),
+                           issuer=issuer.get("organizationName") or issuer.get("commonName"))
+    except ssl.SSLCertVerificationError as e:
+        return TLSInfo(ok=False, error=e.verify_message or "certificate not trusted", error_is_certificate=True)
+    except (ssl.SSLError, OSError) as e:
+        return TLSInfo(ok=False, error=f"TLS handshake failed ({type(e).__name__})")
+    finally:
+        raw.close()
+
+
+def legacy_tls_accepted(host: str, timeout: float = 5.0) -> bool | None:
+    """Best effort: does the server still accept TLS 1.0/1.1? None = couldn't test locally."""
+    _, host, port, _ = validate_url(f"https://{host}/")
+    ip = resolve_public(host, port)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # we only ask "would you talk TLS 1.1?"
+    try:
+        ctx.minimum_version, ctx.maximum_version = ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except (ValueError, ssl.SSLError):
+        return None
+    try:
+        with socket.create_connection((ip, port), timeout) as raw, ctx.wrap_socket(raw, server_hostname=host):
+            return True
+    except ssl.SSLError:
+        return False
+    except OSError:
+        return None

@@ -1,0 +1,249 @@
+"""Site Scan: check logic (offline, fake network) and API rules."""
+from datetime import datetime, timezone
+
+import pytest
+
+from app.modules.sitescan import routes as site_routes
+from app.modules.sitescan.hosts import normalize_host
+from scanner import sitescan
+from scanner.netguard import BlockedRequest, FetchResult, Hop, TLSInfo
+from tests.conftest import ORIGIN
+from tests.test_vault_api import as_user
+from tests.test_vault_family import person
+
+NOW = datetime(2026, 12, 18, tzinfo=timezone.utc)
+
+
+def res(headers=(), status=200, body=b"", final="https://example.org/"):
+    return FetchResult(hops=[Hop(final, status)], final_url=final, status=status, body=body, headers=list(headers))
+
+
+def by_id(checks):
+    return {c.id: c for c in checks}
+
+
+# ------------------------------------------------------------------ host validation
+@pytest.mark.parametrize("raw,want", [
+    ("Example.COM", "example.com"),
+    ("https://www.example.com/login?x=1", "www.example.com"),
+    ("example.com.", "example.com"),
+    ("bücher.de", "xn--bcher-kva.de"),
+])
+def test_normalize_host_accepts(raw, want):
+    assert normalize_host(raw) == want
+
+
+@pytest.mark.parametrize("raw", ["localhost", "127.0.0.1", "10.0.0.1", "http://192.168.1.1/", "router.local",
+                                 "intranet", "a..b.com", "http://user:pw@", "x" * 300 + ".com", "printer.lan", "-bad.com"])
+def test_normalize_host_refuses(raw):
+    with pytest.raises(ValueError):
+        normalize_host(raw)
+
+
+# ------------------------------------------------------------------ HTTPS
+def test_https_checks():
+    good = TLSInfo(ok=True, version="TLSv1.3", not_after="Jun  1 00:00:00 2027 GMT", issuer="Let's Encrypt")
+    c = by_id(sitescan.https_checks("example.org", good, res(final="https://example.org/"), False, NOW))
+    assert c["https"].status == "pass" and c["cert_expiry"].status == "pass" and c["http_redirect"].status == "pass"
+    assert "legacy_tls" not in c
+
+    soon = TLSInfo(ok=True, version="TLSv1.2", not_after="Dec 25 00:00:00 2026 GMT")
+    c = by_id(sitescan.https_checks("example.org", soon, res(final="http://example.org/"), True, NOW))
+    assert c["cert_expiry"].status == "fail" and "7 days" in c["cert_expiry"].title
+    assert c["http_redirect"].status == "fail" and c["legacy_tls"].status == "warn"
+
+    broken = TLSInfo(ok=False, error="certificate has expired", error_is_certificate=True)
+    c = by_id(sitescan.https_checks("example.org", broken, None, None, NOW))
+    assert c["https"].status == "fail" and "Renew" in c["https"].fix
+
+
+# ------------------------------------------------------------------ headers
+def test_header_checks_all_good():
+    r = res([("Strict-Transport-Security", "max-age=31536000; includeSubDomains"),
+             ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'"),
+             ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
+             ("Set-Cookie", "sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax")])
+    c = by_id(sitescan.header_checks(r))
+    assert all(ch.status == "pass" for ch in c.values()), {k: v.status for k, v in c.items()}
+
+
+def test_header_checks_problems():
+    r = res([("Strict-Transport-Security", "max-age=300"),
+             ("Content-Security-Policy", "script-src 'self' 'unsafe-inline'"),
+             ("Server", "Apache/2.4.29 (Ubuntu)"), ("X-Powered-By", "PHP/7.2.1"),
+             ("Set-Cookie", "PHPSESSID=x; path=/"), ("Set-Cookie", "ok=1; Secure; HttpOnly; SameSite=Strict")])
+    c = by_id(sitescan.header_checks(r))
+    assert c["hsts"].status == "warn" and c["csp"].status == "warn" and c["nosniff"].status == "warn"
+    assert c["framing"].status == "warn" and c["referrer"].status == "warn"
+    assert "PHP/7.2.1" in c["version_leak"].detail
+    assert "PHPSESSID" in c["cookies"].detail and "ok (" not in c["cookies"].detail
+
+
+def test_no_hsts_or_csp_fails():
+    c = by_id(sitescan.header_checks(res()))
+    assert c["hsts"].status == "fail" and c["csp"].status == "warn" and "cookies" not in c and "version_leak" not in c
+
+
+# ------------------------------------------------------------------ email + DNS
+def fake_dns(records):
+    return lambda name, rtype: records.get((name, rtype), [])
+
+
+def test_email_checks_good():
+    dns = fake_dns({("example.org", "MX"): ["10 mx.example.org."],
+                    ("example.org", "TXT"): ["v=spf1 include:_spf.google.com -all", "google-site-verification=x"],
+                    ("_dmarc.example.org", "TXT"): ["v=DMARC1; p=reject; rua=mailto:d@example.org"],
+                    ("google._domainkey.example.org", "TXT"): ["v=DKIM1; k=rsa; p=MIIB"]})
+    c = by_id(sitescan.email_checks("example.org", dns))
+    assert c["spf"].status == c["dmarc"].status == c["dkim"].status == "pass"
+
+
+def test_email_checks_problems():
+    dns = fake_dns({("example.org", "MX"): ["10 mx"], ("example.org", "TXT"): ["v=spf1 +all"],
+                    ("_dmarc.example.org", "TXT"): ["v=DMARC1; p=none"]})
+    c = by_id(sitescan.email_checks("example.org", dns))
+    assert c["spf"].status == "fail" and c["dmarc"].status == "warn" and c["dkim"].status == "info"
+
+    c = by_id(sitescan.email_checks("example.org", fake_dns({("example.org", "TXT"): ["v=spf1 -all", "v=spf1 ~all"]})))
+    assert c["spf"].status == "fail" and "More than one" in c["spf"].title
+    assert c["dmarc"].status == "fail" and "dkim" not in c  # no MX: don't nag about DKIM
+
+    c = by_id(sitescan.email_checks("example.org", fake_dns({})))
+    assert "v=spf1 -all" in c["spf"].fix  # non-sending domain gets the lock-down record
+
+
+def test_caa():
+    assert sitescan.dns_checks("example.org", fake_dns({("example.org", "CAA"): ['0 issue "letsencrypt.org"']}))[0].status == "pass"
+    assert sitescan.dns_checks("example.org", fake_dns({}))[0].status == "warn"
+
+
+def test_doh_parses_and_joins_txt():
+    body = b'{"Status":0,"Answer":[{"type":16,"data":"\\"v=spf1 include:a.com \\" \\"-all\\""},{"type":5,"data":"cname."}]}'
+    out = sitescan.doh("example.org", "TXT", fetch=lambda url, **k: res(body=body))
+    assert out == ["v=spf1 include:a.com -all"]
+
+
+# ------------------------------------------------------------------ exposed files
+def test_exposure_needs_real_content():
+    pages = {
+        "https://example.org/.git/HEAD": res(body=b"ref: refs/heads/main\n"),
+        "https://example.org/.env": res(body=b"<html><body>Not found</body></html>"),  # soft-404 page
+        "https://example.org/backup.sql": res(status=404, body=b"CREATE TABLE"),
+    }
+
+    def fetch(url, **k):
+        if url in pages:
+            return pages[url]
+        raise BlockedRequest("refused")
+
+    c = sitescan.exposure_checks("example.org", fetch=fetch)
+    assert [ch.id for ch in c] == ["exposed:/.git/HEAD"]
+    assert "ref: refs" not in c[0].detail  # contents are never echoed
+
+
+def test_exposure_none_found():
+    c = sitescan.exposure_checks("example.org", fetch=lambda url, **k: res(status=404))
+    assert len(c) == 1 and c[0].status == "pass"
+
+
+def test_env_probe_matches_real_env():
+    env = next(p for p in sitescan.PROBES if p[0] == "/.env")[2]
+    assert env(b"APP_KEY=base64:abc\nDB_PASSWORD=x\n") and not env(b"<!doctype html><html>APP=1")
+
+
+# ------------------------------------------------------------------ score + verify
+def test_score_and_grade():
+    mk = lambda st, sev, id="x": sitescan.Check(id, "headers", st, sev, "t", "d")
+    assert sitescan.score([mk("pass", "high"), mk("pass", "low")]) == (100, "A")
+    assert sitescan.score([mk("pass", "high"), mk("warn", "high")]) == (75, "C")
+    assert sitescan.score([mk("pass", "high"), mk("info", "high")]) == (100, "A")  # info doesn't count
+    s, g = sitescan.score([mk("fail", "high", "https")] + [mk("pass", "high")] * 20)
+    assert s == 40 and g == "F"  # broken HTTPS caps the grade
+
+
+def test_verify_by_dns_or_file():
+    tok = "A" * 32
+    assert sitescan.verify("example.org", tok, fetch=lambda *a, **k: res(status=404),
+                           dns_lookup=lambda n, t: [f"aegis-verify={tok}"] if n == "_aegis-verify.example.org" else []) == "dns"
+    assert sitescan.verify("example.org", tok, fetch=lambda *a, **k: res(body=f"aegis-verify={tok}\n".encode()),
+                           dns_lookup=lambda n, t: []) == "file"
+    assert sitescan.verify("example.org", tok, fetch=lambda *a, **k: res(body=b"aegis-verify=other"),
+                           dns_lookup=lambda n, t: []) is None
+
+
+# ------------------------------------------------------------------ API
+def fake_result(host, deep, score=72, grade="C", fails=("No DMARC policy",)):
+    checks = [{"id": f"f{i}", "category": "email", "status": "fail", "severity": "high", "title": t, "detail": "", "fix": None}
+              for i, t in enumerate(fails)]
+    return {"host": host, "domain": host, "deep": deep, "score": score, "grade": grade, "checks": checks,
+            "categories": {}, "scanned_at": "x"}
+
+
+@pytest.fixture
+def scanner(monkeypatch):
+    calls = []
+
+    def fake(path, body, timeout):
+        calls.append((path, body))
+        if path == "/site-verify":
+            return {"method": "dns" if body["host"] == "verified.example.org" else None}
+        return fake_result(body["host"], body["deep"])
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
+    return calls
+
+
+def test_site_api_flow(client, scanner):
+    person(client, "alice")
+    assert client.post("/api/sites", json={"host": "http://127.0.0.1/"}, headers=ORIGIN).status_code == 422
+    r = client.post("/api/sites", json={"host": "https://Verified.Example.org/x"}, headers=ORIGIN)
+    assert r.status_code == 201
+    site = r.json()
+    assert site["host"] == "verified.example.org" and not site["verified"]
+    assert site["verify"]["dns_name"] == "_aegis-verify.verified.example.org"
+    assert client.post("/api/sites", json={"host": "verified.example.org"}, headers=ORIGIN).status_code == 409
+
+    scan = client.post(f"/api/sites/{site['id']}/scan", headers=ORIGIN)
+    assert scan.status_code == 200 and scanner[-1] == ("/site-scan", {"host": "verified.example.org", "deep": False})
+    assert client.post(f"/api/sites/{site['id']}/scan", headers=ORIGIN).status_code == 429  # too soon
+
+    v = client.post(f"/api/sites/{site['id']}/verify", headers=ORIGIN).json()
+    assert v["verified"] and v["verify"] is None  # token no longer shown
+
+    lst = client.get("/api/sites").json()
+    assert lst[0]["last"]["grade"] == "C"
+    assert client.get(f"/api/sites/{site['id']}/report").json()["score"] == 72
+
+    s = client.get("/api/score").json()
+    part = next(p for p in s["parts"] if p["id"] == "site")
+    assert part["points"] == round(72 * 40 / 100) and "No DMARC policy" in part["tip"]
+    assert s["max"] == 100 and s["score"] == round(100 * (10 + part["points"]) / 140)
+
+
+def test_unverified_site_stays_unverified(client, scanner):
+    person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    r = client.post(f"/api/sites/{sid}/verify", headers=ORIGIN)
+    assert r.status_code == 409 and "couldn't find" in r.json()["detail"]
+    client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+    assert scanner[-1][1]["deep"] is False  # no exposed-file probing without proof of ownership
+
+
+def test_sites_are_private(client, scanner):
+    _, a = person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    person(client, "bob")
+    assert client.get("/api/sites").json() == []
+    for call in (lambda: client.post(f"/api/sites/{sid}/scan", headers=ORIGIN),
+                 lambda: client.post(f"/api/sites/{sid}/verify", headers=ORIGIN),
+                 lambda: client.get(f"/api/sites/{sid}/report"),
+                 lambda: client.delete(f"/api/sites/{sid}", headers=ORIGIN)):
+        assert call().status_code == 404
+    as_user(client, a)
+    assert client.delete(f"/api/sites/{sid}", headers=ORIGIN).status_code == 204
+
+
+def test_scanner_unavailable(client):
+    person(client, "alice")
+    sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 503

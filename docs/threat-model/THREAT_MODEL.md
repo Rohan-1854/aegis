@@ -55,6 +55,8 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Spoofing | Server swaps an emergency contact's key | Same MAC proof as family invites, verified in the owner's browser; wrapped key bound to (vault, contact, grant) (done, tested) |
 | Elevation | Contact gets access early or without the owner knowing | Key withheld until the wait ends; owner banner + audit on request and on every open; owner can deny or revoke anytime. Limitation: the wait is server-enforced (documented) |
 | Info disclosure | Health summary leaks vault contents | Only 7 integers, strict schema (done, tested) |
+| Elevation | Site Scan used as an SSRF proxy into internal networks | Hostname validation (no IPs/internal TLDs) + netguard: public IPs only, pinned connection, ports 80/443, size/time caps; scanner isolated (done, tested) |
+| Abuse | Site Scan used to probe other people's sites | Passive visitor-level checks only unless ownership is proven (DNS TXT or file token); probe contents never stored or returned; per-site and per-user rate limits (done, tested) |
 | Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
 
 ## Accepted risks / TODO before public launch

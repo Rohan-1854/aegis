@@ -111,4 +111,12 @@ def security_score(user: User = Depends(current_user), db: Session = Depends(get
     else:
         parts.append({"id": "health", "label": "Vault health", "max": 55, "points": 0,
                       "tip": "Open your Vault and run a health check." if vault else None})
-    return {"score": sum(p["points"] for p in parts), "max": sum(p["max"] for p in parts), "parts": parts}
+    from app.modules.sitescan.routes import site_score
+
+    site = site_score(db, user.id)
+    if site:
+        avg, tip, _n = site
+        parts.append({"id": "site", "label": "Website security", "max": 40, "points": round(avg * 40 / 100),
+                      "tip": tip or (None if avg >= 90 else "Open Site Scan to see how to raise your website's grade.")})
+    raw, raw_max = sum(p["points"] for p in parts), sum(p["max"] for p in parts)
+    return {"score": round(100 * raw / raw_max) if raw_max else 0, "max": 100, "parts": parts}

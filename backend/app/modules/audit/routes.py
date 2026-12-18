@@ -41,6 +41,10 @@ FRIENDLY = {
     "vault.emergency_requested": "⚠️ Your emergency contact requested access to your Vault",
     "vault.emergency_denied": "Emergency access request denied",
     "vault.emergency_opened": "Your emergency contact opened your Vault",
+    "site.added": "Website added to Site Scan",
+    "site.removed": "Website removed from Site Scan",
+    "site.verified": "Website ownership verified",
+    "site.scanned": "Website scanned",
 }
 
 

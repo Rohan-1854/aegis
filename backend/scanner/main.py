@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
-from scanner import intel
+from scanner import intel, sitescan
 from scanner.netguard import BlockedRequest
 
 ENV = os.getenv("AEGIS_ENV", "development")
@@ -50,6 +50,34 @@ def pwned(body: PwnedRequest, x_scanner_token: str | None = Header(default=None)
         return {"range": intel.pwned_range(body.prefix)}
     except (BlockedRequest, OSError) as e:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"lookup failed: {type(e).__name__}")
+
+
+class SiteScanRequest(BaseModel):
+    host: str = Field(max_length=300)
+    deep: bool = False
+
+
+class SiteVerifyRequest(BaseModel):
+    host: str = Field(max_length=300)
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")
+
+
+@app.post("/site-scan")
+def site_scan(body: SiteScanRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return sitescan.run(body.host, deep=body.deep)
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+@app.post("/site-verify")
+def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return {"method": sitescan.verify(body.host, body.token)}
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
 
 @app.get("/health")

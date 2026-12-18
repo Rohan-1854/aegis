@@ -10,7 +10,7 @@ import { emergencyApi, healthApi, type EmergencyAlert, type ScorePart } from "@/
 const MODULES = [
   { name: "Scam Check", desc: "Check messages, links and emails", status: "live", href: "/" },
   { name: "Vault", desc: "Passwords, cards & emergency info, end-to-end encrypted", status: "live", href: "/vault" },
-  { name: "Site Scan", desc: "Security report card for your website", status: "Phase 3" },
+  { name: "Site Scan", desc: "Security report card for your website", status: "live", href: "/sites" },
   { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "Phase 4" },
   { name: "Code Guard", desc: "Security bot for GitHub repos", status: "Phase 5" },
   { name: "AI Guard", desc: "Firewall for AI chatbots", status: "Phase 6" },
@@ -94,7 +94,7 @@ export default function Dashboard() {
           <ul className="mt-3 space-y-1 text-xs opacity-90">
             {score?.parts.map((p) => <li key={p.id}>{p.points === p.max ? "✓" : "○"} {p.label} · {p.points}/{p.max}</li>)}
           </ul>
-          <p className="mt-2 text-xs opacity-70">Site Scan and Home Net add to this as they arrive.</p>
+          <p className="mt-2 text-xs opacity-70">Add your website in Site Scan to include it. Home Net adds to this later.</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:col-span-2">
           <p className="font-semibold">Things to do</p>
@@ -103,7 +103,7 @@ export default function Dashboard() {
             {score?.parts.filter((p) => p.tip).map((p) => (
               <li key={p.id} className="flex items-start gap-2">
                 <span className="text-amber-500">!</span>
-                <span>{p.tip} {p.id !== "passkeys" && <Link href="/vault" className="text-indigo-600 hover:underline">Open Vault →</Link>}</span>
+                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : "/vault"} className="text-indigo-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link>}</span>
               </li>
             ))}
             {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}

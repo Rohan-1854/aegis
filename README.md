@@ -10,7 +10,8 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 | 0 | Foundation: passkey login, sessions, audit log, security headers, CI security pipeline, threat model | **Done** |
 | 1 | Scam Check: messages, links, raw emails, QR codes (incl. UPI pay QRs), online checks (domain age, short-link expansion, optional Google Safe Browsing) | **Done** |
 | 2 | Vault (zero-knowledge): keys, recovery-key Emergency Kit, encrypted logins/notes/cards/emergency info, generator, auto-lock | **In progress**: 2a, 2b (passkey unlock), 2c, 2d (encrypted files / ID scans), 2e (family vaults), 2f (emergency access, breach check, vault health → Security Score) done; strict nonce CSP. **Phase 2 complete** |
-| 3–8 | Site Scan, Alerts, Code Guard, AI Guard, Home Net, hardening | Planned |
+| 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | Done |
+| 4–8 | Alerts, Code Guard, AI Guard, Home Net, hardening | Planned |
 
 ## Run locally (Windows)
 
