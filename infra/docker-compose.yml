@@ -29,7 +29,7 @@ services:
 
   migrate:
     build: ../backend
-    command: ["python", "-m", "alembic", "upgrade", "head"]
+    command: ["sh", "-ec", "python -m alembic upgrade head && python -m alembic check"]
     healthcheck: { disable: true }
     environment:
       AEGIS_MIGRATION_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis

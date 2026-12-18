@@ -14,6 +14,18 @@ from alembic.script import ScriptDirectory
 from app.core.db import check_revision
 
 
+@pytest.mark.skipif(not os.getenv("AEGIS_TEST_DATABASE_URL"), reason="needs PostgreSQL")
+def test_concurrent_deployment_fails_before_migrating(monkeypatch):
+    url = os.environ["AEGIS_TEST_DATABASE_URL"]
+    monkeypatch.setenv("AEGIS_MIGRATION_URL", url)
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    with sa.create_engine(url, poolclass=sa.pool.NullPool).begin() as holder:
+        holder.execute(sa.select(sa.func.pg_advisory_xact_lock(0x41454749, 1)))
+        with pytest.raises(RuntimeError, match="Another Aegis migration"):
+            command.upgrade(config, "head")
+    command.check(config)
+
+
 @pytest.fixture
 def migration():
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
