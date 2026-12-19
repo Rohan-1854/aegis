@@ -2,6 +2,31 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Reference front entry point (branch `infra/ingress`)
+- An optional setup puts nginx in front of Aegis: it handles HTTPS, sends API requests straight to
+  the API and everything else to the website, and is the only part reachable from outside.
+- The API now learns each visitor's real address only from nginx, so per-visitor rate limits work
+  and a visitor can't fake another address to dodge them.
+- CI starts the whole stack this way and checks it from two separate test clients: HTTPS and HSTS,
+  upload size limits (full-size Vault file pieces still fit), faked address headers, separate
+  rate limits per client, no direct access to the API, and dropping clients that stall.
+- Fixes the agreed design's Vault upload path (`/api/vault/vaults/...`), which the earlier pattern
+  would have missed.
+- Starting the whole stack in CI for the first time found two bugs in the Docker setup, both fixed:
+  the database setup step ran a bare `psql` (its command was split into words) and so failed on
+  every start, and Vault file uploads failed because the API had nowhere writable to keep the
+  encrypted files (they now go on their own storage volume).
+
+## Design: signing published images (PR #52)
+- New design for the day Aegis images are first published: each release image is scanned,
+  pushed to GitHub's registry by digest, signed with a record of how and where it was built plus
+  a list of what's inside, and checked again before use. Nothing is published yet.
+
+## Threat model: Redis memory fix and image scanning (PR #53)
+- The Redis rows now describe the merged fix (PR #50): a full limiter fails closed everywhere,
+  tested against a real Redis in CI. A new supply-chain row covers scanning the built images
+  (PR #48).
+
 ## CI: scan the built images (branch `ci/trivy-image`)
 - CI now builds the backend and web images (without publishing them) and scans each one with
   Trivy, including the operating-system packages in the base images, which the source scan
