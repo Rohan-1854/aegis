@@ -21,6 +21,7 @@ Snapshot of `main`:
 | POST | `/api/alerts/channels/email` | yes | alerts_code (rate_limit_auth) |
 | POST | `/api/alerts/channels/push` | yes | — |
 | POST | `/api/alerts/channels/telegram` | yes | alerts_code (rate_limit_auth) |
+| POST | `/api/alerts/channels/telegram/confirm` | yes | alerts_verify (rate_limit_auth) |
 | DELETE | `/api/alerts/channels/{cid}` | yes | — |
 | PUT | `/api/alerts/channels/{cid}` | yes | — |
 | POST | `/api/alerts/channels/{cid}/resend` | yes | alerts_code (rate_limit_auth) |
@@ -34,6 +35,10 @@ Snapshot of `main`:
 | POST | `/api/auth/login/verify` | **no** | auth (rate_limit_auth) |
 | POST | `/api/auth/logout` | yes | — |
 | GET | `/api/auth/me` | yes | — |
+| POST | `/api/auth/recovery/issue` | yes | recovery_issue (rate_limit_auth) |
+| POST | `/api/auth/recovery/issue/options` | yes | recovery_issue (rate_limit_auth) |
+| POST | `/api/auth/recovery/options` | **no** | recovery (rate_limit_auth) |
+| POST | `/api/auth/recovery/verify` | **no** | recovery (rate_limit_auth) |
 | POST | `/api/auth/register/options` | **no** | auth (rate_limit_auth) |
 | POST | `/api/auth/register/verify` | **no** | auth (rate_limit_auth) |
 | POST | `/api/auth/sessions/revoke-others` | yes | — |
