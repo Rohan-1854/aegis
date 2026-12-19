@@ -24,7 +24,7 @@ Three terminals:
 # 1. API  (http://127.0.0.1:8000, docs at /docs)
 cd backend
 py -3.14 -m venv .venv          # first time only
-.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 .venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
 
 # 2. Scanner worker (online checks; optional, Scam Check works offline without it)
