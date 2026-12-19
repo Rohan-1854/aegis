@@ -104,6 +104,7 @@ def test_outsiders_and_wrong_roles(em):
     assert c.delete(f"/api/vault/emergency/{gid}", headers=ORIGIN).status_code == 404
     assert c.post(f"/api/vault/emergency/{gid}/confirm", json={"wrapped_vk": ecies()}, headers=ORIGIN).status_code == 404
     assert c.get("/api/vault/emergency/trusted").json() == []
+    assert c.get(f"/api/vault/emergency/invite/{gid}").status_code == 404
     assert c.post(f"/api/vault/emergency/invite/{gid}/accept", json={"mac": b64(32)}, headers=ORIGIN).status_code == 409  # used
     as_user(c, em["b"])  # the contact can't act as owner
     assert c.post(f"/api/vault/emergency/{gid}/confirm", json={"wrapped_vk": ecies()}, headers=ORIGIN).status_code == 404

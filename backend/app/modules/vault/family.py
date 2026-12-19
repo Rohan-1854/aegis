@@ -81,7 +81,7 @@ def delete_family(vault_id: UUID, request: Request, user: User = Depends(current
 # ------------------------------------------------------------------ members
 @router.get("/vaults/{vault_id}/members")
 def list_members(vault_id: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _membership(db, vault_id, user)
+    caller = _membership(db, vault_id, user)
     if db.get_bind().dialect.name == "postgresql":
         roster = func.aegis_roster(vault_id).table_valued(
             "user_id", "display_name", "username", "role", "public_key", "enc_pin", "added_at")
@@ -92,7 +92,9 @@ def list_members(vault_id: UUID, user: User = Depends(current_user), db: Session
         .join(UserKeys, UserKeys.user_id == VaultMember.user_id, isouter=True).where(VaultMember.vault_id == vault_id)
     ).all()
     return [{"user_id": m.user_id, "display_name": u.display_name, "username": u.username, "role": m.role,
-             "public_key": _b64u(k.public_key) if k else None, "enc_pin": m.enc_pin, "added_at": m.added_at.isoformat()}
+             "public_key": _b64u(k.public_key) if k else None,
+             "enc_pin": m.enc_pin if caller.role == "owner" or user.id == m.user_id else None,
+             "added_at": m.added_at.isoformat()}
             for m, u, k in rows]
 
 
