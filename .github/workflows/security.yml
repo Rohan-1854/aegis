@@ -125,6 +125,11 @@ jobs:
           export TEST_REDIS_PORT=6379
           export TEST_REDIS_OOM_PORT=6380
           export REDIS_PASSWORD="$TEST_REDIS_PASSWORD"
+          for size in 0 00 0b 0K 00MB 0gb '' -1; do
+            status=0
+            sh ../infra/redis-limiter.sh "$size" || status=$?
+            test "$status" = 2 || exit 1
+          done
           docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
             --env REDIS_PASSWORD --memory 192m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
