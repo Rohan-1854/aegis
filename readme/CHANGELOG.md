@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: strict scanner-result contract (PR #11, merged)
+- The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded
+  text, strict types, grade consistent with score, no duplicate or owner-only findings in passive results.
+  Anything else is refused ("unexpected result") and nothing is stored.
+- Text that comes from the scanned site (server header, CAA records, certificate issuer) is truncated at the source.
+
 ## Scam Check: ReDoS regression tests (PR #4, merged)
 - New test runs every Scam Check path on long synthetic inputs at the 100 KB limit, in a separate
   process that is killed if it stalls.
