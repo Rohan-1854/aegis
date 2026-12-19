@@ -48,6 +48,7 @@ stateDiagram-v2
     Verified --> Lost: proof or identity fails
     Unavailable --> Lost: proof or identity fails
     Verified --> Expired: 90-day expiry
+    Unavailable --> Expired: 90-day expiry
     Lost --> Pending: new challenge
     Expired --> Pending: new challenge
 ```
