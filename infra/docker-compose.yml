@@ -33,8 +33,10 @@ services:
   provision:
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     entrypoint: ["/bin/sh", "-ec"]
+    # $$ so the container's shell expands these from `environment:` below; a single $ would be
+    # filled in by Compose from the host, where they aren't set (blank user and database).
     command: >-
-      psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+      psql -X -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
       -f /opt/aegis/bootstrap.sql
       && /bin/sh /opt/aegis/logins.sh
     environment:

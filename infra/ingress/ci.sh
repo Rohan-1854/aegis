@@ -20,7 +20,7 @@ umask 077
   echo "INGRESS_PORT=8443"
 } > ingress-ci.env
 
-cleanup() { $DC logs --no-color --tail 40 ingress api web || true; $DC down -v --remove-orphans >/dev/null 2>&1 || true; }
+cleanup() { $DC logs --no-color --tail 40 provision migrate api web ingress || true; $DC down -v --remove-orphans >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 $DC up -d --build ingress
