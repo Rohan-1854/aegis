@@ -46,7 +46,7 @@ class Check:
 # ------------------------------------------------------------------ DNS over HTTPS
 def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
     r = fetch(f"https://cloudflare-dns.com/dns-query?name={quote(name)}&type={rtype}",
-              headers={"Accept": "application/dns-json"}, max_redirects=0, max_body=64_000)
+              headers={"Accept": "application/dns-json"}, max_redirects=0, max_body=64_000, resolver=True)
     if r.status != 200:
         raise BlockedRequest(f"dns http_{r.status}")
     data = json.loads(r.body or b"{}")

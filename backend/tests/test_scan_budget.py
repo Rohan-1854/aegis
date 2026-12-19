@@ -12,7 +12,7 @@ from app.core.db import AuditEvent, SessionLocal
 from app.modules.sitescan import routes as site_routes
 from scanner import main as scanner_main
 from scanner import netguard, sitescan
-from scanner.netguard import BudgetExceeded, ConnectionBudget, FetchResult
+from scanner.netguard import BlockedRequest, BudgetExceeded, ConnectionBudget, FetchResult
 from tests.conftest import ORIGIN
 from tests.test_sitescan import fake_result
 from tests.test_vault_family import person
@@ -28,7 +28,7 @@ class Clock:
 
 def test_per_host_cap_and_window():
     clock = Clock()
-    b = ConnectionBudget(per_host=3, global_limit=100, window=60, clock=clock)
+    b = ConnectionBudget(per_host=3, targets_limit=100, window=60, clock=clock)
     for _ in range(3):
         b.take("victim.test")
     with pytest.raises(BudgetExceeded):
@@ -38,24 +38,58 @@ def test_per_host_cap_and_window():
     b.take("victim.test")  # window slid
 
 
-def test_global_ceiling():
-    b = ConnectionBudget(per_host=10, global_limit=4, window=60, clock=Clock())
+def test_destination_total_cap():
+    b = ConnectionBudget(per_host=10, targets_limit=4, window=60, clock=Clock())
     for i in range(4):
         b.take(f"h{i}.test")
     with pytest.raises(BudgetExceeded):
         b.take("fresh.test")
 
 
-def test_resolver_is_exempt():
-    b = ConnectionBudget(per_host=1, global_limit=1, window=60, clock=Clock())
-    for _ in range(5):
+def test_resolver_allowance_is_bounded_and_scoped():
+    b = ConnectionBudget(per_host=2, targets_limit=100, resolver_limit=3, overall_limit=100, window=60, clock=Clock())
+    for _ in range(3):
+        b.take("cloudflare-dns.com", resolver=True)
+    with pytest.raises(BudgetExceeded):
+        b.take("cloudflare-dns.com", resolver=True)  # our own lookups are capped too
+    # The same host as a user target or redirect is an ordinary destination with ordinary limits.
+    b.take("cloudflare-dns.com")
+    b.take("cloudflare-dns.com")
+    with pytest.raises(BudgetExceeded):
         b.take("cloudflare-dns.com")
+    with pytest.raises(BlockedRequest):
+        b.take("victim.test", resolver=True)  # the allowance can't be claimed for another host
+
+
+def test_overall_ceiling_covers_resolver_lookups():
+    b = ConnectionBudget(per_host=10, targets_limit=10, resolver_limit=10, overall_limit=3, window=60, clock=Clock())
+    b.take("cloudflare-dns.com", resolver=True)
+    b.take("cloudflare-dns.com", resolver=True)
     b.take("victim.test")
+    with pytest.raises(BudgetExceeded):
+        b.take("other.test")
+    with pytest.raises(BudgetExceeded):
+        b.take("cloudflare-dns.com", resolver=True)
+
+
+def test_redirect_from_resolver_is_an_ordinary_target(monkeypatch):
+    b = ConnectionBudget(per_host=10, targets_limit=10, resolver_limit=10, overall_limit=10, window=60, clock=Clock())
+    monkeypatch.setattr(netguard, "BUDGET", b)
+    seen = []
+
+    def fake_resolve(host, port, *, resolver=False):
+        seen.append((host, resolver))
+        raise BlockedRequest("stop before any socket")  # we only inspect how the hop is charged
+
+    monkeypatch.setattr(netguard, "resolve_public", fake_resolve)
+    with pytest.raises(BlockedRequest):
+        netguard.safe_request("https://cloudflare-dns.com/dns-query?name=x", resolver=True)
+    assert seen == [("cloudflare-dns.com", True)]
 
 
 def test_host_table_is_bounded_and_never_evicts_live_budgets():
     clock = Clock()
-    b = ConnectionBudget(per_host=2, global_limit=1000, window=60, max_hosts=3, clock=clock)
+    b = ConnectionBudget(per_host=2, targets_limit=1000, window=60, max_hosts=3, clock=clock)
     for h in ("a.test", "b.test", "c.test"):
         b.take(h)
     with pytest.raises(BudgetExceeded):
@@ -69,7 +103,7 @@ def test_host_table_is_bounded_and_never_evicts_live_budgets():
 
 
 def test_charged_before_dns_or_connect(monkeypatch):
-    monkeypatch.setattr(netguard, "BUDGET", ConnectionBudget(per_host=1, global_limit=10, window=60, clock=Clock()))
+    monkeypatch.setattr(netguard, "BUDGET", ConnectionBudget(per_host=1, targets_limit=10, window=60, clock=Clock()))
     looked_up = []
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: looked_up.append(a[0]) or
                         [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))])
