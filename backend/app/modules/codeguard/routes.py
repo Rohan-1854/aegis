@@ -207,7 +207,7 @@ def _alert_new_findings(db: Session, row: CodeGuardRepo, previous: CodeGuardRepo
     # Keep user-controlled repository paths and scanner text inside the authenticated app report.
     notify(db, row.user_id, "codeguard.new_finding", "high", "Code Guard found a new high-risk issue",
            "A recent repository check found a new high-risk issue. Open Code Guard to review the details and fix.",
-           "/code", dedupe_key=f"{row.id}:" + ",".join(sorted(c["id"] for c in fresh))[:120],
+           "/code", dedupe_key=f"{row.id}:" + ",".join(sorted(c["id"] for c in fresh))[:80],
            dedupe_minutes=24 * 60)
 
 
