@@ -2,10 +2,20 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Threat model brought up to date (branch `docs/threat-model-merged-state`)
+## Threat model brought up to date (PR #31, merged)
 - Rows for work merged since v0.2 now say "implemented", with the PR and the test that proves it (proof freshness,
   legacy TLS, scanner result contract, ReDoS, alert templates, shared rate limiter, scanner connection budget, SBOM).
 - New row: restarting the rate-limit store resets every limit (at most one rate-limit window, 60 seconds by default), accepted as a known limit.
+
+## Dependabot: Node major versions chosen by hand (PR #30, merged)
+- Dependabot no longer proposes new major versions of the `node` image or of `@types/node`; smaller updates
+  still come through. Whether security fixes needing a new major are also held back is unverified, so
+  those are watched by hand. Major Node moves are made deliberately, checked against the
+  official Node.js release table, with the type definitions moved at the same time.
+
+## CI: setup-file checks (PR #33, merged)
+- Every build now fails if a YAML setup file repeats a key (which silently drops the first copy) and checks
+  that the Docker Compose file is valid. yamllint is installed hash-checked, from releases at least 7 days old.
 
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
