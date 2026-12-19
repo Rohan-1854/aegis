@@ -3,8 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { notifyAuthChanged } from "@/components/Nav";
-import { api } from "@/lib/api";
-import { recoverAccount } from "@/lib/passkey";
+import { issueRecoveryCode, recoverAccount } from "@/lib/passkey";
 
 export function AccountRecovery({ setup = false }: { setup?: boolean }) {
   const [input, setInput] = useState("");
@@ -19,7 +18,7 @@ export function AccountRecovery({ setup = false }: { setup?: boolean }) {
     setError("");
     try {
       const result = setup
-        ? await api<{ code: string }>("/api/auth/recovery/issue", { method: "POST" })
+        ? await issueRecoveryCode()
         : await recoverAccount(input);
       setIssued(result.code);
       if (!setup) notifyAuthChanged();
@@ -55,7 +54,7 @@ export function AccountRecovery({ setup = false }: { setup?: boolean }) {
         event.preventDefault();
         void submit();
       }}>
-        {setup ? <p>Generate a single-use code to regain access if you lose all passkeys. This replaces any previous code. Keep your Vault recovery key separately.</p>
+        {setup ? <p>Confirm with your passkey to create a single-use code. This replaces any previous code. Keep your Vault recovery key separately.</p>
           : <>
             <p>Enter your account recovery code to replace all passkeys and sign out every device. Your Vault recovery key cannot sign you in.</p>
             <label className="block">Account recovery code

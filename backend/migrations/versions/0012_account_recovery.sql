@@ -1,12 +1,24 @@
+CREATE POLICY recovery_step_up ON @schema@.challenges FOR INSERT TO aegis_api
+    WITH CHECK (purpose='recovery_issue' AND user_id=@schema@.aegis_identity());
+GRANT USAGE ON SCHEMA @schema@ TO aegis_recovery_owner;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_identity() TO aegis_recovery_owner;
+GRANT SELECT(user_id,credential_id) ON @schema@.credentials TO aegis_recovery_owner;
+CREATE POLICY recovery_credentials ON @schema@.credentials FOR SELECT TO aegis_recovery_owner USING (true);
+GRANT SELECT(id,user_id,revoked,expires_at) ON @schema@.sessions TO aegis_recovery_owner;
+CREATE POLICY recovery_sessions ON @schema@.sessions FOR SELECT TO aegis_recovery_owner USING (true);
+GRANT INSERT ON @schema@.notifications TO aegis_recovery_owner;
+CREATE POLICY recovery_notice ON @schema@.notifications FOR INSERT TO aegis_recovery_owner
+    WITH CHECK (kind='account.recovered' AND severity='high');
+
 ALTER TABLE @schema@.account_recovery ENABLE ROW LEVEL SECURITY;
 ALTER TABLE @schema@.account_recovery FORCE ROW LEVEL SECURITY;
-GRANT SELECT, INSERT, UPDATE ON @schema@.account_recovery TO aegis_gate;
-CREATE POLICY gate_recovery ON @schema@.account_recovery TO aegis_gate USING (true) WITH CHECK (true);
-GRANT DELETE ON @schema@.credentials TO aegis_gate;
-CREATE POLICY gate_retire ON @schema@.credentials FOR DELETE TO aegis_gate USING (true);
-GRANT UPDATE(revoked) ON @schema@.sessions TO aegis_gate;
-CREATE POLICY gate_revoke ON @schema@.sessions FOR UPDATE TO aegis_gate USING (true) WITH CHECK (revoked);
-GRANT CREATE ON SCHEMA @schema@ TO aegis_gate;
+GRANT SELECT, INSERT, UPDATE ON @schema@.account_recovery TO aegis_recovery_owner;
+CREATE POLICY gate_recovery ON @schema@.account_recovery TO aegis_recovery_owner USING (true) WITH CHECK (true);
+GRANT DELETE ON @schema@.credentials TO aegis_recovery_owner;
+CREATE POLICY gate_retire ON @schema@.credentials FOR DELETE TO aegis_recovery_owner USING (true);
+GRANT UPDATE(revoked) ON @schema@.sessions TO aegis_recovery_owner;
+CREATE POLICY gate_revoke ON @schema@.sessions FOR UPDATE TO aegis_recovery_owner USING (true) WITH CHECK (revoked);
+GRANT CREATE ON SCHEMA @schema@ TO aegis_recovery_owner;
 
 CREATE FUNCTION @schema@.aegis_issue_recovery(replacement text, sid text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -52,7 +64,7 @@ REVOKE ALL ON FUNCTION @schema@.aegis_issue_recovery(text,text), @schema@.aegis_
     @schema@.aegis_consume_recovery(text,text,text,bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION @schema@.aegis_issue_recovery(text,text), @schema@.aegis_reserve_recovery(text,text),
     @schema@.aegis_consume_recovery(text,text,text,bytea) TO aegis_api;
-ALTER FUNCTION @schema@.aegis_issue_recovery(text,text) OWNER TO aegis_gate;
-ALTER FUNCTION @schema@.aegis_reserve_recovery(text,text) OWNER TO aegis_gate;
-ALTER FUNCTION @schema@.aegis_consume_recovery(text,text,text,bytea) OWNER TO aegis_gate;
-REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;
+ALTER FUNCTION @schema@.aegis_issue_recovery(text,text) OWNER TO aegis_recovery_owner;
+ALTER FUNCTION @schema@.aegis_reserve_recovery(text,text) OWNER TO aegis_recovery_owner;
+ALTER FUNCTION @schema@.aegis_consume_recovery(text,text,text,bytea) OWNER TO aegis_recovery_owner;
+REVOKE CREATE ON SCHEMA @schema@ FROM aegis_recovery_owner;

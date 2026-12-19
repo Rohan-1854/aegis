@@ -42,6 +42,14 @@ async function createPasskey(options: Options["options"]) {
   return credential;
 }
 
+export async function issueRecoveryCode() {
+  const { challenge_id, options } = await api<Options>("/api/auth/recovery/issue/options", { method: "POST" });
+  const credential = await startAuthentication({ optionsJSON: options });
+  return api<{ code: string }>("/api/auth/recovery/issue", {
+    method: "POST", body: JSON.stringify({ challenge_id, credential }),
+  });
+}
+
 export async function recoverAccount(code: string) {
   const { challenge_id, options } = await api<Options>("/api/auth/recovery/options", {
     method: "POST", body: JSON.stringify({ code }),

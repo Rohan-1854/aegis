@@ -20,13 +20,27 @@ def post(client, path, **kwargs):
     return client.post("/api/auth/recovery/" + path, headers=ORIGIN, json=kwargs)
 
 
+def rotate(client):
+    from unittest.mock import patch
+    opts = post(client, "issue/options").json()
+    credential = {"rawId": opts["options"]["allowCredentials"][0]["id"], "response": {}}
+    with patch.object(recovery, "verify_authentication_response",
+                      return_value=SimpleNamespace(new_sign_count=0)) as verify:
+        response = post(client, "issue", challenge_id=opts["challenge_id"], credential=credential)
+        assert verify.call_args.kwargs["require_user_verification"] is True
+        assert verify.call_args.kwargs["expected_rp_id"] == recovery.settings.rp_id
+        assert verify.call_args.kwargs["expected_origin"] == recovery.settings.allowed_origins
+    assert response.status_code == 200
+    return response.json()["code"]
+
+
 def issue(client):
     uid, token = make_user("recover")
     as_user(client, token)
     with SessionLocal() as db:
         db.add(Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"old"))
         db.commit()
-    code = post(client, "issue").json()["code"]
+    code = rotate(client)
     client.cookies.clear()
     return uid, token, code
 
@@ -79,7 +93,8 @@ def test_recovery_replaces_all_and_revokes_old_session(client, monkeypatch):
         assert db.get(AccountRecovery, uid).digest == recovery._digest(replacement)
         assert db.scalars(select(WebSession).where(WebSession.user_id == uid,
                                                    WebSession.revoked.is_(False))).one()
-        assert db.scalars(select(Notification).where(Notification.user_id == uid)).one().kind == "account.recovered"
+        assert set(db.scalars(select(Notification.kind).where(Notification.user_id == uid))) == {
+            "account.recovery_changed", "account.recovered"}
         audit = db.scalars(select(AuditEvent).where(AuditEvent.user_id == uid)).all()
         assert all(row.details is None and row.user_agent is None for row in audit)
 
@@ -105,7 +120,7 @@ def test_reservation_race_expiry_and_reissue(client, monkeypatch):
     verified(monkeypatch, old)
     assert post(client, "verify", code=code, challenge_id=old, credential={}).status_code == 400
     as_user(client, token)
-    new = post(client, "issue").json()["code"]
+    new = rotate(client)
     verified(monkeypatch, current)
     assert post(client, "verify", code=code, challenge_id=current, credential={}).status_code == 400
     assert post(client, "options", code=new).status_code == 200
@@ -126,7 +141,56 @@ def test_rollback_on_duplicate_credential(client, monkeypatch):
     with SessionLocal() as db:
         assert db.get(AccountRecovery, uid).digest == recovery._digest(code)
         assert db.scalar(select(Credential.public_key).where(Credential.user_id == uid)) == b"old"
-        assert not db.scalar(select(Notification).where(Notification.user_id == uid))
+        assert not db.scalar(select(Notification).where(Notification.user_id == uid,
+                                                        Notification.kind == "account.recovered"))
+
+
+def test_cookie_alone_cannot_rotate_and_challenge_is_one_use(client):
+    uid, token, code = issue(client)
+    as_user(client, token)
+    assert post(client, "issue").status_code == 400
+    opts = post(client, "issue/options").json()
+    cred = {"rawId": opts["options"]["allowCredentials"][0]["id"], "response": {}}
+    for _ in range(2):
+        assert post(client, "issue", challenge_id=opts["challenge_id"], credential=cred).status_code == 400
+    with SessionLocal() as db:
+        assert db.get(AccountRecovery, uid).digest == recovery._digest(code)
+        assert db.scalars(select(Notification).where(Notification.user_id == uid)).one()
+
+
+def test_change_notice_queued_without_code(client):
+    from app.modules.alerts.models import AlertChannel, AlertDelivery
+    uid, token, _ = issue(client)
+    as_user(client, token)
+    with SessionLocal() as db:
+        db.add(AlertChannel(user_id=uid, type="telegram", label="Telegram",
+                            target={"chat_id": 10}, verified=True))
+        db.commit()
+    replacement = rotate(client)
+    with SessionLocal() as db:
+        notice = db.scalars(select(Notification).join(AlertDelivery).where(Notification.user_id == uid)).one()
+        assert notice.kind == "account.recovery_changed" and replacement not in notice.body
+        db.delete(db.scalar(select(AlertChannel).where(AlertChannel.user_id == uid)))
+        db.commit()
+
+
+def test_change_rolls_back_at_external_limit(client, monkeypatch):
+    from app.modules.alerts.models import AlertChannel
+    uid, token, old = issue(client)
+    as_user(client, token)
+    with SessionLocal() as db:
+        seed = db.scalar(select(Notification).where(Notification.user_id == uid))
+        seed.external_charged, seed.charged_at = 60, utcnow()
+        db.add(AlertChannel(user_id=uid, type="telegram", label="Telegram",
+                            target={"chat_id": 30}, verified=True))
+        db.commit()
+    opts = post(client, "issue/options").json()
+    monkeypatch.setattr(recovery, "verify_authentication_response", lambda **kw: SimpleNamespace(new_sign_count=0))
+    cred = {"rawId": opts["options"]["allowCredentials"][0]["id"], "response": {}}
+    assert post(client, "issue", challenge_id=opts["challenge_id"], credential=cred).status_code == 429
+    with SessionLocal() as db:
+        assert db.get(AccountRecovery, uid).digest == recovery._digest(old)
+        assert db.scalars(select(Notification).where(Notification.user_id == uid)).one()
 
 
 def test_limiter_failure_and_attempt_budget(client, monkeypatch):

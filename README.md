@@ -58,10 +58,12 @@ each Compose startup, including when the Postgres data volume already exists.
 
 ### Account recovery
 
-While signed in, open **Dashboard → Your passkeys → Account recovery code**. Save the single-use code
+While signed in, open **Dashboard → Your passkeys → Account recovery code** and confirm with a passkey.
+The API queues a change notice to your verified channels. Save the single-use code
 offline. Anyone with the code can take over your account. Creating another code cancels the old one
 and invalidates any open recovery attempt.
 
+Provision `aegis_recovery_owner` with `infra/postgres/bootstrap.sql` before migration 0012.
 If you lose all passkeys, choose **Lost every passkey?** at sign-in. Enter the account code and
 register a new passkey. If you cancel, wait ten minutes for the reservation to expire before retrying.
 Success revokes prior sessions, retires old sign-in credentials and shows a replacement code once.

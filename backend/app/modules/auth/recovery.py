@@ -9,17 +9,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from webauthn import generate_registration_options, options_to_json, verify_registration_response
+from webauthn import (generate_authentication_options, generate_registration_options, options_to_json,
+                      verify_authentication_response, verify_registration_response)
+from webauthn.helpers import base64url_to_bytes, bytes_to_base64url
+from webauthn.helpers.structs import PublicKeyCredentialDescriptor
 from webauthn.helpers.structs import AuthenticatorSelectionCriteria, ResidentKeyRequirement, UserVerificationRequirement
 
 from app.core.config import get_settings
-from app.core.db import AccountRecovery, Credential, User, WebSession, get_db, utcnow
+from app.core.db import AccountRecovery, Challenge, Credential, User, WebSession, get_db, utcnow
 from app.core.security import _enforce, create_session, current_session, rate_limit
 from app.core.tenant import bind_identity
 from app.modules.alerts.models import Notification
 from app.modules.alerts.service import RECOVERY_KIND, local_fanout
 from app.modules.alerts.templates import template_for
 from app.modules.audit.service import record
+from app.modules.auth.routes import CHALLENGE_TTL, _advance_counter, _purge_expired, _take_challenge
 
 router = APIRouter(prefix="/api/auth/recovery", tags=["auth"])
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -67,8 +71,55 @@ async def _payload(request: Request):
     return data
 
 
+@router.post("/issue/options", dependencies=[Depends(rate_limit("recovery_issue", "rate_limit_auth"))])
+def issue_options(session: WebSession = Depends(current_session), db: Session = Depends(get_db)):
+    _purge_expired(db)
+    ids = db.scalars(select(Credential.credential_id).where(Credential.user_id == session.user_id)).all()
+    if not ids:
+        raise _invalid()
+    options = generate_authentication_options(
+        rp_id=settings.rp_id, user_verification=UserVerificationRequirement.REQUIRED,
+        allow_credentials=[PublicKeyCredentialDescriptor(id=value) for value in ids])
+    challenge = Challenge(challenge=options.challenge, purpose="recovery_issue", user_id=session.user_id,
+                          pending_user_handle=session.id.encode("ascii"), expires_at=utcnow() + CHALLENGE_TTL)
+    db.add(challenge)
+    db.commit()
+    return {"challenge_id": challenge.id, "options": json.loads(options_to_json(options))}
+
+
+def _step_up(db, session, body):
+    challenge_id, assertion = body.get("challenge_id"), body.get("credential")
+    if not isinstance(challenge_id, str) or len(challenge_id) != 36 or not isinstance(assertion, dict):
+        raise _invalid()
+    challenge = _take_challenge(db, challenge_id, "recovery_issue")
+    if challenge.pending_user_handle != session.id.encode("ascii"):
+        raise _invalid()
+    try:
+        raw = base64url_to_bytes(assertion.get("rawId") or assertion["id"])
+    except Exception:
+        raise _invalid() from None
+    cred = db.scalar(select(Credential).where(Credential.user_id == session.user_id,
+                                               Credential.credential_id == raw))
+    if not cred:
+        raise _invalid()
+    try:
+        verified = verify_authentication_response(
+            credential=assertion, expected_challenge=challenge.challenge,
+            expected_rp_id=settings.rp_id, expected_origin=settings.allowed_origins,
+            credential_public_key=cred.public_key, credential_current_sign_count=cred.sign_count,
+            require_user_verification=True)
+    except Exception:
+        raise _invalid() from None
+    handle = assertion.get("response", {}).get("userHandle")
+    if handle and handle != bytes_to_base64url(cred.user.webauthn_user_handle):
+        raise _invalid()
+    return cred, verified.new_sign_count
+
+
 @router.post("/issue", dependencies=[Depends(rate_limit("recovery_issue", "rate_limit_auth"))])
-def issue(session: WebSession = Depends(current_session), db: Session = Depends(get_db)):
+def issue(session: WebSession = Depends(current_session), body: dict = Depends(_payload),
+          db: Session = Depends(get_db)):
+    cred, counter = _step_up(db, session, body)
     code, digest = _new_code()
 
     def rotate():
@@ -81,6 +132,20 @@ def issue(session: WebSession = Depends(current_session), db: Session = Depends(
             if not db.scalar(select(WebSession.id).where(WebSession.id == session.id,
                                                          WebSession.revoked.is_(False))):
                 raise _invalid()
+        if not _advance_counter(db, cred, counter):
+            raise _invalid()
+        title, message, link = template_for("account.recovery_changed")
+        notice = Notification(user_id=session.user_id, kind="account.recovery_changed", severity="high",
+                              title=title, body=message, link=link)
+        db.add(notice)
+        db.flush()
+        if db.get_bind().dialect.name != "postgresql":
+            local_fanout(db, notice)
+        else:
+            db.refresh(notice, ["external_suppressed"])
+        if notice.external_suppressed:
+            db.rollback()
+            raise HTTPException(429, "Cannot notify all alert channels yet. Please try again later.")
 
     try:
         record(db, "auth.recovery_issued", "success", user_id=session.user_id, transition=rotate)
