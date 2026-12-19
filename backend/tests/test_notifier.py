@@ -1,14 +1,16 @@
 from fastapi.testclient import TestClient
 
-from app.core.config import Settings
+from app.core.config import get_settings
 from app.modules.alerts import worker
 from notifier import main as notifier
 
 
 def _client(monkeypatch, tmp_path):
-    settings = Settings(env="development", notifier_token="test-notifier-token", smtp_host="",
-                        smtp_from="Aegis <alerts@example.org>", outbox_dir=str(tmp_path),
-                        telegram_bot_username="AegisAlertsBot")
+    settings = get_settings().model_copy(update={
+        "notifier_token": "test-notifier-token", "smtp_host": "",
+        "smtp_from": "Aegis <alerts@example.org>", "outbox_dir": str(tmp_path),
+        "telegram_bot_username": "AegisAlertsBot",
+    })
     monkeypatch.setattr(notifier, "get_settings", lambda: settings)
     monkeypatch.setattr(notifier.gate, "take", lambda: True)
     return TestClient(notifier.app)
@@ -69,8 +71,9 @@ def test_telegram_filter_advances_offset_over_junk_and_keeps_start(monkeypatch, 
 
 
 def test_worker_persists_filtered_telegram_cursor(monkeypatch):
-    settings = Settings(env="development", alerts_telegram_enabled=True,
-                        telegram_bot_username="AegisAlertsBot")
+    settings = get_settings().model_copy(update={
+        "alerts_telegram_enabled": True, "telegram_bot_username": "AegisAlertsBot",
+    })
     monkeypatch.setattr(worker, "get_settings", lambda: settings)
     monkeypatch.setattr("app.modules.alerts.notifier_client.telegram_updates",
                         lambda _offset: ([{"update_id": 11, "chat_id": 2, "text": "/start " + "a" * 32}], 13))
