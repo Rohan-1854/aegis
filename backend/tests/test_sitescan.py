@@ -427,8 +427,9 @@ def _verified_site(client, monkeypatch, verify_reply):
 def test_scanner_trouble_is_passive_but_keeps_verification(client, monkeypatch, reply):
     sid, calls = _verified_site(client, monkeypatch, reply)
     for _ in range(3):
-        client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
-        assert calls[-1][1]["deep"] is False  # fail closed for deep work
+        r = client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+        assert r.status_code == 200, r.text  # say why, if this ever fails again
+        assert calls[-1][0] == "/site-scan" and calls[-1][1]["deep"] is False  # fail closed for deep work
     assert client.get("/api/sites").json()[0]["verified"] is True  # our outage isn't proof of lost ownership
 
 
