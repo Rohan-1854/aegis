@@ -2,7 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Threat model: Redis memory fix and image scanning (branch `docs/tm-phase8a`)
+## Design: signing published images (PR #52)
+- New design for the day Aegis images are first published: each release image is scanned,
+  pushed to GitHub's registry by digest, signed with a record of how and where it was built plus
+  a list of what's inside, and checked again before use. Nothing is published yet.
+
+## Threat model: Redis memory fix and image scanning (PR #53)
 - The Redis rows now describe the merged fix (PR #50): a full limiter fails closed everywhere,
   tested against a real Redis in CI. A new supply-chain row covers scanning the built images
   (PR #48).
