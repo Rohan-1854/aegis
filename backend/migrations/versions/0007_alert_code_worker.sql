@@ -5,11 +5,12 @@ CREATE TABLE @schema@.alert_code_requests (
     user_id varchar(36) NOT NULL REFERENCES @schema@.users(id) ON DELETE CASCADE,
     channel_id varchar(36) NOT NULL,
     address_key varchar(254) NOT NULL,
-    status varchar(10) NOT NULL CHECK (status IN ('pending','claimed','sending','sent','failed','verified')),
+    status varchar(10) NOT NULL,
     created_at timestamptz NOT NULL,
     claimed_at timestamptz NULL,
     retry_until timestamptz NULL,
-    code_expires_at timestamptz NULL
+    code_expires_at timestamptz NULL,
+    CONSTRAINT alert_code_request_status CHECK (status IN ('pending','claimed','sending','sent','failed','verified'))
 );
 CREATE INDEX ix_alert_code_requests_user_id ON @schema@.alert_code_requests(user_id);
 CREATE INDEX ix_alert_code_requests_channel_id ON @schema@.alert_code_requests(channel_id);

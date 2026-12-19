@@ -9,10 +9,10 @@ import ssl
 import threading
 import time
 from collections import deque
-from datetime import datetime
 from email.message import EmailMessage
 from email.utils import make_msgid
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
@@ -28,7 +28,8 @@ MAX_PROVIDER_BODY = 64_000
 WINDOW = 60.0
 STARTUP_HOLD = 60.0
 CODE_RE = re.compile(r"^[0-9]{10}$")
-EMAIL_RE = re.compile(r"[^@\s<>\"',;]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
+EMAIL_RE = re.compile(r"(?!.*\.\.)[^@\s<>\"',;]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}")
+PUSH_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 START_TOKEN_RE = re.compile(r"^/start(?:@([A-Za-z0-9_]{5,32}))? ([A-Za-z0-9_-]{32})$")
 TELEGRAM_HOST = "api.telegram.org"
 
@@ -41,8 +42,8 @@ class Delivery(BaseModel):
     email: str | None = Field(default=None, max_length=254)
     chat_id: StrictInt | None = None
     endpoint: str | None = Field(default=None, max_length=1024)
-    p256dh: str | None = Field(default=None, min_length=80, max_length=100)
-    auth: str | None = Field(default=None, min_length=16, max_length=32)
+    p256dh: str | None = Field(default=None, min_length=80, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    auth: str | None = Field(default=None, min_length=16, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
     code: str | None = Field(default=None, min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
     urgent: StrictBool = False
 
@@ -55,7 +56,7 @@ class Delivery(BaseModel):
             if self.channel != "email" or self.code is None or self.email is None:
                 raise ValueError("invalid verification delivery")
         elif self.template in {"telegram_linked", "telegram_expired"}:
-            if self.channel != "telegram" or self.chat_id is None:
+            if self.channel != "telegram" or self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram response")
         elif self.channel == "email":
             if self.email is None or not EMAIL_RE.fullmatch(self.email):
@@ -153,7 +154,19 @@ def _vapid() -> Vapid | None:
 
 def _send_email(to: str, subject: str, body: str) -> None:
     s = get_settings()
-    if not s.smtp_host or not s.smtp_starttls:
+    if not s.smtp_host:
+        if s.is_production:
+            raise HTTPException(503, "Delivery temporarily unavailable")
+        msg = EmailMessage()
+        msg["From"], msg["To"], msg["Subject"] = s.smtp_from, to, subject
+        msg["Message-ID"] = make_msgid(domain="aegis.local")
+        msg["Auto-Submitted"] = "auto-generated"
+        msg.set_content(body + "\n\n-- \nAegis security alerts. Manage them under Alerts in the app.\n")
+        out = Path(s.outbox_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / f"{time.time_ns()}.eml").write_bytes(bytes(msg))
+        return
+    if not s.smtp_starttls:
         raise RuntimeError("SMTP TLS is not configured")
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = s.smtp_from, to, subject
@@ -185,7 +198,7 @@ def _telegram_call(method: Literal["sendMessage", "getUpdates"], payload: dict) 
         raise HTTPException(503, "Delivery temporarily unavailable")
     url = f"https://{TELEGRAM_HOST}/bot{token}/{method}"
     try:
-        result = safe_request(url, "POST", max_redirects=0, max_body=MAX_PROVIDER_BODY, timeout=8,
+        result = safe_request(url, "POST", max_redirects=0, max_body=MAX_PROVIDER_BODY, timeout=8, deadline=8,
                              headers={"Content-Type": "application/json"},
                              body=json.dumps(payload, separators=(",", ":")).encode())
         if result.status < 200 or result.status >= 300:
@@ -240,7 +253,7 @@ def _deliver(payload: Delivery) -> None:
             headers = {"Authorization": vapid.authorization(endpoint), "Content-Encoding": "aes128gcm",
                        "Content-Type": "application/octet-stream", "TTL": "86400",
                        "Urgency": "high" if payload.urgent else "normal"}
-            response = safe_request(endpoint, "POST", max_redirects=0, max_body=4096, timeout=8,
+            response = safe_request(endpoint, "POST", max_redirects=0, max_body=4096, timeout=8, deadline=8,
                                     headers=headers, body=encrypted)
         except (ValueError, BlockedRequest):
             raise HTTPException(503, "Delivery temporarily unavailable") from None

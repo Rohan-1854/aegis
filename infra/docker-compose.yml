@@ -172,6 +172,7 @@ services:
       AEGIS_VAPID_PRIVATE_KEY_FILE: /run/secrets/vapid_private_key
       AEGIS_VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:security@localhost}
       AEGIS_STORAGE_DIR: /tmp
+      AEGIS_OUTBOX_DIR: /tmp/outbox
     volumes:
       - ./secrets/notifier.key:/run/secrets/notifier.key:ro
       - ./secrets/notifier.crt:/run/secrets/notifier.crt:ro
