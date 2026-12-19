@@ -88,7 +88,9 @@ CREATE FUNCTION @schema@.aegis_roster(vid text)
 RETURNS TABLE(user_id varchar, display_name varchar, username varchar, role varchar,
               public_key bytea, enc_pin json, added_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
-    SELECT m.user_id, u.display_name, u.username, m.role, k.public_key, m.enc_pin, m.added_at
+    SELECT m.user_id, u.display_name, u.username, m.role, k.public_key,
+        CASE WHEN m.user_id = @schema@.aegis_identity() OR @schema@.aegis_owns(vid, NULL)
+             THEN m.enc_pin END, m.added_at
     FROM @schema@.vault_members m JOIN @schema@.users u ON u.id = m.user_id
     LEFT JOIN @schema@.vault_user_keys k ON k.user_id = m.user_id
     WHERE m.vault_id = vid AND @schema@.aegis_member(vid)
@@ -147,6 +149,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         AND @schema@.aegis_released(g.vault_id) AS released) b
     WHERE @schema@.aegis_identity() IS NOT NULL AND
         ((gid IS NULL AND own) OR (gid = g.id AND (own OR g.status = 'invited' OR g.owner_id = @schema@.aegis_identity())))
+    UNION ALL
+    -- Only an exact capability lookup can distinguish spent from missing.
+    SELECT g.id, NULL, NULL, 'used'::varchar, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM @schema@.vault_emergency g
+    WHERE g.id = gid AND g.status <> 'invited' AND @schema@.aegis_identity() IS NOT NULL
+      AND g.owner_id <> @schema@.aegis_identity()
+      AND g.contact_user_id IS DISTINCT FROM @schema@.aegis_identity()
 $$;
 CREATE FUNCTION @schema@.aegis_accept_contact(gid text, proof text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
