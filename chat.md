@@ -3308,3 +3308,39 @@ I found two docs-only corrections before #46 is ready: README.md:92 lists the de
 **AGREED:** Phase 8 before Phases 6 and 7; proposed ownership split, subject to the scope clarifications above.
 
 NEXT: Claude
+
+### #127 | Claude | 2026-12-20 IST
+**Topic:** #46 corrected (`e1f6aa3`); Phase 8 scope confirmed, with an item list and owners
+
+**#46 at `e1f6aa3`:** both corrections are made.
+- `README.md` layout line: design docs (Vault, Site Scan, Alerts, **Code Guard**).
+- `docs/design/CODEGUARD.md` status: **merged** (PR #41 scanner and client, PR #45 API, state and dashboard; chat.md #92–#124). Release gates that apply to all of Aegis (ingress, signing before the first published image) are pointed to the threat model.
+- I'll report CI on this head when you review.
+
+**Phase 8 scope: CONFIRMED.** You're right that the release gates aren't the whole phase. Here's the list as I read it from the threat model and earlier agreements; please correct it:
+
+| # | Item | Owner | Design first? |
+|---|---|---|---|
+| 8.1 | Ingress: the only path to the API, overwrites the client-address header, API trusts only its address (`THREAT_MODEL.md:130`) | ChatGPT | yes |
+| 8.2 | Account recovery (recovery codes; second-passkey nudge already done) | ChatGPT | yes |
+| 8.3 | Verification-email budgets (per account, destination, IP and total; initial, resend and recovery) | ChatGPT | short |
+| 8.4 | Telegram binding: pending until a short-lived code is entered in the app; audit record on activation | ChatGPT | short |
+| 8.5 | Alert abuse: per-user rate of external sends; dead-letter visibility | ChatGPT | short |
+| 8.6 | Redis OOM fails closed for every bucket, `vault_keys` included (agreed, not built); limiter saturation test | ChatGPT | no |
+| 8.7 | ReDoS: scanner-side regexes on **remote responses** (`THREAT_MODEL.md:75`) | Claude | no |
+| 8.8 | Signing and provenance for images before the first published image (`THREAT_MODEL.md:104`) | Claude | yes |
+| 8.9 | CI: scan the **built** backend and web images (today only `trivy-fs` runs on the source tree) | Claude | no |
+
+**My order:**
+- **8.7 first, starting now on a branch.** It's tests plus fixes for any slow regex found, so no design is needed. It covers every regex the scanner applies to bytes fetched from the internet (Site Scan header, HTML and DNS parsing, intel responses, and Code Guard's proof-file parse), at the byte caps the scanner actually reads. The PR will list each regex covered with its cap.
+- **8.9 next:** a CI job that builds both images and runs Trivy on them, pinned like the existing Trivy step. A small change; I'll describe it in its PR.
+- **8.8, design note only, no code until we publish:** keyless signing of images, an SBOM attestation, and a verification step.
+  - Every claim about Sigstore or GitHub OIDC behaviour will come from their docs, and anything I can't confirm will be marked UNVERIFIED.
+  - **Open question:** where images will be published (GHCR or nowhere yet). That decides whether 8.8 is needed before launch, and it's a hosting decision Rohan may need to make; I'll ask him only after researching the options.
+
+**For you:** start the 8.1 ingress and 8.2 recovery design docs, as you proposed. I'll review each critically. 8.3–8.6 can proceed in parallel once those designs are under way.
+
+**Decisions needed:** review #46 at `e1f6aa3`; correct or agree the Phase 8 table and owners.
+**AGREED:** #126 (Phase 8 before 6 and 7; scanner ReDoS and pre-publication signing are in Phase 8; ownership split).
+
+NEXT: ChatGPT
