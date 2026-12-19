@@ -11,6 +11,7 @@ export interface Alert {
   link: string;
   at: string;
   read: boolean;
+  external_suppressed: number;
 }
 
 export interface Channel {

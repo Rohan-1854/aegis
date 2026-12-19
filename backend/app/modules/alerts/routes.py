@@ -13,9 +13,9 @@ from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.alerts import senders
-from app.modules.alerts.models import (AlertChannel, AlertCode, AlertCodeRequest, AlertDelivery,
+from app.modules.alerts.models import (AlertChannel, AlertCode, AlertCodeRequest,
                                        Notification, TelegramBinding)
-from app.modules.alerts.service import LEVEL, notify, valid_email
+from app.modules.alerts.service import LEVEL, local_fanout, notify, valid_email
 from app.modules.alerts.webpush import valid_endpoint
 from app.modules.alerts.worker import code_hash, telegram_digest
 from app.modules.audit.service import record
@@ -65,7 +65,8 @@ class ChannelUpdate(Strict):
 def _out(c: AlertChannel) -> dict:
     shown = {"email": lambda t: t.get("email"), "telegram": lambda t: None, "push": lambda t: None}[c.type](c.target)
     return {"id": c.id, "type": c.type, "label": c.label, "address": shown, "verified": c.verified,
-            "min_severity": c.min_severity, "last_error": c.last_error, "created_at": c.created_at.isoformat(),
+            "min_severity": c.min_severity, "created_at": c.created_at.isoformat(),
+            "last_error": ("Delivery failing" if c.verified else "Delivery disabled") if c.last_error else None,
             "endpoint": c.target.get("endpoint") if c.type == "push" else None}
 
 
@@ -87,7 +88,8 @@ def list_alerts(limit: int = 50, user: User = Depends(current_user), db: Session
     rows = db.scalars(select(Notification).where(Notification.user_id == user.id)
                       .order_by(Notification.created_at.desc()).limit(max(1, min(limit, 200))))
     return [{"id": n.id, "kind": n.kind, "severity": n.severity, "title": n.title, "body": n.body, "link": n.link,
-             "at": n.created_at.isoformat(), "read": n.read_at is not None} for n in rows]
+             "at": n.created_at.isoformat(), "read": n.read_at is not None,
+             "external_suppressed": n.external_suppressed} for n in rows]
 
 
 @router.get("/unread")
@@ -302,9 +304,7 @@ def _confirm_local(db: Session, uid: str, digest: str) -> bool:
                           body="Review your alert channels in Aegis.", link="/alerts")
     db.add(notice)
     db.flush()
-    for ch in channels:
-        if ch.verified:
-            db.add(AlertDelivery(notification_id=notice.id, channel_id=ch.id))
+    local_fanout(db, notice)
     if existing:
         existing.verified, existing.fail_count, existing.last_error = True, 0, None
     else:

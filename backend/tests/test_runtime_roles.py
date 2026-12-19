@@ -125,6 +125,65 @@ def test_telegram_stage_and_activation_are_separate(runtime, worker_login):
         assert api.scalar(sa.text("SELECT count(*) FROM alert_channels WHERE type='telegram' AND verified")) == 1
 
 
+def test_concurrent_fanout_and_operator_isolation(runtime):
+    from threading import Barrier
+    from app.modules.alerts.models import AlertChannel, Notification
+    from app.modules.alerts.service import notify
+
+    uid, _ = make_user("fanout")
+    with SessionLocal() as db:
+        seed = notify(db, uid, "test", "high", "seed", "seed")
+        seed.external_charged = 59
+        seed.charged_at = utcnow()
+        db.add(AlertChannel(user_id=uid, type="telegram", label="test", target={"chat_id": 25}, verified=True))
+        db.commit()
+    barrier = Barrier(2)
+
+    def fanout(connection):
+        with Session(connection) as db:
+            bind_identity(db, uid)
+            db.connection()
+            barrier.wait(timeout=10)
+            notify(db, uid, "test", "high", "race", "test")
+
+    second = sa.create_engine(runtime.url)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(fanout, (runtime, second)))
+    finally:
+        second.dispose()
+    with Session(runtime) as db:
+        bind_identity(db, uid)
+        rows = db.scalars(sa.select(Notification).where(Notification.title == "race")).all()
+        assert sorted((n.external_charged, n.external_suppressed) for n in rows) == [(0, 1), (1, 0)]
+        assert not db.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
+        with pytest.raises(sa.exc.DBAPIError):
+            notify(db, uid, "account.recovered", "high", "forged", "test")
+
+
+def test_deadletters_expose_only_category_counts(worker_login):
+    from app.modules.alerts.models import AlertChannel, AlertDelivery
+    from app.modules.alerts.service import notify
+
+    uid, _ = make_user("operator")
+    with SessionLocal() as db:
+        db.add(AlertChannel(user_id=uid, type="telegram", label="hidden", target={"chat_id": 17}, verified=True))
+        db.commit()
+        notice = notify(db, uid, "test", "high", "private title", "private body")
+        row = db.scalars(sa.select(AlertDelivery).where(AlertDelivery.notification_id == notice.id)).one()
+        row.status, row.error, row.failed_at = "failed", "timeout", utcnow()
+        db.commit()
+        db.execute(sa.text("SET LOCAL ROLE aegis_owner"))
+        result = db.execute(sa.text("SELECT * FROM public.aegis_deadletters()"))
+        assert list(result.keys()) == ["day", "channel", "category", "total"]
+        assert any(channel == "telegram" and category == "timeout" and total >= 1
+                   for _, channel, category, total in result)
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
+
+
 def test_grants_and_no_escalation(runtime):
     with runtime.connect() as conn:
         assert conn.exec_driver_sql("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole "

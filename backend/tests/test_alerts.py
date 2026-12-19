@@ -330,6 +330,35 @@ def test_api_alert_capabilities_need_no_delivery_credentials(monkeypatch):
     assert senders.telegram_configured()
 
 
+def test_external_cap_survives_channel_deletion_and_exempts_only_recovery(client, sent):
+    uid, token = make_user("fanout")
+    as_user(client, token)
+    with SessionLocal() as db:
+        bind_identity(db, uid)
+        db.add(AlertChannel(user_id=uid, type="telegram", label="first", target={"chat_id": 11}, verified=True))
+        db.commit()
+        for index in range(60):
+            service.notify(db, uid, "test", "high", "Event", "Test", dedupe_key=str(index))
+        assert service.notify(db, uid, "test", "high", "Event", "Test", dedupe_key="0") is None
+        db.delete(db.scalar(select(AlertChannel).where(AlertChannel.user_id == uid)))
+        db.commit()
+        db.add(AlertChannel(user_id=uid, type="telegram", label="second", target={"chat_id": 12}, verified=True))
+        db.commit()
+        title, body, _ = template_for("account.recovered")
+        normal = service.notify(db, uid, "test", "high", title, body)
+        recovery = service.notify(db, uid, "account.recovered", "high", title, body)
+        db.refresh(normal)
+        db.refresh(recovery)
+        assert normal.external_suppressed == 1 and not normal.external_charged
+        assert recovery.external_suppressed == recovery.external_charged == 0
+        delivery = db.scalars(select(AlertDelivery).where(AlertDelivery.notification_id == recovery.id)).one()
+        assert delivery.status == "pending"
+    drain()
+    assert any(channel == "telegram" and chat == 12 and "Account recovered" in text
+               for channel, chat, text in sent)
+    assert any(n["external_suppressed"] == 1 for n in alerts(client))
+
+
 def test_gone_subscription_is_turned_off(client, monkeypatch):
     uid, tok = make_user("alice")
     as_user(client, tok)
@@ -342,7 +371,11 @@ def test_gone_subscription_is_turned_off(client, monkeypatch):
     client.post("/api/alerts/test", headers=ORIGIN)
     drain()
     [c] = client.get("/api/alerts/channels").json()
-    assert c["id"] == ch["id"] and c["verified"] is False and "expired" in c["last_error"]
+    assert c["id"] == ch["id"] and c["verified"] is False and c["last_error"] == "Delivery disabled"
+    with SessionLocal() as db:
+        delivery = db.scalars(select(AlertDelivery).where(AlertDelivery.channel_id == ch["id"])).one()
+        assert delivery.error == "invalid_destination" and delivery.failed_at
+        assert db.get(AlertChannel, ch["id"]).last_error == "invalid_destination"
 
 
 def test_transient_failure_retries_with_backoff(client, monkeypatch):
@@ -358,7 +391,7 @@ def test_transient_failure_retries_with_backoff(client, monkeypatch):
     assert drain() == 0
     with SessionLocal() as db:
         d = db.scalar(select(AlertDelivery).join(Notification).where(Notification.user_id == uid))
-        assert d.status == "pending" and d.attempts == 1 and d.error == "push: http_503"
+        assert d.status == "pending" and d.attempts == 1 and d.error == "provider_unavailable"
     assert drain() == 0  # not due yet
 
 

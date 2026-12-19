@@ -62,6 +62,9 @@ export default function AlertsPage() {
                   <time className="shrink-0 text-xs text-slate-500">{new Date(a.at).toLocaleString()}</time>
                 </div>
                 <p className="mt-1 text-sm text-slate-700">{a.body}</p>
+                {a.external_suppressed > 0 && (
+                  <p className="mt-1 text-xs text-amber-800">Hourly limit reached. External deliveries skipped: {a.external_suppressed}</p>
+                )}
               </button>
             </li>
           ))}
