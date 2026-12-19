@@ -29,7 +29,9 @@ Always show “Review for missed details before sharing.” A zero count means
 
 ## Proposed detection rules
 
-Use bounded linear scans over the editor value. Keep offsets in UTF-16 code
+Use hand-written linear scanners without regular expressions. Advance cursors
+monotonically, skip consumed runs and never restart a search for an end marker
+from each opening line. Keep offsets in UTF-16 code
 units without normalization. Treat CRLF as one line break. Store only category
 and ranges, sort by position and merge overlapping ranges for replacement.
 Stop at finding 101, discard results, disable copy and request a smaller excerpt.
@@ -38,7 +40,26 @@ These limits are proposed usability choices pending measurement.
 | Category | Match | Known misses and false positives |
 | --- | --- | --- |
 | Email-like text | One @ between a nonempty ASCII local part (letters, digits, dot, underscore, plus or hyphen) and dotted ASCII domain labels made of letters, digits or hyphens | Quoted, international and obfuscated addresses can be missed. Examples can match. |
-| Labelled secret | Case-insensitive password, api_key or token as a whole word followed by optional horizontal whitespace, = or colon, optional horizontal whitespace and a nonempty value. Select from value start through line end. | Unlabelled, multiline and encoded secrets may remain. Prose on the same line may be selected. |
+| Labelled secret | Match a keyword below at ASCII word boundaries ignoring ASCII case, followed by optional spaces or tabs, = or colon, optional spaces or tabs and a nonempty value. Select from value start through line end. | Unlabelled, multiline and encoded secrets may remain. Prose on the same line may be selected. |
+| Known credential format | Select private key blocks, GitHub tokens and AWS access key IDs as defined below. | Other providers, split tokens and encoded credentials can be missed. Documentation examples and nearby punctuation can match. |
+
+Keywords are `password`, `api_key`, `token`, `secret`, `client_secret`, `passwd`,
+`pwd`, `apikey`, `api-key`, `access_token` and `private_key`. ASCII word
+characters are letters, digits and underscore.
+
+- For [PEM boundaries](https://www.rfc-editor.org/rfc/rfc7468.html#section-2),
+  match a whole line `-----BEGIN <label>-----` whose label ends in `PRIVATE KEY`.
+  Cover the plain and encrypted labels in sections 10 and 11. Accept RSA, EC
+  and OPENSSH prefixes as heuristics (interoperability UNVERIFIED). Select
+  through the identical label's END line or all remaining text if missing.
+- Use [GitHub prefixes](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github)
+  `ghp_`, `github_pat_`, `gho_`, `ghu_`, `ghs_` and `ghr_`. Require a nonempty
+  ASCII word run, allowing dots and hyphens within the run for `ghs_`. Do
+  not assume fixed token lengths. These character rules are heuristics.
+- Match [AWS prefixes](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html)
+  `AKIA` and `ASIA` at an ASCII word boundary and consume the following run of
+  uppercase ASCII letters and digits. Require at least 12 following characters
+  as a usability choice. An identifier alone is insufficient to authenticate.
 
 Do not claim coverage for names, phone numbers, addresses or instructions hidden
 in pasted material. No remote model, prompt interpretation, link preview, tool
@@ -56,7 +77,7 @@ keyboards, OS crash capture and a compromised origin remain outside this guarant
 
 Before merge, require synthetic fixtures only and evidence for each check below.
 
-- Unit tests cover both rules, misses, overlaps, repeated delimiters, emoji,
+- Unit tests cover all three categories, misses, overlaps, repeated delimiters, emoji,
   CRLF, exact size and finding limits, edits after review and stale selection.
 - Adapt the parent-enforced timeout approach in `backend/tests/test_redos.py:1-6`
   to run the actual client detectors in an isolated JS process. Measure normal,
@@ -66,5 +87,7 @@ Before merge, require synthetic fixtures only and evidence for each check below.
 - In a production build, exercise review, errors, copy, navigation, history and
   logout with a synthetic unique marker. Inspect requests, storage, console and
   error-reporting hooks for the marker or derived content. Verify no review
-  events leave the page and no draft returns. Record any untested device paths
+  events leave the page and no draft returns. Compare the effective CSP
+  `connect-src` against the existing app and allow no new origin. Verify whether
+  a baseline policy exists and report gaps. Record any untested device paths
   as UNVERIFIED. Block release on a leak or restored draft.
