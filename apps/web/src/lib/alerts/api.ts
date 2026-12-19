@@ -41,9 +41,9 @@ export const alertsApi = {
   test: () => post<{ ok: true }>("/api/alerts/test"),
   config: () => api<AlertConfig>("/api/alerts/config"),
   channels: () => api<Channel[]>("/api/alerts/channels"),
-  addEmail: (email: string) => post<Channel>("/api/alerts/channels/email", { email }),
+  addEmail: (email: string) => post<{ status: "sending" }>("/api/alerts/channels/email", { email }),
   verify: (id: string, code: string) => post<Channel>(`/api/alerts/channels/${encodeURIComponent(id)}/verify`, { code }),
-  resend: (id: string) => post<{ ok: true }>(`/api/alerts/channels/${encodeURIComponent(id)}/resend`),
+  resend: (id: string) => post<{ status: "sending" }>(`/api/alerts/channels/${encodeURIComponent(id)}/resend`),
   telegramLink: () => post<{ link: string; expires_at: string }>("/api/alerts/channels/telegram"),
   addPush: (sub: PushSubscriptionJSON, label: string) =>
     post<Channel>("/api/alerts/channels/push", { endpoint: sub.endpoint, keys: sub.keys, label }),
