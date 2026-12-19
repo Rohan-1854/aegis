@@ -166,15 +166,11 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 
 
 # ------------------------------------------------------------------ email channel
-def test_global_budget_and_missing_key(client, quota_key, monkeypatch):
-    from sqlalchemy import func
+def test_global_budget_and_missing_key(client, quota_key, last_email_slot):
     from app.modules.alerts.models import AlertCodeRequest
     from app.modules.alerts.routes import _address_keys
 
     url = "/api/alerts/channels/email"
-    with SessionLocal() as db:
-        used = db.scalar(select(func.count()).select_from(AlertCodeRequest))
-    monkeypatch.setattr(get_settings(), "email_issues_per_hour", used + 1)
     uid, token = make_user("budget")
     as_user(client, token)
     address = "Budget@example.org"
