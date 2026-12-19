@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Threat model: Redis memory fix and image scanning (branch `docs/tm-phase8a`)
+- The Redis rows now describe the merged fix (PR #50): a full limiter fails closed everywhere,
+  tested against a real Redis in CI. A new supply-chain row covers scanning the built images
+  (PR #48).
+
 ## CI: scan the built images (branch `ci/trivy-image`)
 - CI now builds the backend and web images (without publishing them) and scans each one with
   Trivy, including the operating-system packages in the base images, which the source scan
