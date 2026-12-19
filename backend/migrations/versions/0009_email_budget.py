@@ -2,12 +2,20 @@
 from pathlib import Path
 
 from alembic import op
+import sqlalchemy as sa
 
 revision = "0009_email_budget"
 down_revision = "0008_code_guard"
 
 
 def upgrade():
+    policy = op.create_table(
+        "email_budget_policy",
+        sa.Column("id", sa.Integer(), primary_key=True, autoincrement=False),
+        sa.Column("hourly_limit", sa.Integer(), nullable=False),
+        sa.CheckConstraint("id = 1 AND hourly_limit > 0", name="valid_email_budget"),
+    )
+    op.bulk_insert(policy, [{"id": 1, "hourly_limit": 100}])
     connection = op.get_bind()
     if connection.dialect.name == "sqlite":
         return

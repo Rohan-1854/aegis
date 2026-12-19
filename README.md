@@ -77,7 +77,8 @@ New Compose setups generate an API-only `infra/secrets/email_quota_key` alongsid
 For existing installations create that file before upgrading, using 32 random bytes encoded as 64 hex
 characters. Keep it private, readable by the container and consistent across API instances. Standalone
 APIs use `AEGIS_EMAIL_QUOTA_KEY_FILE`. Missing or malformed keys block verification requests.
-Set `EMAIL_ISSUES_PER_HOUR` for Compose (standalone `AEGIS_EMAIL_ISSUES_PER_HOUR`, default 100).
+The deployment owner can change `email_budget_policy.hourly_limit` on row 1 (default 100)
+in a migration transaction with `SET LOCAL ROLE aegis_owner`. API and worker roles have no table access.
 Initial sends and resends share this rolling global limit. Worker retries reuse their charge.
 
 Drain old API writers before migration 0009 and restart with the new API. The old SQL signature is removed.
