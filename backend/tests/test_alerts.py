@@ -169,7 +169,7 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 def test_global_budget_and_missing_key(client, quota_key, monkeypatch):
     from sqlalchemy import func
     from app.modules.alerts.models import AlertCodeRequest
-    from app.modules.alerts.routes import _address_key
+    from app.modules.alerts.routes import _address_keys
 
     url = "/api/alerts/channels/email"
     with SessionLocal() as db:
@@ -187,7 +187,7 @@ def test_global_budget_and_missing_key(client, quota_key, monkeypatch):
     assert client.post(f"/api/alerts/channels/{channel['id']}/resend", headers=ORIGIN).status_code == 429
     with SessionLocal() as db:
         row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid)).one()
-        assert row.address_key == _address_key(address.lower()) and "@" not in row.address_key
+        assert row.address_key == _address_keys(address.lower())[0] and "@" not in row.address_key
         row.status = "failed"
         db.commit()
     _, other = make_user("other")
@@ -196,7 +196,19 @@ def test_global_budget_and_missing_key(client, quota_key, monkeypatch):
     assert client.get("/api/alerts/channels").json() == []
 
 
-def test_destination_budget_counts_legacy_and_keyed_rows(client, quota_key):
+def test_quota_key_validation(quota_key, monkeypatch):
+    from app.modules.alerts.routes import validate_quota_keys
+
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", str(quota_key))
+    with pytest.raises(RuntimeError, match="duplicate"):
+        validate_quota_keys()
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", "")
+    quota_key.write_text(secrets.token_hex(31), encoding="ascii")
+    with pytest.raises(RuntimeError, match="Invalid"):
+        validate_quota_keys()
+
+
+def test_destination_budget_counts_legacy_and_keyed_rows(client, quota_key, monkeypatch):
     from app.modules.alerts.models import AlertCodeRequest
 
     uid, token = make_user("legacy")
@@ -208,8 +220,13 @@ def test_destination_budget_counts_legacy_and_keyed_rows(client, quota_key):
         db.commit()
     url = "/api/alerts/channels/email"
     assert client.post(url, json={"email": "Legacy@example.org"}, headers=ORIGIN).status_code == 202
+    previous = quota_key.with_name("previous")
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", str(previous))
     _, other = make_user("another")
     as_user(client, other)
+    assert client.post(url, json={"email": "legacy@example.org"}, headers=ORIGIN).status_code == 503
+    previous.write_bytes(quota_key.read_bytes())
+    quota_key.write_text(secrets.token_hex(32), encoding="ascii")
     assert client.post(url, json={"email": "legacy@example.org"}, headers=ORIGIN).status_code == 429
     with SessionLocal() as db:
         row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid,

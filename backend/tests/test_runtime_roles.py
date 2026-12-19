@@ -53,7 +53,7 @@ def test_email_global_last_slot(runtime):
             bind_identity(db, uid)
             db.connection()
             barrier.wait(timeout=10)
-            issued = db.scalar(sa.select(sa.func.aegis_request_email_code(cid, secrets.token_hex(32), limit)))
+            issued = db.scalar(sa.select(sa.func.aegis_request_email_code(cid, secrets.token_hex(32), limit, None)))
             db.commit()
             return issued
 

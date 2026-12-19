@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     alerts_email_enabled: bool = False
     email_issues_per_hour: PositiveInt = Field(default=100, le=2147483647)
     email_quota_key_file: str = ""
+    email_quota_previous_key_file: str = ""
     alerts_telegram_enabled: bool = False
     smtp_host: str = ""
     smtp_port: int = 587

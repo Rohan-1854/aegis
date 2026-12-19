@@ -1,6 +1,6 @@
 DROP FUNCTION @schema@.aegis_request_email_code(text);
 GRANT CREATE ON SCHEMA @schema@ TO aegis_gate;
-CREATE FUNCTION @schema@.aegis_request_email_code(cid text, destination text, hourly_limit integer)
+CREATE FUNCTION @schema@.aegis_request_email_code(cid text, destination text, hourly_limit integer, prior_key text)
 RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     uid text := @schema@.aegis_identity();
@@ -9,6 +9,7 @@ DECLARE
     charged_at timestamptz;
 BEGIN
     IF uid IS NULL OR destination IS NULL OR destination !~ '^[0-9a-f]{64}$'
+       OR (prior_key IS NOT NULL AND prior_key !~ '^[0-9a-f]{64}$')
        OR hourly_limit IS NULL OR hourly_limit < 1 THEN RETURN NULL; END IF;
     SELECT lower(btrim(c.target ->> 'email')) INTO address
     FROM @schema@.alert_channels c
@@ -25,7 +26,7 @@ BEGIN
         WHERE r.channel_id = cid AND r.created_at > charged_at - interval '1 hour') >= 3
     -- Dual read through the legacy 24-hour retention period. Never write plaintext.
     OR (SELECT count(*) FROM @schema@.alert_code_requests r
-        WHERE r.address_key IN (destination, address) AND r.created_at > charged_at - interval '1 hour') >= 3
+        WHERE r.address_key IN (destination, prior_key, address) AND r.created_at > charged_at - interval '1 hour') >= 3
     OR (SELECT count(*) FROM @schema@.alert_code_requests r
         WHERE r.user_id = uid AND r.created_at > charged_at - interval '1 day') >= 10
     THEN RETURN NULL; END IF;
@@ -35,7 +36,7 @@ BEGIN
     VALUES (request_id,uid,cid,destination,'pending',charged_at);
     RETURN request_id;
 END $$;
-REVOKE ALL ON FUNCTION @schema@.aegis_request_email_code(text,text,integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION @schema@.aegis_request_email_code(text,text,integer) TO aegis_api;
-ALTER FUNCTION @schema@.aegis_request_email_code(text,text,integer) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_request_email_code(text,text,integer,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_request_email_code(text,text,integer,text) TO aegis_api;
+ALTER FUNCTION @schema@.aegis_request_email_code(text,text,integer,text) OWNER TO aegis_gate;
 REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;

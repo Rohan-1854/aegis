@@ -67,7 +67,14 @@ Initial sends and resends share this rolling global limit. Worker retries reuse 
 
 Drain old API writers before migration 0009 and restart with the new API. The old SQL signature is removed.
 New rows store only the HMAC of the normalized destination. Keep legacy matching until the worker has
-purged all pre-upgrade rows after 24 hours. Never change the key during an active destination window.
+purged all pre-upgrade rows after 24 hours.
+
+For rotation, drain old writers and mount the old file read-only on the API alone. Set
+`AEGIS_EMAIL_QUOTA_PREVIOUS_KEY_FILE` to that mount path using a Compose override. Start all API
+replicas with the new current key and the previous key together. Keep both until the next deployment
+or 24 hours after the last old writer stopped, whichever is later. Only the current key writes new
+rows. Both digests count toward the destination limit. Duplicate or malformed keys prevent startup.
+If either configured file becomes unreadable, issuance returns 503. Do not overlap two rotations.
 
 ### Rate limits
 
