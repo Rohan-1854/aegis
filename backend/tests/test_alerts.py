@@ -397,13 +397,13 @@ def test_production_without_vapid_key_disables_push_without_creating_key(monkeyp
         "vapid_private_key": "",
         "storage_dir": str(tmp_path),
     })
-    monkeypatch.setattr(senders, "get_settings", lambda: settings)
-    senders.vapid.cache_clear()
+    monkeypatch.setattr(notifier, "get_settings", lambda: settings)
+    notifier._vapid.cache_clear()
     try:
-        assert senders.vapid() is None
+        assert notifier._vapid() is None
         assert not (tmp_path / "vapid_private.pem").exists()
     finally:
-        senders.vapid.cache_clear()
+        notifier._vapid.cache_clear()
 
 
 def test_channels_and_alerts_are_private(client):
