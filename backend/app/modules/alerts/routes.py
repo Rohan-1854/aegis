@@ -121,22 +121,43 @@ def list_channels(user: User = Depends(current_user), db: Session = Depends(get_
     return [_out(c) for c in db.scalars(select(AlertChannel).where(AlertChannel.user_id == user.id).order_by(AlertChannel.created_at))]
 
 
-def _send_code(db: Session, user: User, ch: AlertChannel) -> None:
-    for old in db.scalars(select(AlertCode).where(AlertCode.channel_id == ch.id)):
-        db.delete(old)
-    code = f"{secrets.randbelow(10 ** 6):06d}"
-    db.add(AlertCode(user_id=user.id, channel_id=ch.id, purpose="email", code_hash=code_hash(f"{ch.id}:{code}"),
-                     expires_at=utcnow() + CODE_TTL))
-    db.commit()
-    try:
-        senders.send_email(ch.target["email"], "Your Aegis verification code",
-                           f"Your code is {code}\n\nEnter it in Aegis to start getting security alerts at this address. "
-                           "It expires in 15 minutes. If you didn't ask for this, ignore this email.")
-    except (senders.SendError, senders.GoneError):
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "We couldn't send the email. Check the address and try again.")
+MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR = 3
+MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR = 3
+MAX_EMAIL_ISSUES_PER_USER_DAY = 10
 
 
-@router.post("/channels/email", status_code=201, dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
+def _queue_email_code(db: Session, user: User, ch: AlertChannel) -> str:
+    now = utcnow()
+    address = ch.target["email"].strip().lower()
+    if db.get_bind().dialect.name == "postgresql":
+        request_id = db.scalar(select(func.aegis_request_email_code(ch.id)))
+    else:
+        # SQLite is a development-only fallback. Production quotas are enforced in the guarded
+        # PostgreSQL function, under transaction-scoped locks.
+        channel_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.channel_id == ch.id,
+            AlertCodeRequest.created_at > now - timedelta(hours=1)))
+        address_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.address_key == address,
+            AlertCodeRequest.created_at > now - timedelta(hours=1)))
+        user_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.user_id == user.id,
+            AlertCodeRequest.created_at > now - timedelta(days=1)))
+        if (channel_count >= MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR
+                or address_count >= MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR
+                or user_count >= MAX_EMAIL_ISSUES_PER_USER_DAY):
+            raise HTTPException(429, "Please wait before requesting another verification code.")
+        request = AlertCodeRequest(user_id=user.id, channel_id=ch.id, address_key=address,
+                                   status="pending", created_at=now)
+        db.add(request)
+        db.flush()
+        request_id = request.id
+    if not request_id:
+        raise HTTPException(429, "Please wait before requesting another verification code.")
+    return request_id
+
+
+@router.post("/channels/email", status_code=202, dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
 def add_email(body: NewEmail, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     email = body.email.strip()
     if not valid_email(email):
@@ -149,38 +170,59 @@ def add_email(body: NewEmail, request: Request, user: User = Depends(current_use
         raise HTTPException(status.HTTP_409_CONFLICT, "You've already added that address.")
     ch = AlertChannel(user_id=user.id, type="email", label=email, target={"email": email}, verified=False)
     db.add(ch)
-    db.commit()
-    _send_code(db, user, ch)
+    try:
+        db.flush()
+        _queue_email_code(db, user, ch)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     record(db, "alerts.channel_added", "success", request, user_id=user.id, details={"type": "email"})
-    return _out(ch)
+    return {"status": "sending"}
 
 
-@router.post("/channels/{cid}/resend", dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
+@router.post("/channels/{cid}/resend", status_code=202,
+             dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
 def resend(cid: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ch = _channel(db, cid, user)
     if ch.type != "email" or ch.verified:
         raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to verify")
-    _send_code(db, user, ch)
-    return {"ok": True}
+    _queue_email_code(db, user, ch)
+    db.commit()
+    return {"status": "sending"}
 
 
 @router.post("/channels/{cid}/verify", dependencies=[Depends(rate_limit("alerts_verify", "rate_limit_auth"))])
 def verify(cid: str, body: VerifyCode, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     ch = _channel(db, cid, user)
-    code = db.scalar(select(AlertCode).where(AlertCode.channel_id == ch.id, AlertCode.purpose == "email"))
-    bad = HTTPException(status.HTTP_400_BAD_REQUEST, "That code isn't right. Check the latest email, or send a new code.")
-    if not code or _aware(code.expires_at) < utcnow() or code.attempts >= MAX_CODE_ATTEMPTS:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Send a new one.")
-    if not secrets.compare_digest(code.code_hash, code_hash(f"{ch.id}:{body.code}")):
-        code.attempts += 1
+    if ch.type != "email":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to verify")
+    digest = code_hash(f"{ch.id}:{body.code}")
+    if db.get_bind().dialect.name == "postgresql":
+        result = db.scalar(select(func.aegis_verify_email_code(ch.id, digest)))
         db.commit()
-        raise bad
-    db.delete(code)
-    ch.verified, ch.fail_count, ch.last_error = True, 0, None
-    db.commit()
+        if result == "missing":
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
+        if result in {"expired", "locked"}:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Send a new one.")
+        if result != "verified":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                                "That code isn't right. Check the latest email, or send a new code.")
+        db.refresh(ch)
+    else:
+        code = db.scalar(select(AlertCode).where(AlertCode.channel_id == ch.id, AlertCode.purpose == "email"))
+        if not code or _aware(code.expires_at) < utcnow() or code.attempts >= MAX_CODE_ATTEMPTS:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "That code has expired. Send a new one.")
+        if not secrets.compare_digest(code.code_hash, digest):
+            code.attempts += 1
+            db.commit()
+            raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                                "That code isn't right. Check the latest email, or send a new code.")
+        db.delete(code)
+        ch.verified, ch.fail_count, ch.last_error = True, 0, None
+        db.commit()
     record(db, "alerts.channel_verified", "success", request, user_id=user.id, details={"type": "email"})
     return _out(ch)
-
 
 @router.post("/channels/telegram", dependencies=[Depends(rate_limit("alerts_code", "rate_limit_auth"))])
 def telegram_link(user: User = Depends(current_user), db: Session = Depends(get_db)):
