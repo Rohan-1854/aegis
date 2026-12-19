@@ -212,6 +212,37 @@ class _Watchdog:
         self._done.set()
         self._thread.join()
 
+    def check(self, cancelled) -> None:
+        """Raise if this call may not start new network work (before a lookup or a connect)."""
+        if self.reason:
+            raise BlockedRequest(self.reason)
+        if cancelled():
+            raise BlockedRequest("cancelled")
+        if self.remaining() <= 0:
+            raise BlockedRequest("deadline")
+
+    def resolve(self, cancelled, fn, *args, **kwargs):
+        """Run a blocking lookup (getaddrinfo can't be interrupted) in a helper thread and stop
+        waiting at the deadline or on cancellation. The abandoned lookup ends by the OS resolver's
+        own timeout; its answer is discarded, so it can never lead to a connection."""
+        box: dict = {}
+
+        def run():
+            try:
+                box["ok"] = fn(*args, **kwargs)
+            except BaseException as e:  # re-raised in the caller's thread
+                box["err"] = e
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        while t.is_alive():
+            t.join(min(self.TICK, max(0.0, self.remaining())))
+            if t.is_alive():
+                self.check(cancelled)
+        if "err" in box:
+            raise box["err"]
+        return box["ok"]
+
 
 @dataclass
 class Hop:
@@ -278,8 +309,9 @@ def safe_request(
     """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect.
     `cancelled()` is checked before every hop's lookup and connection (cooperative: an open
     connection is not interrupted, but no new one starts once it returns True).
-    `deadline` bounds the whole call (to deadline + timeout); past it, or once `cancelled()` is
-    True, an open connection is shut down (see _Watchdog)."""
+    `deadline` bounds the whole call, DNS lookups included (to deadline + timeout + TICK); past
+    it, or once `cancelled()` is True, no lookup is waited for, no connection is opened, and an
+    open one is shut down (see _Watchdog)."""
     dog = _Watchdog(deadline, cancelled)
     try:
         return _request(url, method, max_redirects, follow_if, max_body, timeout, headers, body,
@@ -293,12 +325,11 @@ def _request(url, method, max_redirects, follow_if, max_body, timeout, headers, 
     result = FetchResult()
     current = url
     for hop in range(max_redirects + 1):
-        if cancelled():
-            raise BlockedRequest("cancelled")
-        if dog.remaining() <= 0:
-            raise BlockedRequest("deadline")
+        dog.check(cancelled)
         scheme, host, port, path = validate_url(current)
-        ip = resolve_public(host, port, resolver=resolver and hop == 0)  # redirects are ordinary targets
+        # redirects are ordinary targets
+        ip = dog.resolve(cancelled, resolve_public, host, port, resolver=resolver and hop == 0)
+        dog.check(cancelled)  # the lookup may have outlived the deadline or the scan: no connect then
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = cls(host, ip, port, max(0.01, min(timeout, dog.remaining())))
         dog.watch(conn)

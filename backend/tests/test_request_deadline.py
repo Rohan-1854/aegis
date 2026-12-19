@@ -88,3 +88,73 @@ def test_prompt_response_is_unaffected(loopback):
     loopback(_drip_server(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n", b"hello", 0.0))
     took, r = _timed(timeout=1.0, deadline=1.0)
     assert r.status == 200 and r.body == b"hello"
+
+
+def _slow_lookup(monkeypatch, seconds, port):
+    lookups = []
+
+    def slow(host, port_, resolver=False):
+        lookups.append(host)
+        time.sleep(seconds)
+        return "127.0.0.1"
+
+    monkeypatch.setattr(netguard, "resolve_public", slow)
+    monkeypatch.setattr(netguard, "validate_url", lambda u: ("http", "drip.test", port, "/"))
+    return lookups
+
+
+def _counting_server():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(1)
+    s.settimeout(4.0)
+    accepted = []
+
+    def serve():
+        try:
+            c, _ = s.accept()
+            accepted.append(1)
+            c.close()
+        except OSError:
+            pass
+        finally:
+            s.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    return s.getsockname()[1], accepted, t
+
+
+def test_stalled_lookup_obeys_the_deadline_and_never_connects(monkeypatch):
+    port, accepted, server = _counting_server()
+    lookups = _slow_lookup(monkeypatch, 3.0, port)
+    took, r = _timed(timeout=1.0, deadline=0.5)
+    assert isinstance(r, BlockedRequest) and str(r) == "deadline"
+    assert took < 0.5 + 0.5
+    assert lookups == ["drip.test"]
+    time.sleep(3.0)  # let the abandoned lookup finish: its answer must not lead to a connection
+    server.join()
+    assert accepted == []
+
+
+def test_cancellation_during_lookup_never_connects(monkeypatch):
+    port, accepted, server = _counting_server()
+    _slow_lookup(monkeypatch, 2.0, port)
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    took, r = _timed(timeout=1.0, deadline=30.0, cancelled=stop.is_set)
+    assert isinstance(r, BlockedRequest) and str(r) == "cancelled"
+    assert took < 0.3 + 0.5
+    time.sleep(2.0)
+    server.join()
+    assert accepted == []
+
+
+def test_lookup_errors_still_surface(monkeypatch):
+    def refused(host, port, resolver=False):
+        raise BlockedRequest("drip.test resolves to a non-public address")
+
+    monkeypatch.setattr(netguard, "resolve_public", refused)
+    monkeypatch.setattr(netguard, "validate_url", lambda u: ("http", "drip.test", 80, "/"))
+    _, r = _timed(timeout=1.0, deadline=5.0)
+    assert isinstance(r, BlockedRequest) and "non-public" in str(r)
