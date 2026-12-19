@@ -90,6 +90,16 @@ jobs:
                     for name, login, superuser, createdb, createrole, bypassrls, memberships in roles}
           assert actual == expected, f"unexpected runtime role attributes or memberships: {actual}"
           PY
+          python - <<'PY'
+          import pathlib
+          import psycopg
+
+          for role in ("aegis_api_login", "aegis_worker_login"):
+              password = pathlib.Path(f"../infra/secrets/{role}").read_text().strip()
+              with psycopg.connect(host="localhost", dbname="aegis_test",
+                                   user=role, password=password) as conn:
+                  assert conn.execute("SELECT current_user").fetchone()[0] == role
+          PY
           export AEGIS_MIGRATION_URL=postgresql+psycopg://aegis_migrator@localhost:5432/aegis_test
           export AEGIS_MIGRATION_PASSWORD_FILE=../infra/secrets/aegis_migrator
           python -m alembic upgrade head
