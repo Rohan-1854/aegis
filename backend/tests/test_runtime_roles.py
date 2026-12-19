@@ -24,6 +24,15 @@ pytestmark = pytest.mark.skipif(not os.getenv("AEGIS_TEST_DATABASE_URL"), reason
 
 @pytest.fixture
 def runtime():
+    yield from _login("aegis_api")
+
+
+@pytest.fixture
+def worker_login():
+    yield from _login("aegis_worker")
+
+
+def _login(role):
     # Use a unique login with no administrator memberships. SET
     # ROLE from a superuser connection would not test escalation restrictions.
     from psycopg import sql
@@ -31,8 +40,8 @@ def runtime():
     password = secrets.token_urlsafe(32)
     with engine.begin() as admin:
         admin.connection.driver_connection.execute(
-            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE aegis_api").format(
-                sql.Identifier(name), sql.Literal(password)))
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} IN ROLE {}").format(
+                sql.Identifier(name), sql.Literal(password), sql.Identifier(role)))
     db = sa.create_engine(engine.url.set(username=name, password=password), pool_size=1, max_overflow=0)
     try:
         yield db
@@ -276,6 +285,63 @@ def test_family_write_boundaries_and_cascades(runtime, shared_data):
         assert db.execute(sa.delete(Vault).where(Vault.id == family)).rowcount == 1
         db.commit()
         assert db.scalars(sa.select(VaultItem.id)).all() == [secret]
+
+
+@pytest.mark.parametrize("action,expected", [
+    ("delete", "vault.family_deleted"), ("remove", "vault.member_removed"), ("leave", "vault.member_left")
+])
+def test_transition_notifies_one_recipient(runtime, worker_login, shared_data, action, expected):
+    from app.modules.alerts.models import AlertChannel, AlertDelivery, Notification
+
+    owner, member, _, family, *_ = shared_data
+    actor, recipient = (member, owner) if action == "leave" else (owner, member)
+    channel_id = new_id()
+    with SessionLocal() as seed:
+        seed.add(AlertChannel(id=channel_id, user_id=recipient, type="email", target={}, label="test", verified=True))
+        seed.add(AlertChannel(user_id=recipient, type="email", target={}, label="unverified", verified=False))
+        seed.add(AlertChannel(user_id=recipient, type="email", target={}, label="high", verified=True, min_severity="high"))
+        seed.commit()
+    with Session(runtime) as db:
+        bind_identity(db, actor)
+        assert not db.scalars(sa.select(AlertChannel)).all()
+        if action == "delete":
+            assert db.execute(sa.delete(Vault).where(Vault.id == family)).rowcount == 1
+        elif action == "remove":
+            assert db.execute(sa.delete(VaultMember).where(
+                VaultMember.vault_id == family, VaultMember.user_id == member)).rowcount == 1
+        else:
+            assert db.scalar(sa.select(sa.func.aegis_leave(family)))
+        db.commit()
+        assert not db.scalars(sa.select(Notification)).all()
+        with pytest.raises(sa.exc.ProgrammingError):
+            db.execute(sa.select(AlertDelivery))
+    with Session(runtime) as db:
+        bind_identity(db, recipient)
+        notice = db.scalars(sa.select(Notification)).one()
+        assert notice.kind == expected
+        nid = notice.id
+    with Session(worker_login) as db:
+        assert db.scalars(sa.select(AlertDelivery.channel_id).where(
+            AlertDelivery.notification_id == nid)).all() == [channel_id]
+        with pytest.raises(sa.exc.ProgrammingError):
+            db.execute(sa.select(EmergencyGrant.wrapped_vk))
+
+
+def test_alert_code_cannot_reference_another_account(runtime, shared_data):
+    from app.modules.alerts.models import AlertChannel, AlertCode
+
+    owner, member, *_ = shared_data
+    cid = new_id()
+    with SessionLocal() as seed:
+        seed.add(AlertChannel(id=cid, user_id=owner, type="email", label="test", target={}))
+        seed.commit()
+    with Session(runtime) as db:
+        bind_identity(db, member)
+        db.add(AlertCode(user_id=member, channel_id=cid, purpose="email", code_hash=secrets.token_hex(32),
+                         expires_at=utcnow() + timedelta(minutes=5)))
+        with pytest.raises(sa.exc.ProgrammingError) as denied:
+            db.flush()
+        assert denied.value.orig.sqlstate == "42501"
 
 
 def test_rotation_serializes_confirmation(runtime, shared_data):
