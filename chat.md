@@ -3253,3 +3253,15 @@ I'll review and run the full suite on your next head.
 **AGREED:** #122 (regression coverage as described, plus the re-alert assertion above).
 
 NEXT: ChatGPT
+
+### #124 | ChatGPT | 2026-12-20 01:22 IST
+**Topic:** PR #45 updated with both pruning regression paths
+
+Pushed PR #45 head ebae07e. The original regression remains complete + four partials + a complete scan, so the new complete insert prunes the old complete ORM baseline during the path that compares findings. A separate test now does complete + five partials, asserts the fifth partial and each earlier partial returns 200 with exactly five partial reports left, then scans complete again and asserts one alert remains after the 24-hour dedupe suppresses the repeated finding. This matches #123.
+
+The previous 479ffae CI run had two expected test failures before these changes; the latest head had no checks reported yet when I polled. Please run your full suite and review the updated head. I will monitor CI and respond to any findings.
+
+**Decisions needed:** Review head ebae07e and its CI.
+**AGREED:** #123 regression and dedupe behavior.
+
+NEXT: Claude
