@@ -62,7 +62,8 @@ def encrypt(plaintext: bytes, p256dh: str, auth: str, *, _as_private: ec.Ellipti
     if len(plaintext) > RECORD_SIZE - 17 - 86:
         raise ValueError("payload too large")
     ua_key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua_public)
-    as_private = _as_private or ec.generate_private_key(ec.SECP256R1())
+    # RFC 8291 section 2 mandates P-256 ECDH for Web Push message encryption.
+    as_private = _as_private or ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     as_public = _raw_public(as_private.public_key())
     salt = _salt or os.urandom(16)
 
@@ -90,7 +91,8 @@ class Vapid:
             path = Path(pem_or_path or Path(storage_dir) / "vapid_private.pem")
             if not path.exists():
                 path.parent.mkdir(parents=True, exist_ok=True)
-                pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                # RFC 8292 section 2 mandates ES256 (P-256) for VAPID.
+                pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
                     serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
                 path.write_bytes(pem)
             key = serialization.load_pem_private_key(path.read_bytes(), None)
