@@ -98,10 +98,15 @@ class GitHubBudget:
     `x-ratelimit-*` headers are authoritative
     (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). We charge
     each request BEFORE sending it against a policy cap of 50 an hour, and stop earlier when
-    GitHub says so: `x-ratelimit-remaining: 0` holds until `x-ratelimit-reset`; a 403/429 holds
-    until `retry-after` (or the reset time, or a full window if neither is given). Nothing here
-    retries. The cap is per process: run one scanner instance, or move this to a shared limiter
-    before scaling out, because per-process caps add up across replicas."""
+    GitHub says so: `x-ratelimit-remaining` at or below RESERVE (10, left for anything else
+    sharing the egress IP) holds until `x-ratelimit-reset`; EVERY 403/429 holds until
+    `retry-after`, else the reset time, else a full hour. Nothing here retries.
+
+    This is a per-running-process policy, not a deployment-wide guarantee: the counter is in
+    memory and starts empty after a restart, and replicas would each have their own. Run one
+    scanner instance; GitHub's own headers are the additional stop (chat.md #100)."""
+
+    RESERVE = 10
 
     def __init__(self, per_hour: int = 50, now=time.time):
         self.per_hour, self._now = per_hour, now
@@ -129,10 +134,10 @@ class GitHubBudget:
         now = self._now()
         hold = 0.0
         remaining, reset, retry_after = num("x-ratelimit-remaining"), num("x-ratelimit-reset"), num("retry-after")
-        if remaining is not None and remaining <= 0:
+        if remaining is not None and remaining <= self.RESERVE:
             hold = reset if reset is not None else now + 3600
-        if r.status in (403, 429) and (retry_after is not None or reset is not None or remaining == 0):
-            hold = max(hold, now + retry_after if retry_after is not None else (reset or now + 3600))
+        if r.status in (403, 429):
+            hold = max(hold, now + retry_after if retry_after is not None else reset if reset is not None else now + 3600)
         if hold:
             with self._lock:
                 self._hold_until = max(self._hold_until, min(hold, now + 3600))

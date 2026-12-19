@@ -438,3 +438,38 @@ def test_osv_requests_are_not_charged_to_github(monkeypatch):
     gh = FakeGitHub(files={"requirements.txt": b"requests==2.0.0\n"})
     cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, osv_opt_in=True, fetch=gh, analyse=inline)  # 4 GitHub + OSV
     assert any("osv.dev" in u for u in gh.urls())
+
+
+@pytest.mark.parametrize("remaining,held", [(11, False), (10, True), (3, True), (0, True)])
+def test_reserve_of_ten_is_left_for_other_users_of_the_ip(remaining, held):
+    clock = Clock()
+    b = cg.GitHubBudget(now=clock)
+    b.observe(FetchResult(status=200, headers=[("x-ratelimit-remaining", str(remaining)),
+                                               ("x-ratelimit-reset", str(clock.t + 900))]))
+    if held:
+        with pytest.raises(cg.GitHubBudgetSpent):
+            b.take()
+        clock.t += 901
+    b.take()
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_rate_limit_status_without_headers_holds_a_full_hour(status):
+    clock = Clock()
+    b = cg.GitHubBudget(now=clock)
+    b.observe(FetchResult(status=status))
+    clock.t += 3599
+    with pytest.raises(cg.GitHubBudgetSpent):
+        b.take()
+    clock.t += 2
+    b.take()
+
+
+def test_reset_header_is_used_when_there_is_no_retry_after():
+    clock = Clock()
+    b = cg.GitHubBudget(now=clock)
+    b.observe(FetchResult(status=403, headers=[("x-ratelimit-reset", str(clock.t + 300))]))
+    with pytest.raises(cg.GitHubBudgetSpent):
+        b.take()
+    clock.t += 301
+    b.take()
