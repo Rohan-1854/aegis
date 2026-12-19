@@ -11,7 +11,12 @@ Newest first. Each entry matches a commit on GitHub.
   flagged copies of urllib3, msgpack, setuptools and tar. The web image applies Alpine's pending
   security updates at build time (busybox). A start-up check confirms both images still run.
 
-## Threat model: Code Guard (branch `docs/tm-codeguard`)
+## Docs: Code Guard done in the README and threat model (PR #46, merged)
+- The roadmap shows Code Guard (Phase 5) as done, and the guide index links its guide.
+- Threat model: Code Guard rows now say implemented, citing the API's state, visibility and
+  cross-tenant tests, plus a new row for the report storage limit.
+
+## Threat model: Code Guard (PR #44, merged)
 - New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
   of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
   the shared GitHub request limit, and why hitting it never hides anyone's reports.
