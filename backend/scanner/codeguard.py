@@ -23,12 +23,15 @@ No repository code is ever executed and nothing is written to disk.
 from __future__ import annotations
 
 import gzip
+import hashlib
+import hmac
 import io
 import json
 import math
 import multiprocessing as mp
 import re
 import tarfile
+import threading
 import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -46,15 +49,21 @@ GH_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "
 PROOF_PATH = ".well-known/aegis-verify.txt"  # same path and format as Site Scan's file proof
 PROOF_MAX = 4096
 
-MAX_TARBALL = 60 * 1024 * 1024        # compressed download
-MAX_EXPANDED = 300 * 1024 * 1024      # every decompressed byte, tar headers and skipped files included
+# Memory budget (chat.md #96): the scanner container has mem_limit 256m (infra/docker-compose.yml).
+# The parent holds at most one tarball (MAX_TARBALL) because only one analysis runs at a time
+# (_GATE); the child gets a copy, streams it (nothing extracted), keeps only bounded lockfile and
+# workflow text, and is capped by RLIMIT_AS (CHILD_MEMORY) on Linux.
+MAX_TARBALL = 16 * 1024 * 1024        # compressed download
+MAX_EXPANDED = 64 * 1024 * 1024       # every decompressed byte, tar headers and skipped files included
+MAX_RETAINED_LOCK = 8 * 1024 * 1024   # lockfile text kept for dependency parsing
+MAX_RETAINED_WORKFLOW = 2 * 1024 * 1024
 MAX_MEMBERS = 40_000                  # tar members of any type
 MAX_FILE = 1024 * 1024                # larger files are listed as skipped, not read
 MAX_REPO_KB = 2_000_000               # GitHub's `size` is in KB
 MAX_PACKAGES = 3000
 MAX_VULN_DETAILS = 150
 ANALYSIS_DEADLINE = 60.0              # parent kills the parser after this many seconds
-CHILD_MEMORY = 1024 * 1024 * 1024     # RLIMIT_AS where available (Linux)
+CHILD_MEMORY = 160 * 1024 * 1024      # RLIMIT_AS where available (Linux); CI runs the child under it
 SKIP_DIRS = {"node_modules", "vendor", ".git", "dist", "build", ".next", "__pycache__", ".venv", "venv", "third_party"}
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 
@@ -71,6 +80,15 @@ REPO = re.compile(r"[A-Za-z0-9._-]{1,100}")
 
 class Partial(Exception):
     """A cap or the deadline was hit: the result is incomplete and must not be graded."""
+
+
+class Busy(BlockedRequest):
+    """Another Code Guard analysis holds the gate: try later (scanner answers 429)."""
+
+
+_GATE = threading.BoundedSemaphore(1)  # one archive in memory and one parser child per process
+DIGEST_RE = re.compile(r"[0-9a-f]{64}")
+PROOF_LINE = re.compile(r"aegis-verify=([A-Za-z0-9_-]{20,64})")
 
 
 def parse_repo(raw: str) -> str:
@@ -134,20 +152,30 @@ def head_sha(full: str, branch: str, fetch=safe_request) -> str:
     return sha
 
 
-def proof_present(full: str, sha: str, token: str, fetch=safe_request) -> bool:
+def proof_present(full: str, sha: str, digest: str, fetch=safe_request) -> bool:
     """Read the one fixed proof file at the snapshot commit (raw media type,
-    https://docs.github.com/en/rest/repos/contents#get-repository-content). Whether `ref`
-    accepts a full SHA is not stated there (UNVERIFIED); if it doesn't, the proof fails closed."""
+    https://docs.github.com/en/rest/repos/contents#get-repository-content) and compare the
+    SHA-256 of its `aegis-verify=<challenge>` value with `digest`: the scanner never holds the raw
+    challenge (chat.md #96). Only 404 means "no proof"; any other non-200 (rate limit 403/429,
+    5xx, anything unexpected) raises BlockedRequest, i.e. try later, never "not verified".
+    Whether `ref` accepts a full SHA is not stated in the docs (UNVERIFIED)."""
+    if not DIGEST_RE.fullmatch(digest):
+        raise ValueError("bad challenge digest")
     r = fetch(f"{API}/repos/{full}/contents/{PROOF_PATH}?ref={sha}",
               headers={**GH_HEADERS, "Accept": "application/vnd.github.raw+json"},
               max_redirects=0, max_body=PROOF_MAX, timeout=10)
-    if r.status != 200:
+    if r.status == 404:
         return False
-    want = f"aegis-verify={token}"
-    return any(line.strip() == want for line in (r.body or b"").decode("utf-8", "replace").splitlines())
+    if r.status != 200:
+        raise BlockedRequest(f"github proof http_{r.status}")
+    for line in (r.body or b"").decode("utf-8", "replace").splitlines():
+        m = PROOF_LINE.fullmatch(line.strip())
+        if m and hmac.compare_digest(hashlib.sha256(m.group(1).encode()).hexdigest(), digest):
+            return True
+    return False
 
 
-def verify(raw: str, repo_id: int, token: str, fetch=safe_request) -> dict:
+def verify(raw: str, repo_id: int, digest: str, fetch=safe_request) -> dict:
     """Ownership check bound to the immutable repository id and one commit. Returns
     {"verified": bool, "sha", "full_name", "owner_id"}; the API stores owner_id at verification
     and passes it to every scan, so a change of owner (e.g. a transfer) needs a new proof. Reads no source."""
@@ -157,7 +185,7 @@ def verify(raw: str, repo_id: int, token: str, fetch=safe_request) -> dict:
     if meta["id"] != repo_id:
         return base
     sha = head_sha(full, meta["default_branch"], fetch)
-    if not proof_present(full, sha, token, fetch):
+    if not proof_present(full, sha, digest, fetch):
         return base
     return {**base, "verified": True, "sha": sha}
 
@@ -271,27 +299,44 @@ def secret_hits(path: str, text: str) -> list[tuple[str, str, int]]:
     return hits
 
 
-def secret_checks(files: list[tuple[str, bytes]]) -> list[Check]:
-    out: list[Check] = []
-    seen = set()
-    for path, data in files:
-        if LOCKISH.search(path):
-            continue
+class SecretScan:
+    """Scans one file at a time, so file contents can be dropped as soon as they're checked."""
+
+    MAX_FINDINGS = 50
+
+    def __init__(self):
+        self.out: list[Check] = []
+        self.files = 0
+
+    def add(self, path: str, data: bytes) -> None:
+        self.files += 1
+        if LOCKISH.search(path) or len(self.out) >= self.MAX_FINDINGS:
+            return
+        seen = set()
         for kind, sev, ln in secret_hits(path, data.decode("utf-8", "replace")):
-            if (kind, path, ln) in seen:
+            if (kind, ln) in seen:
                 continue
-            seen.add((kind, path, ln))
-            out.append(Check(f"secret:{path}:{ln}", "secrets", "warn" if sev == "low" else "fail", sev, f"{kind} in {path}",
-                             f"Line {ln} looks like a {kind.lower()}. We don't store or show any part of it."
-                             + (" It's in a test or example file, so it may be fake." if sev == "low" else ""),
-                             "Treat it as stolen: revoke or rotate it with the provider now. Then remove it from the code and "
-                             "load it from an environment variable or secret store. Deleting the line isn't enough: it stays in git history."))
-            if len(out) >= 50:
-                return out
-    if not out:
-        out.append(Check("secrets", "secrets", "pass", "high", "No leaked secrets found",
-                         f"Checked {len(files)} text files for API keys, tokens, private keys and passwords."))
-    return out
+            seen.add((kind, ln))
+            self.out.append(Check(f"secret:{path}:{ln}", "secrets", "warn" if sev == "low" else "fail", sev, f"{kind} in {path}",
+                                  f"Line {ln} looks like a {kind.lower()}. We don't store or show any part of it."
+                                  + (" It's in a test or example file, so it may be fake." if sev == "low" else ""),
+                                  "Treat it as stolen: revoke or rotate it with the provider now. Then remove it from the code and "
+                                  "load it from an environment variable or secret store. Deleting the line isn't enough: it stays in git history."))
+            if len(self.out) >= self.MAX_FINDINGS:
+                return
+
+    def checks(self) -> list[Check]:
+        if self.out:
+            return self.out
+        return [Check("secrets", "secrets", "pass", "high", "No leaked secrets found",
+                      f"Checked {self.files} text files for API keys, tokens, private keys and passwords.")]
+
+
+def secret_checks(files: list[tuple[str, bytes]]) -> list[Check]:
+    scan = SecretScan()
+    for path, data in files:
+        scan.add(path, data)
+    return scan.checks()
 
 
 # ------------------------------------------------------------------ dependencies (OSV only on opt-in, R7)
@@ -529,17 +574,27 @@ def hygiene_checks(paths: list[str], archived: bool, has_deps: bool) -> list[Che
 # ------------------------------------------------------------------ isolated analysis
 def parse_snapshot(tar_gz: bytes, sha: str) -> dict:
     """Pure function of the bytes (no network): runs in the child process."""
-    texts: dict[str, bytes] = {}
+    locks: dict[str, bytes] = {}
+    workflows: dict[str, bytes] = {}
+    kept = {"lock": 0, "workflow": 0}
     paths: list[str] = []
     skipped = 0
+    secrets = SecretScan()
     for path, data in iter_files(tar_gz, sha):
         paths.append(path)
         if data is None:
             skipped += 1
-        else:
-            texts[path] = data
-    deps = parse_dependencies({p: d for p, d in texts.items() if LOCKFILE.search(p)})
-    checks = secret_checks(list(texts.items())) + workflow_checks(texts)
+            continue
+        secrets.add(path, data)  # then the content is dropped unless it's needed below
+        for kind, store, cap, wanted in (("lock", locks, MAX_RETAINED_LOCK, LOCKFILE.search(path)),
+                                         ("workflow", workflows, MAX_RETAINED_WORKFLOW, WORKFLOW.fullmatch(path))):
+            if wanted:
+                kept[kind] += len(data)
+                if kept[kind] > cap:
+                    raise Partial(f"{kind} text cap")
+                store[path] = data
+    deps = parse_dependencies(locks)
+    checks = secrets.checks() + workflow_checks(workflows)
     return {"paths": paths, "skipped": skipped, "deps": deps, "checks": [asdict(c) for c in checks]}
 
 
@@ -605,15 +660,25 @@ def report(meta: dict, sha: str, parsed: dict, vulns: dict | None, opted_in: boo
             "skipped": parsed["skipped"], "packages": len(parsed["deps"]), "checks": [asdict(c) for c in checks]}
 
 
-def run(raw: str, repo_id: int, owner_id: int, token: str, osv_opt_in: bool = False, fetch=safe_request,
+def run(raw: str, repo_id: int, owner_id: int, digest: str, osv_opt_in: bool = False, fetch=safe_request,
         analyse=analyse_isolated) -> dict:
-    """Fresh proof first, then the snapshot it was made on; nothing else is fetched without it."""
+    """Fresh proof first, then the snapshot it was made on; nothing else is fetched without it.
+    Only one analysis per process: a second request gets Busy before downloading anything."""
+    if not _GATE.acquire(blocking=False):
+        raise Busy("code guard busy")
+    try:
+        return _run(raw, repo_id, owner_id, digest, osv_opt_in, fetch, analyse)
+    finally:
+        _GATE.release()
+
+
+def _run(raw, repo_id, owner_id, digest, osv_opt_in, fetch, analyse) -> dict:
     full = parse_repo(raw)
     meta = repo_meta(full, fetch)
     if meta["id"] != repo_id or meta["owner_id"] != owner_id:
         raise PermissionError("repository identity or owner changed")
     sha = head_sha(full, meta["default_branch"], fetch)
-    if not proof_present(full, sha, token, fetch):
+    if not proof_present(full, sha, digest, fetch):
         raise PermissionError("ownership proof missing")
     parsed = analyse(fetch_snapshot(full, sha, fetch), sha)
     vulns = None

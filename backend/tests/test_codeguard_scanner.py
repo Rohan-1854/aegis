@@ -1,6 +1,7 @@
 """Code Guard scanner side against the Topic 4 merge conditions (chat.md #10 R1-R7).
 Synthetic data only: GitHub and OSV are replaced by a recording fake; nothing touches the network."""
 import gzip
+import hashlib
 import io
 import json
 import tarfile
@@ -14,6 +15,7 @@ from scanner.netguard import FetchResult
 SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 TOKEN = "t" * 32
+DIGEST = hashlib.sha256(TOKEN.encode()).hexdigest()
 REPO_ID = 4242
 OWNER_ID = 77
 AWS = "AKIA" + "QWERTYUIOPASDFGH"  # synthetic, pattern-shaped only
@@ -32,10 +34,12 @@ def tarball(files: dict[str, bytes], sha: str = SHA, top: str | None = None) -> 
 
 class FakeGitHub:
     def __init__(self, *, repo_id=REPO_ID, owner_id=OWNER_ID, private=False, proof=f"aegis-verify={TOKEN}\n", files=None, tar=None,
+                 proof_status=None,
                  redirect="https://codeload.github.com/octo/demo/legacy.tar.gz/x"):
         self.repo_id, self.owner_id, self.private, self.proof = repo_id, owner_id, private, proof
         self.tar = tar if tar is not None else tarball(files or {"README.md": b"hi"})
         self.redirect = redirect
+        self.proof_status = proof_status
         self.calls: list[tuple[str, dict]] = []
 
     def __call__(self, url, method="GET", **kw):
@@ -47,6 +51,8 @@ class FakeGitHub:
         if url == "https://api.github.com/repos/octo/demo/commits/heads/main":
             return FetchResult(status=200, body=SHA.encode())
         if url.startswith("https://api.github.com/repos/octo/demo/contents/"):
+            if self.proof_status:
+                return FetchResult(status=self.proof_status)
             return FetchResult(status=200, body=self.proof.encode()) if self.proof else FetchResult(status=404)
         if url.startswith("https://api.github.com/repos/octo/demo/tarball/"):
             assert kw["follow_if"](self.redirect), "fake redirect refused by follow_if"
@@ -70,26 +76,26 @@ def inline(tar_gz, sha):  # same contract as analyse_isolated, without the proce
 def test_no_source_is_read_without_the_proof():
     gh = FakeGitHub(proof="")
     with pytest.raises(PermissionError):
-        cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert not any("/tarball/" in u for u in gh.urls())
 
 
 def test_wrong_token_in_proof_file_is_not_proof():
     gh = FakeGitHub(proof="aegis-verify=" + "x" * 32)
-    assert cg.verify("octo/demo", REPO_ID, TOKEN, fetch=gh)["verified"] is False
+    assert cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)["verified"] is False
 
 
 def test_repository_identity_is_the_immutable_id_not_the_name():
     gh = FakeGitHub(repo_id=999)  # same name, different repository (renamed or recreated)
-    assert cg.verify("octo/demo", REPO_ID, TOKEN, fetch=gh)["verified"] is False
+    assert cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)["verified"] is False
     with pytest.raises(PermissionError):
-        cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert not any("/contents/" in u or "/tarball/" in u for u in gh.urls())
 
 
 def test_proof_and_snapshot_are_bound_to_one_commit():
     gh = FakeGitHub()
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert out["commit"] == SHA and out["repo_id"] == REPO_ID
     assert f"contents/.well-known/aegis-verify.txt?ref={SHA}" in " ".join(gh.urls())
     assert any(u.endswith(f"/tarball/{SHA}") for u in gh.urls())
@@ -97,18 +103,18 @@ def test_proof_and_snapshot_are_bound_to_one_commit():
 
 def test_archive_of_another_commit_is_refused():
     gh = FakeGitHub(tar=tarball({"a.txt": b"x"}, sha=OTHER))
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert out["complete"] is False and out["grade"] is None
 
 
 def test_private_repository_is_refused():
     with pytest.raises(ValueError):
-        cg.verify("octo/demo", REPO_ID, TOKEN, fetch=FakeGitHub(private=True))
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=FakeGitHub(private=True))
 
 
 def test_tarball_redirect_only_to_codeload():
     gh = FakeGitHub()
-    cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+    cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     follow_if = next(kw["follow_if"] for u, kw in gh.calls if "/tarball/" in u)
     assert next(kw["max_redirects"] for u, kw in gh.calls if "/tarball/" in u) == 1
     assert follow_if("https://codeload.github.com/octo/demo/x")
@@ -161,7 +167,7 @@ def test_isolated_parse_returns_complete_result():
 
 # ------------------------------------------------------------------ R6
 def test_secret_report_has_no_value_prefix_or_length():
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=FakeGitHub(files={"app/config.py": f'KEY = "{AWS}"\n'.encode()}),
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=FakeGitHub(files={"app/config.py": f'KEY = "{AWS}"\n'.encode()}),
                  analyse=inline)
     secret = [c for c in out["checks"] if c["category"] == "secrets"]
     assert secret and secret[0]["status"] == "fail"
@@ -171,7 +177,7 @@ def test_secret_report_has_no_value_prefix_or_length():
 
 def test_generic_secret_report_omits_the_variable_value():
     value = "Zq8#vL2!pR7@xT4$"
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=FakeGitHub(files={"app/s.py": f'db_password = "{value}"\n'.encode()}),
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=FakeGitHub(files={"app/s.py": f'db_password = "{value}"\n'.encode()}),
                  analyse=inline)
     assert any(c["category"] == "secrets" and c["status"] == "fail" for c in out["checks"])
     assert value[:4] not in json.dumps(out)
@@ -181,7 +187,7 @@ def test_generic_secret_report_omits_the_variable_value():
 def test_no_github_token_is_ever_sent(monkeypatch):
     monkeypatch.setenv("AEGIS_GITHUB_TOKEN", "ghp_" + "a" * 36)
     gh = FakeGitHub()
-    cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+    cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     for _, kw in gh.calls:
         assert "Authorization" not in (kw.get("headers") or {})
 
@@ -189,11 +195,11 @@ def test_no_github_token_is_ever_sent(monkeypatch):
 def test_dependencies_go_to_osv_only_on_opt_in():
     files = {"requirements.txt": b"requests==2.0.0\n"}
     gh = FakeGitHub(files=files)
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert not any("osv.dev" in u for u in gh.urls())
     assert any(c["id"] == "deps" and c["title"] == "Dependencies not checked" for c in out["checks"])
     gh = FakeGitHub(files=files)
-    cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, osv_opt_in=True, fetch=gh, analyse=inline)
+    cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, osv_opt_in=True, fetch=gh, analyse=inline)
     assert any("osv.dev" in u for u in gh.urls())
 
 
@@ -201,7 +207,7 @@ def test_dependencies_go_to_osv_only_on_opt_in():
 def test_workflow_injection_and_unpinned_action():
     wf = (b"on: issues\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
           b"      - uses: someone/action@v1\n      - run: echo ${{ github.event.issue.title }}\n")
-    out = cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=FakeGitHub(files={".github/workflows/x.yml": wf}), analyse=inline)
+    out = cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=FakeGitHub(files={".github/workflows/x.yml": wf}), analyse=inline)
     ids = {c["id"].split(":")[0] for c in out["checks"]}
     assert {"wf-inject", "wf-unpinned", "wf-perms"} <= ids
     assert out["complete"] is True and out["grade"] in "ABCDF"
@@ -209,15 +215,15 @@ def test_workflow_injection_and_unpinned_action():
 
 def test_change_of_owner_needs_a_new_proof():
     gh = FakeGitHub(owner_id=78)  # e.g. transferred to another account; proof file still present
-    assert cg.verify("octo/demo", REPO_ID, TOKEN, fetch=gh)["owner_id"] == 78
+    assert cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)["owner_id"] == 78
     gh = FakeGitHub(owner_id=78)
     with pytest.raises(PermissionError):
-        cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=gh, analyse=inline)
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
     assert not any("/contents/" in u or "/tarball/" in u for u in gh.urls())
 
 
 def test_verify_reports_owner_id_for_the_api_to_store():
-    out = cg.verify("octo/demo", REPO_ID, TOKEN, fetch=FakeGitHub())
+    out = cg.verify("octo/demo", REPO_ID, DIGEST, fetch=FakeGitHub())
     assert out == {"verified": True, "sha": SHA, "full_name": "octo/demo", "owner_id": OWNER_ID}
 
 
@@ -226,7 +232,7 @@ def test_github_outage_is_try_later_never_no_proof(status):
     def down(url, method="GET", **kw):
         return FetchResult(status=status)
     with pytest.raises(cg.BlockedRequest):  # scanner endpoint maps this to 503 "unavailable"
-        cg.verify("octo/demo", REPO_ID, TOKEN, fetch=down)
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=down)
 
 
 def test_commit_lookup_outage_is_try_later_and_reads_no_proof():
@@ -239,7 +245,7 @@ def test_commit_lookup_outage_is_try_later_and_reads_no_proof():
             return FetchResult(status=502)
         return real(url, method, **kw)
     with pytest.raises(cg.BlockedRequest):
-        cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=flaky, analyse=inline)
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=flaky, analyse=inline)
     assert not any("/contents/" in u or "/tarball/" in u for u in gh.urls())
 
 
@@ -252,8 +258,84 @@ def test_scanner_endpoint_maps_outage_to_503(monkeypatch):
     monkeypatch.setattr(main.codeguard, "verify", outage)
     monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
     r = TestClient(main.app).post("/codeguard-verify", headers={"X-Scanner-Token": "test-scanner-token"},
-                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "token": TOKEN})
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "challenge_digest": DIGEST})
     assert r.status_code == 503
     r = TestClient(main.app).post("/codeguard-verify", headers={"X-Scanner-Token": "test-scanner-token"},
-                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "token": TOKEN, "extra": 1})
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "challenge_digest": DIGEST, "extra": 1})
     assert r.status_code == 422  # unknown fields rejected
+
+
+# ------------------------------------------------------------------ chat.md #96 review
+@pytest.mark.parametrize("status", [403, 429, 500, 502, 503, 301, 302])
+def test_proof_read_failure_is_try_later_not_no_proof(status):
+    gh = FakeGitHub(proof_status=status)
+    with pytest.raises(cg.BlockedRequest):
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)
+    gh = FakeGitHub(proof_status=status)
+    with pytest.raises(cg.BlockedRequest):
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
+    assert not any("/tarball/" in u for u in gh.urls())
+
+
+def test_only_404_means_no_proof():
+    gh = FakeGitHub(proof_status=404)
+    assert cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)["verified"] is False
+    gh = FakeGitHub(proof_status=404)
+    with pytest.raises(PermissionError):
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
+    assert not any("/tarball/" in u for u in gh.urls())
+
+
+def test_scanner_gets_only_the_digest_and_raw_challenge_is_not_accepted():
+    assert cg.verify("octo/demo", REPO_ID, DIGEST, fetch=FakeGitHub())["verified"] is True
+    with pytest.raises(ValueError):
+        cg.verify("octo/demo", REPO_ID, TOKEN, fetch=FakeGitHub())  # raw challenge isn't a digest
+    other = hashlib.sha256(b"x" * 32).hexdigest()
+    assert cg.verify("octo/demo", REPO_ID, other, fetch=FakeGitHub())["verified"] is False
+
+
+def test_second_scan_is_refused_while_one_holds_the_gate():
+    gh = FakeGitHub()
+    assert cg._GATE.acquire(blocking=False)
+    try:
+        with pytest.raises(cg.Busy):
+            cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=gh, analyse=inline)
+    finally:
+        cg._GATE.release()
+    assert gh.calls == []  # refused before any request, archive or parser child
+    assert cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=FakeGitHub(), analyse=inline)["complete"]
+
+
+def test_gate_is_released_after_a_failed_scan():
+    with pytest.raises(PermissionError):
+        cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, fetch=FakeGitHub(proof=""), analyse=inline)
+    assert cg._GATE.acquire(blocking=False)
+    cg._GATE.release()
+
+
+def test_scanner_endpoint_answers_429_when_busy(monkeypatch):
+    from fastapi.testclient import TestClient
+    from scanner import main
+
+    def busy(*a, **k):
+        raise cg.Busy("code guard busy")
+    monkeypatch.setattr(main.codeguard, "run", busy)
+    monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
+    r = TestClient(main.app).post("/codeguard-scan", headers={"X-Scanner-Token": "test-scanner-token"},
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "owner_id": OWNER_ID,
+                                        "challenge_digest": DIGEST})
+    assert r.status_code == 429
+
+
+def test_contents_are_not_retained_beyond_lockfiles_and_workflows(monkeypatch):
+    monkeypatch.setattr(cg, "MAX_RETAINED_LOCK", 1024)
+    files = {f"src/{i}.py": b"x = 1\n" * 2000 for i in range(20)}  # 240 KB of ordinary code: fine
+    assert inline(tarball(files), SHA)["complete"] is True
+    out = inline(tarball({"a/requirements.txt": b"a==1\n" * 400}), SHA)  # 2 KB of lockfile > 1 KB
+    assert out == {"complete": False, "reason": "lock text cap"}
+
+
+def test_caps_fit_the_scanner_container():
+    # infra/docker-compose.yml: scanner mem_limit 256m. Parent keeps one tarball; child is capped.
+    assert cg.MAX_TARBALL + cg.CHILD_MEMORY < 256 * 1024 * 1024
+    assert cg.MAX_EXPANDED < cg.CHILD_MEMORY

@@ -88,7 +88,7 @@ class CodeGuardVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: str = Field(max_length=300)
     repo_id: StrictInt = Field(gt=0)
-    token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")
+    challenge_digest: str = Field(pattern=r"^[0-9a-f]{64}$")  # SHA-256 of the challenge; never the challenge
 
 
 class CodeGuardScanRequest(CodeGuardVerifyRequest):
@@ -100,7 +100,7 @@ class CodeGuardScanRequest(CodeGuardVerifyRequest):
 def codeguard_verify(body: CodeGuardVerifyRequest, x_scanner_token: str | None = Header(default=None)):
     _auth(x_scanner_token)
     try:
-        return codeguard.verify(body.repo, body.repo_id, body.token)
+        return codeguard.verify(body.repo, body.repo_id, body.challenge_digest)
     except BudgetExceeded:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except BlockedRequest:  # GitHub unreachable or rate-limited: "try later", never "no proof"
@@ -113,9 +113,11 @@ def codeguard_verify(body: CodeGuardVerifyRequest, x_scanner_token: str | None =
 def codeguard_scan(body: CodeGuardScanRequest, x_scanner_token: str | None = Header(default=None)):
     _auth(x_scanner_token)
     try:
-        return codeguard.run(body.repo, body.repo_id, body.owner_id, body.token, osv_opt_in=body.osv_opt_in)
+        return codeguard.run(body.repo, body.repo_id, body.owner_id, body.challenge_digest, osv_opt_in=body.osv_opt_in)
     except PermissionError:  # fresh proof failed, or the repository id or owner changed: nothing was read
         raise HTTPException(status.HTTP_403_FORBIDDEN, "not verified") from None
+    except codeguard.Busy:  # one analysis at a time; nothing was downloaded
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "busy") from None
     except BudgetExceeded:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except BlockedRequest:
