@@ -84,16 +84,20 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
 
-class CodeGuardRequest(BaseModel):
+class CodeGuardVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: str = Field(max_length=300)
     repo_id: StrictInt = Field(gt=0)
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")
+
+
+class CodeGuardScanRequest(CodeGuardVerifyRequest):
+    owner_id: StrictInt = Field(gt=0)  # stored by the API at verification
     osv_opt_in: StrictBool = False
 
 
 @app.post("/codeguard-verify")
-def codeguard_verify(body: CodeGuardRequest, x_scanner_token: str | None = Header(default=None)):
+def codeguard_verify(body: CodeGuardVerifyRequest, x_scanner_token: str | None = Header(default=None)):
     _auth(x_scanner_token)
     try:
         return codeguard.verify(body.repo, body.repo_id, body.token)
@@ -106,11 +110,11 @@ def codeguard_verify(body: CodeGuardRequest, x_scanner_token: str | None = Heade
 
 
 @app.post("/codeguard-scan")
-def codeguard_scan(body: CodeGuardRequest, x_scanner_token: str | None = Header(default=None)):
+def codeguard_scan(body: CodeGuardScanRequest, x_scanner_token: str | None = Header(default=None)):
     _auth(x_scanner_token)
     try:
-        return codeguard.run(body.repo, body.repo_id, body.token, osv_opt_in=body.osv_opt_in)
-    except PermissionError:  # fresh proof failed or the repository id changed: nothing was read
+        return codeguard.run(body.repo, body.repo_id, body.owner_id, body.token, osv_opt_in=body.osv_opt_in)
+    except PermissionError:  # fresh proof failed, or the repository id or owner changed: nothing was read
         raise HTTPException(status.HTTP_403_FORBIDDEN, "not verified") from None
     except BudgetExceeded:
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None

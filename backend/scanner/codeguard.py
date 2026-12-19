@@ -111,11 +111,14 @@ def repo_meta(full: str, fetch=safe_request) -> dict:
     fields = {"id": int, "full_name": str, "default_branch": str, "private": bool, "archived": bool, "size": int}
     if any(type(m.get(k)) is not t for k, t in fields.items()):  # bool is not accepted for int
         raise BlockedRequest("github unexpected metadata")
+    owner = m.get("owner")  # Simple User; `id` is required int64 (same docs page)
+    if not isinstance(owner, dict) or type(owner.get("id")) is not int:
+        raise BlockedRequest("github unexpected metadata")
     if m["private"]:
         raise ValueError("Code Guard checks public repositories only.")
     if m["size"] > MAX_REPO_KB:
         raise ValueError("That repository is too large to check (over 2 GB).")
-    return {k: m[k] for k in fields}
+    return {**{k: m[k] for k in fields}, "owner_id": owner["id"]}
 
 
 def head_sha(full: str, branch: str, fetch=safe_request) -> str:
@@ -146,14 +149,17 @@ def proof_present(full: str, sha: str, token: str, fetch=safe_request) -> bool:
 
 def verify(raw: str, repo_id: int, token: str, fetch=safe_request) -> dict:
     """Ownership check bound to the immutable repository id and one commit. Returns
-    {"verified": bool, "sha": str | None, "full_name": str}. Reads no source."""
+    {"verified": bool, "sha", "full_name", "owner_id"}; the API stores owner_id at verification
+    and passes it to every scan, so a change of owner (e.g. a transfer) needs a new proof. Reads no source."""
     full = parse_repo(raw)
     meta = repo_meta(full, fetch)
+    base = {"verified": False, "sha": None, "full_name": meta["full_name"], "owner_id": meta["owner_id"]}
     if meta["id"] != repo_id:
-        return {"verified": False, "sha": None, "full_name": meta["full_name"]}
+        return base
     sha = head_sha(full, meta["default_branch"], fetch)
-    ok = proof_present(full, sha, token, fetch)
-    return {"verified": ok, "sha": sha if ok else None, "full_name": meta["full_name"]}
+    if not proof_present(full, sha, token, fetch):
+        return base
+    return {**base, "verified": True, "sha": sha}
 
 
 def fetch_snapshot(full: str, sha: str, fetch=safe_request) -> bytes:
@@ -599,12 +605,13 @@ def report(meta: dict, sha: str, parsed: dict, vulns: dict | None, opted_in: boo
             "skipped": parsed["skipped"], "packages": len(parsed["deps"]), "checks": [asdict(c) for c in checks]}
 
 
-def run(raw: str, repo_id: int, token: str, osv_opt_in: bool = False, fetch=safe_request, analyse=analyse_isolated) -> dict:
+def run(raw: str, repo_id: int, owner_id: int, token: str, osv_opt_in: bool = False, fetch=safe_request,
+        analyse=analyse_isolated) -> dict:
     """Fresh proof first, then the snapshot it was made on; nothing else is fetched without it."""
     full = parse_repo(raw)
     meta = repo_meta(full, fetch)
-    if meta["id"] != repo_id:
-        raise PermissionError("repository identity changed")
+    if meta["id"] != repo_id or meta["owner_id"] != owner_id:
+        raise PermissionError("repository identity or owner changed")
     sha = head_sha(full, meta["default_branch"], fetch)
     if not proof_present(full, sha, token, fetch):
         raise PermissionError("ownership proof missing")
