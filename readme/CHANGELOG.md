@@ -2,7 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## New: security map of every API endpoint (branch `test/route-inventory`)
+## Front entry point: load test and stricter checks (PR #59)
+- CI now sends a burst of 512 requests through the front entry point and checks that each one gets
+  either a normal answer or a "busy", that at least some succeed, and that everything works again
+  right after. This shows it copes with a burst; it doesn't measure the real limit, which still
+  needs testing on a real server.
+- The address checks now require the exact normal answer, not just "not rate-limited", and the
+  temporary test login is deleted when the run ends.
+
+## New: security map of every API endpoint (PR #60)
 - A new tool reads the running app and lists all 86 API endpoints, showing which need sign-in
   and which are rate-limited (`docs/security/ROUTES.md`).
 - A CI test now blocks three mistakes: an endpoint that's open to everyone without a written
@@ -11,7 +19,7 @@ Newest first. Each entry matches a commit on GitHub.
 - It found that 27 signed-in endpoints that change data (Vault, sites, alert channels) have no
   rate limit. That list can now only shrink; a default limit for them is proposed.
 
-## Reference front entry point (branch `infra/ingress`)
+## Reference front entry point (PR #55)
 - An optional setup puts nginx in front of Aegis: it handles HTTPS, sends API requests straight to
   the API and everything else to the website, and is the only part reachable from outside.
 - The API now learns each visitor's real address only from nginx, so per-visitor rate limits work

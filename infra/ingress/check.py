@@ -2,6 +2,7 @@
 
     python check.py client-a <session-token-file>   # from 10.91.0.50
     python check.py client-b                        # from 10.91.0.51
+    python check.py client-c                        # from 10.91.0.52 (saturation)
 
 Standard library only, so it runs in the backend image. Every check prints one line; any failure
 exits non-zero. Client A exhausts its own sign-in rate-limit bucket while forging forwarding
@@ -132,7 +133,7 @@ def client_a(token):
               [("X-Real-IP", "203.0.113.7")]]
     statuses = [request("POST", "/api/auth/login/options", "{}", forged[i % len(forged)]
                         + [("Content-Type", "application/json")])[0] for i in range(AUTH_LIMIT)]
-    check("first 10 sign-in requests allowed despite forged headers", 429 not in statuses, statuses)
+    check("first 10 sign-in requests answered 200 despite forged headers", statuses == [200] * AUTH_LIMIT, statuses)
     s, _, _ = request("POST", "/api/auth/login/options", "{}",
                       [("X-Forwarded-For", "10.91.0.51"), ("Content-Type", "application/json")])
     check("11th request limited even when claiming another client's address", s == 429, s)
@@ -152,9 +153,35 @@ def client_a(token):
           f"{waited:.1f}s {data[:40]!r}")
 
 
+def client_c():
+    """Burst tolerance (not proof of saturation, and no per-response latency bound): a burst well
+    above max_conns=32 in flight must get only 200s or 502s from nginx, with at least one 200 during
+    the burst, and the API must answer normally right after. /api/health is fast, so this burst may
+    never reach the connection cap; capacity on a real host stays an open risk (threat model)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(_):
+        try:
+            return request("GET", "/api/health")[0]
+        except (OSError, http.client.HTTPException) as exc:
+            return type(exc).__name__
+
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=128) as pool:
+        results = list(pool.map(one, range(512)))
+    took = time.monotonic() - start
+    counts = {r: results.count(r) for r in set(results)}
+    print(f"INFO burst of 512 requests, 128 at a time: {counts} in {took:.1f}s")
+    check("burst answered with only 200 or 502", set(results) <= {200, 502}, counts)
+    check("at least one success during the burst", counts.get(200, 0) >= 1, counts)
+    check("whole burst finished within 60 s", took < 60, f"{took:.1f}s")
+    after = [request("GET", "/api/health")[0] for _ in range(5)]
+    check("API answers normally after the burst", after == [200] * 5, after)
+
+
 def client_b():
     s, _, _ = request("POST", "/api/auth/login/options", "{}", [("Content-Type", "application/json")])
-    check("a different client has its own bucket", s != 429, s)
+    check("a different client has its own bucket (200)", s == 200, s)
     try:
         socket.create_connection(API_DIRECT, 3).close()
         check("API not reachable directly", False, "connected to 10.90.0.20:8000")
@@ -165,6 +192,8 @@ def client_b():
 if __name__ == "__main__":
     if sys.argv[1] == "client-a":
         client_a(open(sys.argv[2]).read().strip())
+    elif sys.argv[1] == "client-c":
+        client_c()
     else:
         client_b()
     sys.exit(1 if FAILED else 0)
