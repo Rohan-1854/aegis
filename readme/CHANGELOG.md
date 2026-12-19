@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
+- `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
+  have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.
+
 ## Site Scan: per-website connection budget (PR #15, merged)
 - The scanner limits how often it connects to any one website (60 per minute) and overall (600 per minute),
   counting redirects and probes too, so Aegis users can't be used to flood someone else's site.
