@@ -258,14 +258,21 @@ def poll_telegram(db: Session) -> None:
         return
     from app.modules.alerts.notifier_client import telegram_updates
     offset = int(_state(db, "telegram_offset", "0"))
-    for upd in telegram_updates(offset):
+    updates, next_offset = telegram_updates(offset)
+    failed = False
+    for upd in updates:
         try:
             handle_telegram_update(db, upd)
             _set_state(db, "telegram_offset", str(upd["update_id"] + 1))
         except Exception as exc:
             db.rollback()
             log.warning("telegram update failed: %s", type(exc).__name__)
+            failed = True
             break
+    if not failed and next_offset > int(_state(db, "telegram_offset", "0")):
+        # Also acknowledge non-/start updates filtered by the notifier, so a junk message
+        # cannot pin the poll cursor ahead of later link commands.
+        _set_state(db, "telegram_offset", str(next_offset))
 
 # ------------------------------------------------------------------ time-based events
 def announce_released(db: Session) -> None:
