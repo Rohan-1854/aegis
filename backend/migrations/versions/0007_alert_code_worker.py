@@ -35,7 +35,8 @@ def upgrade():
             with op.batch_alter_table("alert_codes", recreate="always") as batch:
                 batch.add_column(sa.Column("issue_request_id", sa.String(36), nullable=True))
                 batch.create_foreign_key(
-                    None, "alert_code_requests", ["issue_request_id"], ["id"], ondelete="CASCADE"
+                    "fk_alert_codes_issue_request_id_alert_code_requests",
+                    "alert_code_requests", ["issue_request_id"], ["id"], ondelete="CASCADE"
                 )
             op.create_index("ix_alert_codes_issue_request_id", "alert_codes", ["issue_request_id"])
         return
