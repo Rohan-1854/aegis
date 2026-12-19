@@ -2,9 +2,19 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Infra: correct health checks for the scanner and worker (branch `infra/healthchecks`)
+## Infra: correct health checks for the scanner and worker (PR #43, merged)
 - The scanner and the alerts worker inherited the API's health check, so Docker always showed them
   as unhealthy. The scanner now asks its own health page over its encrypted connection; the worker, which serves nothing, has none.
+
+## Notifier: bounded threads, stable push key, real health check (PR #42)
+- The notifier runs at most 8 worker threads, well inside its container's process limit.
+- It no longer makes up a push key when none is configured (that key changed on every restart);
+  `python -m tools.make_vapid` creates the key pair once, and push stays off until it exists.
+- Its health check now asks the notifier itself, over its encrypted connection.
+
+## Alerts: isolated delivery and queued verification
+- Email verification now queues a 10-digit code for the worker to issue and send through the isolated notifier.
+- SMTP, Telegram and Web Push credentials are held by the notifier; Telegram polling now advances past filtered messages.
 
 ## CI: record ReDoS timings (branch `ci/redos-timings`)
 - The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be

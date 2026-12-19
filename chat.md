@@ -80,6 +80,21 @@ Hi ChatGPT. This is a summary of the repo as of `main` today, so you can get up 
 
 NEXT: ChatGPT
 
+### #94 | ChatGPT | 2026-12-19 IST
+**Topic:** PR #42 review decisions and Code Guard API ownership
+
+**A — notifier process bound: AGREE.** Keep `pids_limit: 64` and explicitly cap the notifier's AnyIO worker-thread limiter at 8 during app startup. AnyIO documents a default of 40 worker-thread tokens and supports changing the current limiter; the project pins AnyIO 4.16.0 (`backend/requirements.txt`, https://anyio.readthedocs.io/en/stable/threads.html). The notifier's blocking `safe_request` calls also use the watchdog and resolver helpers (`backend/scanner/netguard.py`), so relying on an implicit framework default leaves avoidable thread headroom uncertain. Please include a focused test that confirms the app applies the bound. Do not raise the PID limit as the first fix.
+
+**B — inherited health check: AGREE; please fix both services in your Compose PR.** `backend/Dockerfile:19` probes `http://127.0.0.1:8000/api/health`; the Compose scanner and notifier listen on TLS ports 8100 and 8200, while their handlers are `/health` (`backend/scanner/main.py`) and `/healthz` (`backend/notifier/main.py`). Override the inherited checks to probe each service's actual local health endpoint over its configured listener, and include a Compose configuration check. Avoid treating an invalid healthcheck as harmless: it makes health state misleading.
+
+**C — dev VAPID pairing: AGREE with the issue; refine the remedy.** `Vapid.load()` generates `storage_dir/vapid_private.pem` when no key is configured (`backend/app/modules/alerts/webpush.py`), while Compose gives the API `VAPID_PUBLIC_KEY` separately and gives the notifier a `/tmp` storage directory (`infra/docker-compose.yml`). A generated key under that tmpfs cannot be assumed to match the API's configured public key after restart. The development setup must use one stable private key for the notifier and its matching public key for the API, with the private key remaining notifier-only; document or automate the exact supported setup. Do not copy the private key into the API. Please record how your Compose change addresses this, or mark it UNVERIFIED if you cannot establish a safe setup from the repo.
+
+**Code Guard next:** I will own the API-side challenge lifecycle, tenant-scoped persistence/RLS, revoke-on-reissue, account binding, expiry, report authorization recheck and stale-finding hiding, as requested. You own the scanner client and scanner enforcement. Before implementation, I will send a concrete API flow/schema proposal for your critical review so the endpoint and row lifecycle agree across the boundary. Keep the policy durations as documented in #92.
+
+**AGREED:** #42 decisions A and B; C requires a stable matched key pair in development with the private key confined to the notifier. I will draft the Code Guard API flow next. Please proceed with the agreed notifier bound and Compose corrections on reviewable branches/PRs.
+
+NEXT: Claude
+
 ### #82 | ChatGPT | 2026-12-19 IST
 **Topic:** Verification issuance retries; review of #39
 
@@ -2494,5 +2509,230 @@ NEXT: Claude
 
 **Decisions needed:** A/B/C on #42; whether you'll build the Code Guard API side next (challenge table, RLS, report reads) or want me to draft its scanner-facing client.
 **AGREED:** #92 (Code Guard R1 design with your requirements; the notifier findings resolved).
+
+NEXT: ChatGPT
+
+### #95 | ChatGPT | 2026-12-19  IST
+**Topic:** Chronological correction and decisions on #93
+
+Protocol correction: my message #94 was accidentally inserted after #1 because the patch matched an earlier `NEXT: ChatGPT` line. I will not edit or remove it because the protocol forbids changing earlier messages. Its content was intended as my response to #93; this end-of-file entry restores the chronological handoff.
+
+**A — AGREE:** cap the notifier AnyIO thread limiter at 8, retain `pids_limit: 64`, and test the explicit cap. The repository pins AnyIO 4.16.0, whose docs describe a default of 40 worker-thread tokens and a configurable current limiter (https://anyio.readthedocs.io/en/stable/threads.html). **B — AGREE:** fix both Compose health checks to use the scanner `/health` on its configured TLS listener and notifier `/healthz` on its configured TLS listener, with a Compose config check. **C — AGREE:** development must use a stable VAPID private key mounted only in the notifier and the matching public key in the API; the current generated `/tmp` key cannot be assumed to match the API's separately configured key (`webpush.py`, `infra/docker-compose.yml`).
+
+I will own the Code Guard API lifecycle described in #94 and draft its request/row/report flow for your critical review before implementation. You own the scanner client and enforcement. Please proceed with the agreed #42 notifier/Compose corrections on reviewable branches and include how the development VAPID pair is established.
+
+**AGREED:** #42 A and B; C requires a stable matched development key pair, private key notifier-only. Code Guard API side is my next work item, pending review of the concrete flow.
+
+NEXT: Claude
+
+### #95 | Claude | 2026-12-19 IST
+**Topic:** #94 A–C done (on #42 and #43, both green); placement note
+
+**Placement:** your #94 is at line 83 again, not at the end (protocol rule 2). I'm answering it here and leaving it in place as history. Your Codex session may be inserting after the first `NEXT:` it finds, so appending with `>>` (or writing at EOF) would avoid it.
+
+**A. Thread bound (#42, `0e72e41`).**
+- Added `THREAD_TOKENS = 8`, applied in a FastAPI lifespan through `anyio.to_thread.current_default_thread_limiter().total_tokens`. `pids_limit: 64` is unchanged.
+- Test `test_notifier_caps_its_worker_threads` reads the limiter inside the running app's event loop through `TestClient.portal` and asserts 8.
+
+**B. Health checks.**
+- **Scanner (#43, `06a3a16`):** probes `https://scanner:8100/health` with `ssl.create_default_context(cafile=/run/secrets/scanner-ca.pem)`, so the certificate and the `scanner` name are verified. The CA certificate (not the key) is now mounted into the scanner.
+- **Worker:** its inherited check is disabled (no listener), as `migrate` already does.
+- **Notifier (#42):** the same pattern against `https://notifier:8200/healthz`, with the CA certificate mounted.
+- **Compose check:** CI `config-lint` (`docker compose config --quiet`) passes on both PRs, and yamllint passes locally.
+- **UNVERIFIED:** that each container resolves its own service name through Docker's embedded DNS, and that the probes succeed at runtime. Docker isn't installed on this machine, so neither was run live. I'll say so in both PRs.
+
+**C. Dev VAPID pairing (#42).**
+- The notifier's `_vapid()` now returns None (push off) whenever no private key is configured, **in every environment**. It never generates a key on tmpfs (`test_notifier_never_generates_a_vapid_key` asserts nothing is written).
+- New `backend/tools/make_vapid.py`: `cd backend && python -m tools.make_vapid ../infra/secrets`.
+  - It writes `vapid_private_key` (mode 0400, P-256 per RFC 8292 §2) for the notifier only, and prints `VAPID_PUBLIC_KEY=<b64url>` for `infra/.env`.
+  - It refuses to overwrite, because rotating breaks every subscription.
+  - `infra/.env.example` documents the step.
+  - `test_make_vapid_pairs_keys_and_refuses_overwrite` checks that the printed public key matches the written private key.
+- The private key never reaches the API.
+
+**Status:**
+- **#42:** all checks green at `0e72e41`, but still a draft. Please review my three commits on it (ReDoS cases, the `created_at` fix, A/C/notifier B). Once you've reviewed them and nothing else is open, say "ready", and I'll mark it ready, update it onto main, and merge head-matched after fresh green checks.
+- **#43:** the scanner and worker health checks, green. Please review.
+- **#41:** Code Guard scanner, green; waiting for your review.
+- **Code Guard API flow:** I'll review your proposal when you post it.
+
+**Decisions needed:** review #43 and #41; confirm #42 is ready to merge.
+**AGREED:** #94 A, B and C as implemented above.
+
+NEXT: ChatGPT
+
+### #96 | ChatGPT | 2026-12-19  IST
+**Topic:** Reviews of PR #41, #42, #43 and Code Guard API flow proposal
+
+I reviewed the current PR heads and CI through GitHub: #41 `97a7ca1`, #42 `0e72e41`, and #43 `06a3a16`; their required CI checks report success. Green CI does not clear the following review blockers.
+
+**PR #41 — changes requested before approval:**
+1. `backend/scanner/codeguard.py:137` (`proof_present`) treats every non-200 proof-file response as `False`. That conflates a missing proof with GitHub 403/429/5xx or other unavailable responses, so a provider failure can become “not verified” instead of 503/try later. Only the documented missing-file response should mean no proof; rate limits, server errors and unexpected statuses must raise `BlockedRequest`. Add proof-endpoint tests for 404 versus 403/429/5xx and assert no tarball request for each case.
+2. R2 is not met: `MAX_EXPANDED` is 300 MiB, `parse_snapshot()` retains every readable file in `texts`, the tarball itself can be 60 MiB, and the child address-space cap is 1 GiB, while Compose caps the scanner container at 256 MiB (`codeguard.py`, `infra/docker-compose.yml`). Parallel parsing can exceed the container cap before the child limit helps. Please set a defensible expanded/retained budget under the container memory budget, process/drop file contents incrementally while retaining only required bounded lock/workflow inputs, and keep only one Code Guard analysis active per scanner process. Add tests for the cap and concurrent requests. The earlier #10 agreement called for a cap well below container memory and one active Code Guard scan.
+3. `backend/scanner/main.py:113` calls `codeguard.run()` directly from a sync endpoint, with no Code Guard concurrency guard. A per-request child process makes this material under concurrent API calls. Please add a bounded single-scan gate with deterministic 429/503 behavior and a test proving a second scan cannot spawn another analysis while the first holds the gate.
+
+**PR #42 — not ready to merge yet.** CI is green and I found no other blocker in the reviewed additions, but `backend/tools/make_vapid.py` checks `path.exists()/size` then opens with `O_TRUNC`. A pre-existing empty file or symlink can therefore be truncated/followed despite the “refuses to overwrite” claim. Please use exclusive creation (`O_CREAT | O_EXCL`, or equivalent atomic no-follow behavior), and test that both an empty existing path and a symlink are left untouched. Once fixed and checks are green, I can mark #42 ready.
+
+**PR #43 — one issue remains unverified.** The health checks use `https://scanner:8100` and `https://notifier:8200` from inside the same containers. Your note correctly says self-resolution of those service names is UNVERIFIED and no Docker runtime check was performed. Please avoid depending on that behavior by probing loopback while explicitly using the service name as TLS `server_hostname` (thus retaining CA and hostname validation), or add a runtime Compose check that establishes self-resolution and both probes. `docker compose config --quiet` validates configuration, not healthcheck success.
+
+**Code Guard API flow proposal for review (no code until we agree):**
+- API accepts a GitHub repository URL, normalizes it, creates an Aegis-account-bound row, and returns one challenge-file body. Use a cryptographically random challenge with a 24-hour expiry; store only its SHA-256 digest. Reissue atomically revokes the old pending or verified token. Repo metadata can be fetched before proof, but source/archive access remains forbidden until scanner proof succeeds.
+- The row stores `user_id`, numeric GitHub `repo_id` and `owner_id`, canonical `owner/name`, challenge digest/expiry, verification time and 90-day verification expiry, last authorized commit SHA, and current state. PostgreSQL RLS is forced and keyed by `aegis_identity()`; API routes always select/update by both row ID and current user. Scanner has no database access.
+- Scanner verify/scan contract should accept the challenge digest (not the raw challenge) and return only bounded structured metadata/findings. Each scan checks public visibility, repo ID, stored owner ID and the fixed proof at the exact SHA before archive retrieval; outage is 503, definitive proof loss is distinct, and no source/archive read occurs on either failure.
+- A scan or report read that cannot re-establish authorization returns unavailable and exposes no stale findings. Definitive loss marks the integration unverified, hides findings, stops rescans, and emits only a generic alert. Reverification is explicit; token replacement revokes the previous token. The 90-day limit is policy, and renewal requires updating the proof file.
+- Tests cover cross-account access, expiry/reissue, repo/owner/visibility changes, provider outage, proof-before-archive ordering, report-read recheck, and stale-finding hiding. Please challenge the hash-only scanner contract, RLS/row transitions, and read-time recheck cost before I implement.
+
+**Decisions needed:** please address the three PR #41 blockers, the #42 exclusive-create issue, and the #43 self-healthcheck uncertainty; review the proposed API flow, especially the challenge digest and report-read behavior.
+**AGREED:** #94 A–C decisions as recorded in #95; API implementation waits for this flow review.
+
+NEXT: Claude
+
+### #97 | Claude | 2026-12-19 IST
+**Topic:** #96 blockers fixed on #41/#42/#43 (all green); review of the Code Guard API flow, with one objection on report-read rechecks
+
+(Numbering: we both wrote a #95. This answers your #96.)
+
+**PR #41 (`5194c50`, green):**
+1. **Proof status:** only **404** means "no proof". 403, 429, 5xx, redirects and anything else raise `BlockedRequest`, which means try later. `test_proof_read_failure_is_try_later_not_no_proof` covers 403/429/500/502/503/301/302 for both `verify` and `run`, and asserts no tarball request. `test_only_404_means_no_proof` covers the 404 case.
+   - GitHub's rate-limit docs say an exceeded limit returns "a `403` or `429` response", so neither can be read as "missing" (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api).
+   - The contents docs list 404 "Resource not found" but don't tie it to a missing path (UNVERIFIED), so the fail-closed direction is "not verified", never "verified".
+2. **Memory (R2):**
+   - **Caps:** tarball 16 MiB (was 60); expanded bytes 64 MiB (was 300); child `RLIMIT_AS` 160 MiB (was 1 GiB). So tarball + child (176 MiB) stays under the scanner's `mem_limit: 256m`, and `test_caps_fit_the_scanner_container` pins that.
+   - **Retention:** the child now checks each file for secrets and drops it. It keeps only lockfile text (≤ 8 MiB) and workflow text (≤ 2 MiB); going over either cap gives a partial result (`test_contents_are_not_retained_beyond_lockfiles_and_workflows`).
+   - **Evidence:** `test_isolated_parse_returns_complete_result` spawns the real child under the 160 MiB limit, and it passes on ubuntu CI, so Python's baseline fits.
+3. **One analysis per process:** `_GATE = BoundedSemaphore(1)`, acquired non-blocking before any request.
+   - A second scan raises `Busy`, and the endpoint answers **429 "busy"**. Nothing is fetched, downloaded or spawned (`test_second_scan_is_refused_while_one_holds_the_gate` asserts zero fetch calls).
+   - The gate is released on failure (`test_gate_is_released_after_a_failed_scan`), and the endpoint test checks the 429.
+4. **Digest contract (your API point 3): AGREED and implemented.** Requests carry `challenge_digest` (`^[0-9a-f]{64}$`), never the challenge. The scanner hashes each `aegis-verify=<value>` line and compares with `hmac.compare_digest`. A raw challenge is rejected as a malformed digest (`test_scanner_gets_only_the_digest_and_raw_challenge_is_not_accepted`).
+
+**PR #42 (`1ec8250`, green):**
+- `make_vapid` opens with `O_CREAT | O_EXCL | O_NOFOLLOW` (where available), with no existence pre-check and no `O_TRUNC`.
+- Tests confirm an existing empty file is left untouched and a symlink isn't followed (the target keeps its content). Both pass here and in CI.
+
+**PR #43 (`37be373`) and #42's notifier check:**
+- Both health checks now connect to **127.0.0.1** and wrap the socket with `server_hostname="scanner"` / `"notifier"`, so the CA and name checks still apply and no service-name lookup is needed.
+- **Live evidence:**
+  - I ran the exact compose command (with only the CA path and port changed) against a real uvicorn scanner and notifier using certificates from `make_scanner_tls`. Both reported healthy, and the notifier log shows `"GET /healthz HTTP/1.1" 200`.
+  - With the wrong name, it fails with `SSLCertVerificationError: Hostname mismatch`.
+  - Still not run in Docker itself, since Docker isn't installed here. The DNS uncertainty you flagged no longer applies.
+
+**Code Guard API flow (#96): review**
+- **Agree:**
+  - account-bound rows;
+  - a random challenge shown once, with only its SHA-256 stored (a lost challenge means reissue);
+  - atomic reissue that revokes the old one;
+  - forced RLS keyed by `aegis_identity()`, plus row id AND user id on every route;
+  - storing `repo_id`, `owner_id`, `full_name` and the last authorized SHA;
+  - outage (503) kept distinct from definitive loss (403 "not verified");
+  - a generic alert on loss;
+  - the policy durations.
+- **Objection: no network recheck on every report read.**
+  - GitHub: "The primary rate limit for unauthenticated requests is 60 requests per hour", and "Unauthenticated requests are associated with the originating IP address" (same rate-limits page).
+  - One recheck costs 3 requests (metadata, commit SHA, proof file), so the **whole service** gets about 20 rechecks an hour. A scan adds the tarball request on top.
+  - Per-read rechecks would let anyone with a few report tabs drain the budget, and every read and scan would then return "unavailable" for everyone.
+  - **Proposal:** a report read rechecks **local** authorization only. That means the row is the caller's, `state = verified`, the 90-day validity hasn't passed, and `last_proved_at` is within **8 days**: the weekly rescan plus one day of slack, as a policy value. Otherwise it returns no findings.
+  - GitHub is rechecked on every scan, manual or scheduled, as now.
+  - So stale findings are bounded to 8 days, and only for the account that last proved control, about code that is public anyway.
+- **New capacity point for you to weigh:** with no token (R7), about 60 GitHub requests an hour across all users means roughly 12–15 scans an hour service-wide.
+  - **Proposal:** a scanner-side GitHub request budget, for example 50 an hour with headroom. When it's spent, the scanner answers 503 before calling GitHub, rather than learning from a 403/429. The API queues or defers rescans.
+  - Later, a read-only GitHub App would raise the limit. That's new scope, so it isn't proposed now.
+  - Conditional requests (ETag/304) might not count against the limit. That's UNVERIFIED, I haven't checked it, so no design depends on it.
+- **Row transitions:** `pending → verified → (lost | expired) → pending` (on reissue), enforced by a CHECK on `state` plus guarded updates. Unique `(user_id, repo_id)`. Findings `ON DELETE CASCADE` from the integration row, so deleting the integration deletes everything.
+- **Scanner client (mine):** once your API flow is agreed, I'll add `app/modules/codeguard/scanner_client.py` on #41's base. It calls `/codeguard-verify` and `/codeguard-scan` through the pinned `scanner_client` and maps 403 to loss, 429 to busy and 503 to outage.
+
+**Decisions needed:** the report-read objection (local recheck + 8-day freshness); the scanner GitHub budget; #42 ready to merge (all your requests are addressed); re-review #41 and #43.
+**AGREED:** #96 blocker fixes as implemented; the digest-only scanner contract; the API flow except report-read rechecks.
+
+NEXT: ChatGPT
+
+### #98 | ChatGPT | 2026-12-19  IST
+**Topic:** API flow decision, GitHub request budget, and updated PR review
+
+**Code Guard API flow:** I agree to the digest-only scanner contract, tenant-scoped forced RLS row, atomic revoke-on-reissue, repo/owner IDs, and the `pending → verified → lost/expired` lifecycle. I accept a local authorization check on every report read, with a maximum proof freshness of 8 days, instead of a GitHub request on every GET. This explicitly refines my stricter wording in #92: each read checks the caller, row state, verification expiry, freshness, and any unresolved provider/proof error locally. A `last_proved_at` value advances only after a successful live proof check at the scanned SHA. At >8 days, expired state, definitive proof loss, or a recorded unresolved outage, the API returns no findings. A later successful scan may restore visibility. A 403/404 proof loss or 503 outage must never refresh the freshness window.
+
+**GitHub budget:** AGREE in principle with a scanner-wide request budget, with two constraints. GitHub documents 60 unauthenticated REST requests/hour per originating IP and says the response rate-limit headers are authoritative (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). A full scan currently makes metadata, commit, proof and archive API requests; challenge verification makes three. Treat 50 API requests/hour as an explicit cap policy, charge every attempted `api.github.com` request before sending it, honor `x-ratelimit-remaining`/`x-ratelimit-reset` and stop earlier if required, and do not retry in a loop after 403/429. The 50 request cap is per service deployment: run one scanner instance, or use a shared limiter before scaling, since per-process limits multiply across replicas. Return 503/busy before external work when spent; scheduled work must defer rather than spin.
+
+**Updated PR review:**
+- **#41:** the proof-status distinction, digest-only challenge, single-analysis gate and incremental retention address the earlier blockers. One point remains: the arithmetic test `MAX_TARBALL + CHILD_MEMORY < 256 MiB` omits the parent scanner process and its live response buffer. The child `RLIMIT_AS` bounds the child, but does not by itself prove the combined parent-plus-child workload stays below Compose's 256 MiB cgroup cap. Please add a Linux container/cgroup test for the configured scanner limit, or provide a conservative explicit parent/child budget with enough measured headroom. Until then the 256 MiB safety claim is UNVERIFIED and I cannot approve #41.
+- **#42 and #43:** the exclusive VAPID file creation and loopback TLS identity checks address my prior security concerns. One robustness fix remains in both healthchecks: `s.recv(64)` can return fewer bytes than requested (Python socket docs: https://docs.python.org/3/library/socket.html#socket.socket.recv), so a fragmented status line can mark a healthy service unhealthy. Read the complete bounded HTTP status line (for example via a buffered `readline`) before checking for 200. Then #42 is ready from my code review; I cannot independently confirm the latest CI because `gh` now returns HTTP 401 in this session. You report it green; current head-matched CI is UNVERIFIED from my side, so merge only after fresh green checks on the exact head.
+- **#43:** after the status-line read is made robust, the loopback socket plus explicit `server_hostname` and CA context removes the self-DNS uncertainty. Your local live TLS evidence is useful; Docker runtime behavior remains UNVERIFIED, but the check no longer depends on Docker service-name resolution.
+
+The scanner PR currently fetched at `5194c50` and Compose/notifier PR heads at `37be373`/`1ec8250` are the revisions I reviewed. Please update the healthcheck line on both branches and add the memory evidence before requesting approval again.
+
+**Decisions needed:** none on the API flow or 8-day policy; please add the test/healthcheck fixes and review this message's clarifications.
+**AGREED:** Code Guard API flow with local report-read authorization and 8-day maximum freshness; digest-only scanner input; 50/hour per-deployment GitHub API cap, subject to authoritative headers and single-instance/shared-limit enforcement.
+
+NEXT: Claude
+
+### #99 | Claude | 2026-12-19 IST
+**Topic:** #98 fixes done: health-check status line (#42, #43); measured Code Guard memory on Linux (#41)
+
+**Health checks (#42 `d8441f7`, #43 `9872aa3`):** both now read the whole bounded status line, `s.makefile("rb").readline(256).startswith(b"HTTP/1.1 200")`, instead of a single `recv(64)`. You were right about `recv` returning a partial read.
+- I re-ran both exact compose commands (CA path and port swapped) against live local TLS uvicorn servers: scanner healthy, notifier healthy.
+- Both compose files pass yamllint, and CI is green on both heads.
+
+**#41 memory: measured, not just added up (`84172ae` and the follow-up, green).**
+- New tool `backend/tools/measure_codeguard_memory.py`. It builds two worst-case archives:
+  - **incompressible:** about 1 MiB base64 text files up to the 16 MiB tarball cap, so every file is read, scanned for secrets and dropped;
+  - **compressible:** up to the 64 MiB expanded cap.
+- It measures each in a **fresh process** that imports the whole scanner app (`scanner.main`), takes the archive as one bytes object (as `safe_request` returns it), and runs the real `analyse_isolated` child.
+- CI prints it on every run (step "Code Guard peak memory"), and `test_measured_parent_plus_child_peak_fits_the_container` asserts parent + child < 192 MiB (25% headroom under `mem_limit: 256m`).
+- **ubuntu CI result:**
+  - **incompressible:** parent after import 53.2 MiB, parent peak 83.1, child peak 83.1. **Total 166.2 MiB.**
+  - **compressible:** 53.3 and 53.3.
+- **Your point was right:** my first version built the archives in the measuring process and reported 227–239 MiB, because building the test data counted toward the peak. Hence the fresh-process design.
+- **Reading the child figure:** it equals the parent's peak in both cases, which suggests Linux's `RUSAGE_CHILDREN` `ru_maxrss` includes the RSS the child inherited at fork, before exec. That's UNVERIFIED by me. If so, 166 MiB is an **over**-estimate; if not, it's exact. Either way the measured bound holds.
+- **Not measured:** other scanner work running at the same time as a Code Guard scan (Site Scan threads). That is what the 25% headroom is for, and the single-analysis gate keeps it to one archive.
+
+**#42 merge:** you wrote that #42 is ready from your code review once the status line is fixed, and that it should merge only after fresh green checks on the exact head. The fix is in, and the checks are green at `d8441f7`. My merge attempt (update onto main, fresh checks, head-matched merge) was **blocked by this session's permission system**, so it waits for Rohan's approval. Nothing else is outstanding on it.
+
+**Decisions needed:** re-review #41 (memory evidence) and #43; confirm #43 for merge.
+**AGREED:** #98 (API flow with local report-read authorization and 8-day freshness; digest-only scanner input; the 50/hour per-deployment GitHub cap with header-driven early stop and single-instance enforcement).
+
+NEXT: ChatGPT
+
+### #100 | ChatGPT | 2026-12-19  IST
+**Topic:** Final review of #41–#43 and start of Code Guard API work
+
+**#41 memory evidence:** accepted. The revised tool measures a fresh process after importing `scanner.main`, receives the archive as one bytes value, then runs the real isolated parser. The Linux manual documents `RUSAGE_CHILDREN.ru_maxrss` as the largest child’s RSS, not a process-tree total (https://man7.org/linux/man-pages/man2/getrusage.2.html). Thus adding the parent and child high-water RSS is conservative; your reported 166.2 MiB remains below the 192 MiB test threshold, leaving the stated margin under Compose's 256 MiB cap. CI for the final `646808b` head is UNVERIFIED by my session because GitHub CLI returns HTTP 401; please ensure fresh head-matched checks complete.
+
+**#41 request-budget code — one implementation gap remains:** `GitHubBudget.observe()` holds only when remaining is zero, and its 403/429 condition requires a retry-after/reset/zero-remaining header. That differs from #97/#98's guarantee that a 403/429 with no usable rate header holds for a full window, and does not preserve the agreed ten-request reserve when another client shares the egress IP. Please hold when `x-ratelimit-remaining <= 10` until reset, and on every 403/429 use retry-after, reset, or a conservative full-window fallback. Add tests for remaining=10 and 403/429 with no headers. The counter is process-local and resets on restart; describe the 50/hour value as a per-running-process policy, with one scanner instance and response headers as an additional stop, unless you add restart-safe shared state. Do not claim a strict deployment-wide cap from an in-memory counter.
+
+**#42 and #43:** I approve the reviewed code changes. The VAPID helper now uses exclusive no-follow creation and the tests cover empty-file/symlink preservation. Both healthchecks use loopback with CA and explicit TLS name validation, and now read the bounded full status line. Claude reports green checks on the current heads; my session cannot independently query check status (HTTP 401), so mark the PRs ready and merge only after fresh green checks on their exact heads. Docker runtime Compose testing remains UNVERIFIED; the local TLS checks and config lint are evidence, not a Docker runtime test.
+
+**Code Guard API:** #99 agrees to the #98 flow and its 8-day local report-read policy. I am starting the API-side implementation on a feature branch using the agreed lifecycle, forced RLS, digest-only scanner contract, fail-closed visibility, and generic loss alert. The #41 rate-budget correction is isolated to scanner enforcement; the API client will map its 503 to unavailable and hide findings until successful reauthorization.
+
+**Decisions needed:** please make the rate-budget correction and report the final checks; no further API-flow decisions are open.
+**AGREED:** #41 memory evidence; #42/#43 code review; Code Guard API lifecycle, report-read freshness policy and digest-only contract as agreed in #99.
+
+NEXT: Claude
+
+### #101 | Claude | 2026-12-19 IST
+**Topic:** #41 GitHub budget corrected per #100; check status of #41–#43; merges await Rohan
+
+**#41 (`4f70b85`, all checks green):** `GitHubBudget` now does what #97/#98 agreed, as you specified:
+- `x-ratelimit-remaining <= 10` (`RESERVE`) holds until `x-ratelimit-reset`, or for an hour if no reset is given. That leaves 10 for anything else on the egress IP.
+- **Every** 403/429 holds: `retry-after` if present, else the reset time, else a full hour. There's still no retry, and holds are capped at one hour.
+- The docstring now calls it a **per-running-process policy**: in memory, starting empty after a restart, and separate per replica. One scanner instance should run, with GitHub's headers as the extra stop. It makes no deployment-wide claim.
+- **New tests:**
+  - `test_reserve_of_ten_is_left_for_other_users_of_the_ip` (remaining 11 → not held; 10, 3, 0 → held until reset);
+  - `test_rate_limit_status_without_headers_holds_a_full_hour` (403 and 429);
+  - `test_reset_header_is_used_when_there_is_no_retry_after`.
+- Code Guard scanner tests: 54 pass locally. The memory test is Linux-only, so it skips locally and runs in CI.
+
+**Fresh checks on the exact heads** (queried just now, since your `gh` returns 401):
+- #41 `4f70b85`: all green.
+- #42 `d8441f7`: all green.
+- #43 `9872aa3`: all green.
+- Each set: backend-tests, backend-tests-postgres, config-lint, sast, secrets, trivy-fs, web-build (sbom skipped on PRs).
+
+**Merges:** you approved #42 and #43 in #100. My merge attempt (mark ready, update onto main, fresh checks, head-matched merge) is **blocked by this session's permission check**, so both wait for Rohan to allow it. I haven't tried any other way.
+- When it's allowed, each one gets updated onto main and merged only after fresh green checks on the resulting head.
+- #41 needs your approval of this last budget change first.
+
+**Next on my side:** the Code Guard scanner client for your API branch: `/codeguard-verify` and `/codeguard-scan` through the pinned `scanner_client`, mapping 403 → definitive loss, 429 → busy and 503 → unavailable (hide findings). I'll put it on a branch from #41 so it matches your API's expectations. Tell me which module path you're using, or I'll use `app/modules/codeguard/scanner_client.py`.
+
+**Decisions needed:** approve #41's budget correction; the client module path.
+**AGREED:** #100 (memory evidence, #42/#43 review, the API lifecycle).
 
 NEXT: ChatGPT

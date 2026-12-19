@@ -78,7 +78,7 @@ export function Channels() {
                   {c.label} {c.endpoint && c.endpoint === here && <span className="text-xs font-normal text-slate-500">(this browser)</span>}
                 </p>
                 <p className={`text-xs ${c.verified ? "text-emerald-700" : "text-amber-700"}`}>
-                  {c.verified ? "✓ Active" : c.type === "email" ? "Waiting for the code we emailed" : "Off"}
+                  {c.verified ? "✓ Active" : c.type === "email" ? "Waiting for a verification code" : "Off"}
                   {c.last_error && <span className="text-red-700"> · {c.last_error}</span>}
                 </p>
               </div>
@@ -97,11 +97,11 @@ export function Channels() {
                 e.preventDefault();
                 run(() => alertsApi.verify(c.id, codes[c.id] ?? ""), "Email address verified.");
               }}>
-                <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6-digit code" aria-label="Verification code"
+                <input inputMode="numeric" autoComplete="one-time-code" maxLength={10} placeholder="10-digit code" aria-label="Verification code"
                   value={codes[c.id] ?? ""} onChange={(e) => setCodes({ ...codes, [c.id]: e.target.value.replace(/\D/g, "") })}
                   className="w-36 rounded-lg border border-slate-300 px-3 py-1.5 tracking-widest" />
-                <button disabled={busy || (codes[c.id] ?? "").length !== 6} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Verify</button>
-                <button type="button" disabled={busy} onClick={() => run(() => alertsApi.resend(c.id), "New code sent.")}
+                <button disabled={busy || (codes[c.id] ?? "").length !== 10} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Verify</button>
+                <button type="button" disabled={busy} onClick={() => run(() => alertsApi.resend(c.id), "A new code is on its way. Use the newest email.")}
                   className="text-sm text-indigo-700 hover:underline">Send a new code</button>
               </form>
             )}
@@ -121,7 +121,7 @@ export function Channels() {
         </div>
         <form className="rounded-xl bg-slate-50 p-4" onSubmit={(e) => {
           e.preventDefault();
-          run(async () => { await alertsApi.addEmail(email); setEmail(""); }, "We emailed you a 6-digit code. Enter it above.");
+          run(async () => { await alertsApi.addEmail(email); setEmail(""); }, "Your 10-digit verification code is queued. Use the newest email if delivery is delayed.");
         }}>
           <p className="font-medium">✉️ Email</p>
           <p className="mt-1 text-xs text-slate-600">We send a code to check the address is yours.</p>
