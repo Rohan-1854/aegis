@@ -339,12 +339,15 @@ def _email_issue_loop(stop: threading.Event) -> None:
     pending: dict[str, PendingEmailCode] = {}
     # The agreed worker topology is one active issue dispatcher. On restart, none of the codes
     # retained in the prior process memory can be retried, so revoke every in-flight hash first.
-    with SessionLocal() as db:
-        _reap_email_code_requests(db, force_inflight=True)
+    recovered = False
     while not stop.is_set():
         try:
             with SessionLocal() as db:
-                dispatch_email_issues(db, pending)
+                if not recovered:
+                    _reap_email_code_requests(db, force_inflight=True)
+                    recovered = True
+                else:
+                    dispatch_email_issues(db, pending)
         except Exception as exc:
             log.warning("email issue dispatcher failed: %s", type(exc).__name__)
         stop.wait(2)
