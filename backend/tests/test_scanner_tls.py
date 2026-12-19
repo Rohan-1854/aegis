@@ -130,3 +130,60 @@ def test_every_scanner_caller_fails_closed(client, monkeypatch):
     from tests.test_vault_family import person
     person(client, "alice")
     assert client.get("/api/vault/breach/ABCDE").status_code == 503
+
+
+@pytest.fixture
+def real_scanner(tmp_path):
+    """The actual scanner app behind uvicorn's TLS listener, the same --ssl-keyfile/--ssl-certfile
+    options infra/docker-compose.yml uses. Loopback only."""
+    import socket
+    import time
+
+    import uvicorn
+
+    from scanner import main as scanner_main
+
+    def start(names):
+        ca, key, cert = make(names)
+        for n, d in (("ca.pem", ca), ("server.key", key), ("server.crt", cert)):
+            (tmp_path / n).write_bytes(d)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            scanner_main.app, host="127.0.0.1", port=port, log_level="warning",
+            ssl_keyfile=str(tmp_path / "server.key"), ssl_certfile=str(tmp_path / "server.crt")))
+        threading.Thread(target=server.run, daemon=True).start()
+        for _ in range(100):
+            if server.started:
+                break
+            time.sleep(0.05)
+        assert server.started
+        servers.append(server)
+        return port, str(tmp_path / "ca.pem")
+
+    servers = []
+    yield start
+    for s in servers:
+        s.should_exit = True
+    sc._context.cache_clear()
+
+
+def test_real_scanner_over_tls(real_scanner, monkeypatch):
+    port, ca = real_scanner(["localhost"])
+    _configure(monkeypatch, f"https://localhost:{port}", ca, env="production")
+    with sc.scanner_client(5) as c:
+        assert c.get("/health").status_code == 200
+        # The token reaches the real app: a valid token gets past _auth to request validation.
+        assert c.post("/pwned-range", json={"prefix": "x"}).status_code == 422
+
+
+def test_real_scanner_with_wrong_ca_or_name_is_refused(real_scanner, monkeypatch, tmp_path):
+    port, _ = real_scanner(["scanner"])  # the Compose name, not "localhost"
+    other = tmp_path / "other.pem"
+    other.write_bytes(make(["localhost"])[0])
+    for ca in (str(other), str(tmp_path / "ca.pem")):  # wrong CA; right CA but wrong name
+        _configure(monkeypatch, f"https://localhost:{port}", ca, env="production")
+        sc._context.cache_clear()
+        with sc.scanner_client(5) as c, pytest.raises(httpx.ConnectError):
+            c.get("/health")

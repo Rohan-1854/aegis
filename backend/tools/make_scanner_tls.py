@@ -8,6 +8,7 @@ and is discarded, so a leaked file can't mint another trusted scanner. To rotate
 restart the three services. Refuses to overwrite existing files. Not shipped in the image.
 """
 import datetime
+import os
 import sys
 from pathlib import Path
 
@@ -63,8 +64,13 @@ def main(directory: str) -> None:
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     ca, key, cert = make(["scanner"])
     for name, data in (("scanner-ca.pem", ca), ("scanner.crt", cert), ("scanner.key", key)):
-        with (out / name).open("xb") as f:  # never overwrite
+        path = out / name
+        with path.open("xb") as f:  # never overwrite
             f.write(data)
+        # Bind mounts keep host permissions and the containers run as uid 10001, so each file
+        # must be readable; the directory itself stays private to the operator (0700).
+        if os.name == "posix":
+            path.chmod(0o444)
 
 
 if __name__ == "__main__":
