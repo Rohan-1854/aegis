@@ -13,6 +13,9 @@ import http.client
 import ipaddress
 import socket
 import ssl
+import threading
+import time
+from collections import deque
 
 import certifi
 from dataclasses import dataclass, field
@@ -36,6 +39,83 @@ class BlockedRequest(Exception):
     """The request was refused for safety reasons."""
 
 
+class BudgetExceeded(BlockedRequest):
+    """A connection budget is spent. Callers must not treat this as "nothing there":
+    the scan fails as a whole (scanner/sitescan.py) and the API treats it as unavailable."""
+
+
+# The DoH resolver we chose ourselves. Only our own lookups (doh(), first hop, this host) draw
+# on the resolver allowance; the same host reached as a user target or redirect is an
+# ordinary destination with ordinary limits (review chat.md #36).
+RESOLVER_HOSTS = frozenset({"cloudflare-dns.com"})
+
+
+class ConnectionBudget:
+    """Sliding-window budget on outbound connection attempts, charged before DNS or connecting.
+
+    Three caps, all checked on every attempt:
+    - overall ceiling on every connection, resolver lookups included;
+    - destinations: per host (covers redirect targets and probes, whoever asked for them)
+      and in total;
+    - resolver: a separate bounded allowance for our own DoH lookups.
+    Memory is bounded: at most `max_hosts` tracked hosts; when full, only hosts whose
+    window has fully expired are dropped, never live budgets, and a new host is refused if
+    none can be dropped (fail closed). In-memory because the scanner runs as one process;
+    several replicas need a shared, isolated coordinator first (chat.md #32). Starting
+    values are policy, to be checked against local measurements before release.
+    """
+
+    def __init__(self, per_host: int = 60, targets_limit: int = 600, resolver_limit: int = 1200,
+                 overall_limit: int = 1800, window: float = 60.0, max_hosts: int = 10_000, clock=time.monotonic):
+        self.per_host, self.targets_limit, self.resolver_limit = per_host, targets_limit, resolver_limit
+        self.overall_limit, self.window, self.max_hosts, self.clock = overall_limit, window, max_hosts, clock
+        self._hosts: dict[str, deque[float]] = {}
+        self._all: deque[float] = deque()
+        self._targets: deque[float] = deque()
+        self._resolver: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def _prune(self, q: deque[float], now: float) -> None:
+        while q and q[0] <= now - self.window:
+            q.popleft()
+
+    def take(self, host: str, *, resolver: bool = False) -> None:
+        host = host.lower().rstrip(".")
+        if resolver and host not in RESOLVER_HOSTS:
+            raise BlockedRequest("resolver allowance is only for the configured DoH resolver")
+        with self._lock:
+            now = self.clock()
+            for q in (self._all, self._targets, self._resolver):
+                self._prune(q, now)
+            if len(self._all) >= self.overall_limit:
+                raise BudgetExceeded("overall connection budget spent")
+            if resolver:
+                if len(self._resolver) >= self.resolver_limit:
+                    raise BudgetExceeded("resolver allowance spent")
+                self._resolver.append(now)
+                self._all.append(now)
+                return
+            if len(self._targets) >= self.targets_limit:
+                raise BudgetExceeded("destination budget spent")
+            q = self._hosts.get(host)
+            if q is None:
+                if len(self._hosts) >= self.max_hosts:
+                    for h in [h for h, hq in self._hosts.items() if not hq or hq[-1] <= now - self.window]:
+                        del self._hosts[h]
+                    if len(self._hosts) >= self.max_hosts:
+                        raise BudgetExceeded("too many destinations in this window")
+                q = self._hosts[host] = deque()
+            self._prune(q, now)
+            if len(q) >= self.per_host:
+                raise BudgetExceeded("per-host connection budget spent")
+            q.append(now)
+            self._targets.append(now)
+            self._all.append(now)
+
+
+BUDGET = ConnectionBudget()
+
+
 def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
@@ -44,8 +124,12 @@ def is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
     return not any(ip in net for net in _EXTRA_BLOCKED if net.version == ip.version)
 
 
-def resolve_public(host: str, port: int) -> str:
-    """Resolve host and return one IP, refusing if ANY answer is non-public."""
+def resolve_public(host: str, port: int, *, resolver: bool = False) -> str:
+    """Resolve host and return one IP, refusing if ANY answer is non-public.
+
+    Every outbound connection resolves through here first, so this is where an attempt is
+    charged to the connection budget (before DNS, before connecting)."""
+    BUDGET.take(host, resolver=resolver)
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as e:
@@ -137,13 +221,19 @@ def safe_request(
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
     truncate: bool = False,
+    resolver: bool = False,
+    cancelled=lambda: False,
 ) -> FetchResult:
-    """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect."""
+    """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect.
+    `cancelled()` is checked before every hop's lookup and connection (cooperative: an open
+    connection is not interrupted, but no new one starts once it returns True)."""
     result = FetchResult()
     current = url
-    for _ in range(max_redirects + 1):
+    for hop in range(max_redirects + 1):
+        if cancelled():
+            raise BlockedRequest("cancelled")
         scheme, host, port, path = validate_url(current)
-        ip = resolve_public(host, port)
+        ip = resolve_public(host, port, resolver=resolver and hop == 0)  # redirects are ordinary targets
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = cls(host, ip, port, timeout)
         try:

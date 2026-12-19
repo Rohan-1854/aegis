@@ -161,18 +161,37 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     return n
 
 
-def _text(n: Notification) -> str:
-    return f"{'⚠️ ' if n.severity == 'high' else ''}{n.title}\n\n{n.body}\n\nOpen Aegis: {senders.full_link(n.link)}"
+# Only reviewed constants may leave the app, including for previously queued rows.
+# Audit rules already contain fixed copy and routes. Other notifications can carry
+# user or scanner data, so they need separate external copy.
+EXTERNAL = {kind: (r.title, r.body, r.link) for kind, r in RULES.items()}
+EXTERNAL.update({
+    "test": ("Test alert", "This is a test from Aegis.", "/alerts"),
+    "auth.new_device": ("New sign-in", "Review your recent sign-ins and sign out unfamiliar devices.", "/dashboard"),
+    "vault.emergency_released": ("Emergency access released", "Review emergency access now.", "/dashboard"),
+    "vault.emergency_available": ("Emergency access is ready", "Open Aegis to review access.", "/vault"),
+    "vault.breached": ("Password breach alert", "Review the affected password in your Vault.", "/vault"),
+    "site.exposed": ("Website exposure detected", "Review the urgent finding in Site Scan.", "/sites"),
+    "site.new_problem": ("New website security issue", "Review the finding in Site Scan.", "/sites"),
+    "site.grade_drop": ("Website grade dropped", "Review the latest report in Site Scan.", "/sites"),
+    "site.unverified": ("Website verification lost", "Verify ownership again in Site Scan.", "/sites"),
+})
+_GENERIC = ("Security alert", "Open Aegis to review this alert.", "/alerts")
 
 
 def send(ch: AlertChannel, n: Notification) -> None:
+    title, body, link = EXTERNAL.get(n.kind, _GENERIC)
+    urgent = n.severity == "high"
+    if ch.type == "push":
+        tag = n.kind if n.kind in EXTERNAL else "security"
+        senders.send_push(ch.target, {"title": title, "body": body, "url": link, "tag": tag}, urgent=urgent)
+        return
+
+    text = f"{'⚠️ ' if urgent else ''}{title}\n\n{body}\n\nOpen Aegis: {senders.full_link(link)}"
     if ch.type == "email":
-        senders.send_email(ch.target["email"], f"Aegis: {n.title}", _text(n))
+        senders.send_email(ch.target["email"], f"Aegis: {title}", text)
     elif ch.type == "telegram":
-        senders.send_telegram(int(ch.target["chat_id"]), _text(n))
-    elif ch.type == "push":
-        senders.send_push(ch.target, {"title": n.title, "body": n.body[:240], "url": n.link, "tag": n.kind},
-                          urgent=n.severity == "high")
+        senders.send_telegram(int(ch.target["chat_id"]), text)
     else:
         raise senders.GoneError("unknown channel type")
 

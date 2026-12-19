@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import re
 import ssl
-from concurrent.futures import ThreadPoolExecutor
+import logging
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -20,7 +22,7 @@ from urllib.parse import quote
 
 from app.modules.sitescan.hosts import normalize_host  # pure function, shared with the API
 from scanner import intel
-from scanner.netguard import BlockedRequest, FetchResult, TLSInfo, legacy_tls_accepted, safe_request, tls_probe
+from scanner.netguard import BlockedRequest, BudgetExceeded, FetchResult, TLSInfo, legacy_tls_accepted, safe_request, tls_probe
 
 WEIGHT = {"high": 10, "medium": 5, "low": 2}
 CATEGORIES = {
@@ -44,9 +46,37 @@ class Check:
 
 
 # ------------------------------------------------------------------ DNS over HTTPS
+def txt_strings(v: str) -> str:
+    """Join the quoted strings of a TXT record ('"a" "b"' -> 'ab'), keeping escapes as written.
+
+    One linear pass. It replaces re.findall(r'"((?:[^"\\]|\\.)*)"', v), which is quadratic when
+    a quote is never closed: 9.4 s on a 32 KB value (found by tests/test_redos.py). Same output as
+    that regex on every newline-free string up to 8 characters over the characters that matter
+    (tests/test_redos.py::test_txt_strings_matches_old_regex); DNS presentation format has no raw newlines.
+    """
+    out: list[str] = []
+    cur: list[str] = []
+    inside, i, n = False, 0, len(v)
+    while i < n:
+        ch = v[i]
+        if not inside:
+            if ch == '"':
+                inside, cur = True, []
+        elif ch == "\\" and i + 1 < n:
+            cur.append(v[i:i + 2])
+            i += 1
+        elif ch == '"':
+            out.append("".join(cur))
+            inside = False
+        else:
+            cur.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
     r = fetch(f"https://cloudflare-dns.com/dns-query?name={quote(name)}&type={rtype}",
-              headers={"Accept": "application/dns-json"}, max_redirects=0, max_body=64_000)
+              headers={"Accept": "application/dns-json"}, max_redirects=0, max_body=64_000, resolver=True)
     if r.status != 200:
         raise BlockedRequest(f"dns http_{r.status}")
     data = json.loads(r.body or b"{}")
@@ -56,7 +86,7 @@ def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
         if a.get("type") == want:
             v = str(a.get("data", ""))
             if rtype == "TXT":  # "part1" "part2" -> part1part2
-                v = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', v)) or v.strip('"')
+                v = txt_strings(v) or v.strip('"')
             out.append(v)
     return out
 
@@ -273,6 +303,8 @@ def exposure_checks(host: str, fetch=safe_request) -> list[Check]:
     for path, what, looks_real in PROBES:
         try:
             r = fetch(f"https://{host}{path}", max_redirects=0, max_body=32_768, timeout=5.0)
+        except BudgetExceeded:
+            raise  # never read a spent budget as "nothing there"
         except BlockedRequest:
             continue
         if r.status == 200 and looks_real(r.body or b""):
@@ -289,6 +321,8 @@ def security_txt_check(host: str, fetch=safe_request) -> Check:
     try:
         r = fetch(f"https://{host}/.well-known/security.txt", max_redirects=2, max_body=32_768)
         ok = r.status == 200 and b"contact:" in (r.body or b"").lower()
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except BlockedRequest:
         ok = False
     if ok:
@@ -315,6 +349,11 @@ def score(checks: list[Check]) -> tuple[int, str]:
 
 
 _pool = ThreadPoolExecutor(max_workers=8)
+# How long an abandoned scan waits for its in-flight steps. Python cannot cancel a running thread, so a
+# step still inside one connection when this expires is left to its own socket timeouts; the stop flag
+# still refuses it any further connection.
+ABORT_WAIT = 30.0
+log = logging.getLogger(__name__)
 
 
 def run(host: str, deep: bool, now: datetime | None = None) -> dict:
@@ -322,49 +361,83 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     domain = intel.registrable(f"https://{host}/") or host
     cache: dict[tuple[str, str], list[str]] = {}
+    # Cancellation is cooperative, at check points: once the scan is abandoned (budget spent, site
+    # unreachable, timeout) steps not yet started never start, and every check point (each fetch
+    # redirect hop, DNS query, TLS probe) refuses a new connection. A connection already open is not
+    # interrupted; run() waits up to ABORT_WAIT for those, then returns (see ABORT_WAIT).
+    stop = threading.Event()
+
+    def fetch(*a, **k):  # checked again before every redirect hop, not only on entry
+        if stop.is_set():
+            raise BlockedRequest("scan abandoned")
+        return safe_request(*a, cancelled=stop.is_set, **k)
 
     def dns(name: str, rtype: str) -> list[str]:
+        if stop.is_set():
+            raise BlockedRequest("scan abandoned")
         key = (name, rtype)
         if key not in cache:
             try:
                 cache[key] = doh(name, rtype)
+            except BudgetExceeded:
+                raise  # never read a spent budget as "nothing there"
             except (BlockedRequest, ValueError, OSError):
                 cache[key] = []
         return cache[key]
 
     def safe(fn, *a, **k):
+        if stop.is_set():
+            return None
         try:
             return fn(*a, **k)
+        except BudgetExceeded:
+            raise  # never read a spent budget as "nothing there"
         except (BlockedRequest, OSError, ValueError):
             return None
 
-    f_tls = _pool.submit(safe, tls_probe, host)
-    f_legacy = _pool.submit(safe, legacy_tls_accepted, host) if deep else None  # owners only, see https_checks
-    f_http = _pool.submit(safe, safe_request, f"http://{host}/", max_redirects=5, max_body=64_000, truncate=True)
-    f_https = _pool.submit(safe, safe_request, f"https://{host}/", max_redirects=5, max_body=64_000, truncate=True)
-    f_email = _pool.submit(email_checks, domain, dns)
-    f_dns = _pool.submit(dns_checks, domain, dns)
-    f_sectxt = _pool.submit(security_txt_check, host)
-    f_exp = _pool.submit(exposure_checks, host) if deep else None
+    futures = []
 
-    tls = f_tls.result(timeout=20)
-    https_res = f_https.result(timeout=20)
-    transient = tls is None or (not tls.ok and not tls.error_is_certificate)
-    if transient:  # a network blip must not be reported as "HTTPS is broken"
-        tls = safe(tls_probe, host) or tls
-        if (tls is None or not tls.ok) and https_res is not None and https_res.status:
-            # The page itself loaded over verified HTTPS, so the certificate is fine.
-            tls = TLSInfo(ok=True, version=tls.version if tls else None, issuer=None)
-    if tls is None:
-        raise ValueError("We couldn't reach that website. Check the address.")
-    legacy = f_legacy.result(timeout=20) if f_legacy else None
-    checks = https_checks(host, tls, f_http.result(timeout=20), legacy, now, deep=deep)
-    if https_res is not None and https_res.status and https_res.headers:
-        checks += header_checks(https_res)
-    checks += f_email.result(timeout=30) + f_dns.result(timeout=20)
-    checks.append(f_sectxt.result(timeout=20))
-    if f_exp:
-        checks += f_exp.result(timeout=60)
+    def submit(fn, *a, **k):
+        f = _pool.submit(fn, *a, **k)
+        futures.append(f)
+        return f
+
+    try:
+        f_tls = submit(safe, tls_probe, host)
+        f_legacy = submit(safe, legacy_tls_accepted, host) if deep else None  # owners only, see https_checks
+        f_http = submit(safe, fetch, f"http://{host}/", max_redirects=5, max_body=64_000, truncate=True)
+        f_https = submit(safe, fetch, f"https://{host}/", max_redirects=5, max_body=64_000, truncate=True)
+        f_email = submit(email_checks, domain, dns)
+        f_dns = submit(dns_checks, domain, dns)
+        f_sectxt = submit(security_txt_check, host, fetch=fetch)
+        f_exp = submit(exposure_checks, host, fetch=fetch) if deep else None
+
+        tls = f_tls.result(timeout=20)
+        https_res = f_https.result(timeout=20)
+        transient = tls is None or (not tls.ok and not tls.error_is_certificate)
+        if transient:  # a network blip must not be reported as "HTTPS is broken"
+            tls = safe(tls_probe, host) or tls
+            if (tls is None or not tls.ok) and https_res is not None and https_res.status:
+                # The page itself loaded over verified HTTPS, so the certificate is fine.
+                tls = TLSInfo(ok=True, version=tls.version if tls else None, issuer=None)
+        if tls is None:
+            raise ValueError("We couldn't reach that website. Check the address.")
+        legacy = f_legacy.result(timeout=20) if f_legacy else None
+        checks = https_checks(host, tls, f_http.result(timeout=20), legacy, now, deep=deep)
+        if https_res is not None and https_res.status and https_res.headers:
+            checks += header_checks(https_res)
+        checks += f_email.result(timeout=30) + f_dns.result(timeout=20)
+        checks.append(f_sectxt.result(timeout=20))
+        if f_exp:
+            checks += f_exp.result(timeout=60)
+    except BaseException:
+        stop.set()
+        for f in futures:
+            f.cancel()  # not started yet: never starts
+        _, unfinished = wait(futures, timeout=ABORT_WAIT)
+        if unfinished:  # still inside one connection; ends on its socket timeout, can't connect again
+            log.warning("abandoned scan left %d step(s) in flight after %.0fs", len(unfinished), ABORT_WAIT)
+        raise
 
     s, grade = score(checks)
     return {
@@ -381,12 +454,16 @@ def verify(host: str, token: str, fetch=safe_request, dns_lookup=doh) -> str | N
     try:
         if want in dns_lookup(f"_aegis-verify.{host}", "TXT"):
             return "dns"
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except (BlockedRequest, ValueError, OSError):
         pass
     try:
         r = fetch(f"https://{host}/.well-known/aegis-verify.txt", max_redirects=0, max_body=4096)
         if r.status == 200 and want in (r.body or b"").decode("utf-8", "replace"):
             return "file"
+    except BudgetExceeded:
+        raise  # never read a spent budget as "nothing there"
     except BlockedRequest:
         pass
     return None

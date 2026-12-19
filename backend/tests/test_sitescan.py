@@ -288,9 +288,9 @@ def _offline_run(monkeypatch, deep):
     monkeypatch.setattr(sitescan, "legacy_tls_accepted", lambda host: legacy_calls.append(host) or True)
     monkeypatch.setattr(sitescan, "safe_request", lambda url, **k: res(final="https://example.org/"))
     monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
-    monkeypatch.setattr(sitescan, "security_txt_check", lambda host: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
+    monkeypatch.setattr(sitescan, "security_txt_check", lambda host, **k: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
     monkeypatch.setattr(sitescan, "exposure_checks",  # real one always reports at least "exposed"
-                        lambda host: [sitescan.Check("exposed", "exposure", "pass", "high", "None exposed", "x")])
+                        lambda host, **k: [sitescan.Check("exposed", "exposure", "pass", "high", "None exposed", "x")])
     return sitescan.run("example.org", deep, NOW), legacy_calls
 
 
@@ -427,8 +427,9 @@ def _verified_site(client, monkeypatch, verify_reply):
 def test_scanner_trouble_is_passive_but_keeps_verification(client, monkeypatch, reply):
     sid, calls = _verified_site(client, monkeypatch, reply)
     for _ in range(3):
-        client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
-        assert calls[-1][1]["deep"] is False  # fail closed for deep work
+        r = client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
+        assert r.status_code == 200, r.text  # say why, if this ever fails again
+        assert calls[-1][0] == "/site-scan" and calls[-1][1]["deep"] is False  # fail closed for deep work
     assert client.get("/api/sites").json()[0]["verified"] is True  # our outage isn't proof of lost ownership
 
 
