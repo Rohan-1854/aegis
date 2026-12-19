@@ -44,7 +44,8 @@ INSERT INTO users (id, username, display_name, webauthn_user_handle, created_at)
 INSERT INTO sessions (id, token_hash, user_id, created_at, last_seen_at, expires_at, revoked)
   VALUES ('$(python3 -c 'import uuid; print(uuid.uuid4())')', '$HASH', '$UID_', now(), now(), now() + interval '1 hour', false);
 SQL
-TOKDIR=$(mktemp -d); printf %s "$TOKEN" > "$TOKDIR/token"; chmod 444 "$TOKDIR/token"
+TOKDIR=$(mktemp -d); printf %s "$TOKEN" > "$TOKDIR/token"
+chmod 755 "$TOKDIR"; chmod 444 "$TOKDIR/token"   # read by the image's non-root user (uid 10001)
 
 IMG=$($DC images -q api | head -1)
 run_client() {  # $1 = address on the public network, then check.py arguments
