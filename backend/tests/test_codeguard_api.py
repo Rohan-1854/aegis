@@ -203,11 +203,12 @@ def test_fifth_partial_report_prunes_old_complete_and_returns_success(client, mo
     for _ in range(5):
         # The fifth partial result prunes the earlier complete report at the storage cap.
         assert scan_with(client, monkeypatch, rid, result=PARTIAL).status_code == 200
-    # There is no complete baseline now; the repeated finding is subject to the 24-hour alert dedupe.
-    assert scan_with(client, monkeypatch, rid).status_code == 200
     with SessionLocal() as db:
         reports = db.query(CodeGuardReport).filter_by(integration_id=rid).all()
         assert len(reports) == 5 and all(not report.complete for report in reports)
+    # There is no complete baseline now; the repeated finding is subject to the 24-hour alert dedupe.
+    assert scan_with(client, monkeypatch, rid).status_code == 200
+    with SessionLocal() as db:
         alerts = db.query(Notification).filter(Notification.user_id == uid,
                                                Notification.kind == "codeguard.new_finding").all()
         assert len(alerts) == 1
