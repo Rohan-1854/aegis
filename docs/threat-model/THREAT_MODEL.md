@@ -71,7 +71,7 @@ flowchart LR
 | Info disclosure | Pasted messages leak | Not stored, not logged; only verdict and score logged for signed-in users (done) |
 | Info disclosure | Cross-tenant reads | Every query scoped by user_id; Postgres RLS policies (SQL ready, apply with migrations) |
 | DoS | Scan or auth flooding | Per-IP rate limits (in-memory now → Redis), 100 KB input cap (done) |
-| DoS | ReDoS in scam rules | Bounded regexes, input cap; TODO: fuzz the engine |
+| DoS | ReDoS in scam rules | Bounded regexes, 100 KB input cap; ReDoS regression harness (`backend/tests/test_redos.py`) runs every engine path on pumped synthetic inputs at the cap in a child process with a parent-enforced deadline. It found and fixed a quadratic HTML tag-strip regex (8.0 s → linear) and a brands × labels loop (1.0 s → 0.2 s) (on branch `test/redos-harness`). Not yet covered: scanner-side regexes on remote responses, Code Guard (Topic 4) |
 | Elevation | SSRF via scanned URLs | API never fetches. Scanner worker: http/https on 80/443 only, no URL credentials, all resolved IPs must be public (incl. CGNAT, NAT64, IPv4-mapped), connection pinned to the vetted IP (anti DNS-rebinding), every redirect re-validated, size/time caps (done, tested incl. redirect to 169.254.169.254) |
 | Elevation | Compromised scanner reaches data | Separate process/container, no DB or secrets except its own token; compose networks: scanner can reach the internet but not db/redis, and data containers have no internet (done) |
 | Spoofing | Anyone calls the scanner | Shared token, constant-time compare, fails closed when unset (done, tested) |
