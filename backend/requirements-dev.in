@@ -1,0 +1,5 @@
+# Test-only dependencies; never installed in the runtime image. Regenerate with:
+#   uv pip compile --universal --python-version 3.13 --generate-hashes requirements-dev.in -o requirements-dev.txt
+-c requirements.txt
+pytest==9.2.0
+httpx2==2.18.1  # used by starlette.testclient (FastAPI TestClient)

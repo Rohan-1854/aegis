@@ -18,22 +18,50 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with: { python-version: "3.13" }
-      - run: pip install -r requirements.txt
+      - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest -q
       - name: Dependency audit (pip-audit)
-        run: pip install pip-audit && pip-audit -r requirements.txt
+        run: |
+          python -m venv "$RUNNER_TEMP/pip-audit"
+          "$RUNNER_TEMP/pip-audit/bin/pip" install --require-hashes -r ../.github/ci-tools/pip-audit.txt
+          "$RUNNER_TEMP/pip-audit/bin/pip-audit" --strict --require-hashes -r requirements.txt -r requirements-dev.txt
+
+  backend-tests-postgres:
+    # Same suite against real Postgres: SQLite can't exercise RLS, roles or grants. Prerequisite
+    # for the Alembic/RLS work (chat.md Topic 2 D). The database is a throwaway service container.
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325  # 17-alpine, 2026-12-18
+        env:
+          POSTGRES_DB: aegis_test
+          POSTGRES_USER: aegis_test
+          POSTGRES_PASSWORD: ci-throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aegis_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AEGIS_TEST_DATABASE_URL: postgresql+psycopg://aegis_test:ci-throwaway@localhost:5432/aegis_test
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: { python-version: "3.13" }
+      - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
 
   web-build:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/web } }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { persist-credentials: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: "24", cache: npm, cache-dependency-path: apps/web/package-lock.json }
       - run: npm ci --ignore-scripts
       - run: npm run lint
@@ -45,34 +73,61 @@ jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   sast:
     runs-on: ubuntu-latest
-    container: semgrep/semgrep
+    container: semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40  # latest as of 2026-12-18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { persist-credentials: false }
       - run: semgrep scan --config p/default --config p/python --config p/typescript --config p/secrets --error
 
   trivy-fs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with: { persist-credentials: false }
       - name: Trivy (deps, IaC, Dockerfiles)
-        uses: aquasecurity/trivy-action@0.28.0
+        # 0.35.0 is the release GHSA-69fq-xp46-6x23 names as safe; the old 0.x tags were deleted.
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # v0.35.0
         with:
+          version: v0.69.3  # Trivy binary named known-safe in the same advisory; pinned, never "latest"
           scan-type: fs
           scanners: vuln,misconfig,secret
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
 
-# TODO(hardening): pin every action to a full commit SHA (supply-chain safety);
-# add OWASP ZAP baseline against a docker-compose preview in Phase 0 follow-up.
+# Every action is pinned to a full commit SHA (tags can be moved or deleted; see
+# docs.github.com/en/actions/reference/security/secure-use). Dependabot proposes updates weekly.
+# TODO: OWASP ZAP baseline against a docker-compose preview.
+
+  sbom:
+    # CycloneDX SBOMs for the backend and the web app, kept as a build artifact on main.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: { python-version: "3.13" }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with: { node-version: "24" }
+      - name: Backend SBOM (cyclonedx-py)
+        run: |
+          python -m venv "$RUNNER_TEMP/cdx"
+          "$RUNNER_TEMP/cdx/bin/pip" install --require-hashes -r .github/ci-tools/cyclonedx.txt
+          "$RUNNER_TEMP/cdx/bin/cyclonedx-py" requirements backend/requirements.txt --of JSON -o sbom-backend.cdx.json
+      - name: Web SBOM (npm sbom)
+        working-directory: apps/web
+        run: npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > ../../sbom-web.cdx.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: sbom
+          path: sbom-*.cdx.json
