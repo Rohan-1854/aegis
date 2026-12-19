@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: setup-file checks (branch `ci/compose-yaml-lint`)
+- Every build now fails if a YAML setup file repeats a key (which silently drops the first copy) and checks
+  that the Docker Compose file is valid. yamllint is installed hash-checked, from releases at least 7 days old.
+
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
   have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.
