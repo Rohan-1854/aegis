@@ -145,11 +145,10 @@ def test_codeguard_rls_hides_and_protects_other_tenant_rows(runtime):
                           .values(full_name="attacker/claimed")).rowcount == 0
         assert db.execute(sa.delete(CodeGuardRepo).where(CodeGuardRepo.id == repos[1].id)).rowcount == 0
         with pytest.raises(sa.exc.ProgrammingError) as denied:
-            db.execute(sa.update(CodeGuardReport).where(CodeGuardReport.id == reports[1].id)
-                       .values(result={"tampered": True}))
+            with db.begin_nested():
+                db.execute(sa.update(CodeGuardReport).where(CodeGuardReport.id == reports[1].id)
+                           .values(result={"tampered": True}))
         assert denied.value.orig.sqlstate == "42501"
-        db.rollback()
-        bind_identity(db, a)
         assert db.execute(sa.delete(CodeGuardReport).where(CodeGuardReport.id == reports[1].id)).rowcount == 0
         db.commit()
 
