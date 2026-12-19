@@ -164,3 +164,52 @@ CREATE TRIGGER emergency_read_notice AFTER INSERT ON @schema@.audit_events
 REVOKE ALL ON FUNCTION @schema@.aegis_vault_notice() FROM PUBLIC;
 ALTER FUNCTION @schema@.aegis_vault_notice() OWNER TO aegis_gate;
 REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;
+
+-- Scheduled site monitoring. Proof may be cleared but never acquired by the worker.
+GRANT SELECT ON @schema@.sites TO aegis_worker;
+CREATE POLICY weekly_sites ON @schema@.sites FOR SELECT TO aegis_worker USING (true);
+GRANT SELECT, INSERT ON @schema@.site_scans TO aegis_worker;
+CREATE POLICY weekly_reports ON @schema@.site_scans FOR SELECT TO aegis_worker USING (true);
+CREATE POLICY weekly_insert ON @schema@.site_scans FOR INSERT TO aegis_worker
+    WITH CHECK (EXISTS (SELECT FROM @schema@.sites s WHERE s.id = site_id AND (NOT deep OR s.verified)));
+
+GRANT CREATE ON SCHEMA @schema@ TO aegis_gate;
+GRANT SELECT(id,verified,verify_failures), UPDATE(verified,verified_method,verify_failures)
+    ON @schema@.sites TO aegis_gate;
+CREATE POLICY gate_proof ON @schema@.sites TO aegis_gate USING (true);
+CREATE FUNCTION @schema@.aegis_proof_ok(sid text, method text) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    UPDATE @schema@.sites SET verify_failures = 0, verified_method = method
+    WHERE id = sid AND verified AND method IN ('dns','file') RETURNING true
+$$;
+CREATE FUNCTION @schema@.aegis_proof_failed(sid text) RETURNS integer
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    UPDATE @schema@.sites SET verify_failures = verify_failures + 1
+    WHERE id = sid AND verified RETURNING verify_failures
+$$;
+CREATE FUNCTION @schema@.aegis_unverify(sid text) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    UPDATE @schema@.sites SET verified = false, verified_method = NULL, verify_failures = 0
+    WHERE id = sid AND verified AND verify_failures >= 2 RETURNING true
+$$;
+REVOKE ALL ON FUNCTION @schema@.aegis_proof_ok(text,text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_proof_ok(text,text) TO aegis_worker;
+ALTER FUNCTION @schema@.aegis_proof_ok(text,text) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_proof_failed(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_proof_failed(text) TO aegis_worker;
+ALTER FUNCTION @schema@.aegis_proof_failed(text) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_unverify(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_unverify(text) TO aegis_worker;
+ALTER FUNCTION @schema@.aegis_unverify(text) OWNER TO aegis_gate;
+GRANT SELECT(id,site_id,created_at), DELETE ON @schema@.site_scans TO aegis_gate;
+CREATE POLICY gate_retention ON @schema@.site_scans TO aegis_gate USING (true);
+CREATE FUNCTION @schema@.aegis_prune_reports(sid text) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    DELETE FROM @schema@.site_scans WHERE site_id = sid AND id IN (
+        SELECT id FROM @schema@.site_scans WHERE site_id = sid
+        ORDER BY created_at DESC, id DESC OFFSET 20)
+$$;
+REVOKE ALL ON FUNCTION @schema@.aegis_prune_reports(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_prune_reports(text) TO aegis_worker;
+ALTER FUNCTION @schema@.aegis_prune_reports(text) OWNER TO aegis_gate;
+REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;

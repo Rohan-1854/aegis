@@ -177,7 +177,7 @@ def test_interactive_scan_over_budget_keeps_last_report(client, monkeypatch):
     assert client.get(f"/api/sites/{sid}/report").json()["id"] == first["id"]  # last completed report kept
 
 
-def test_scheduled_rescan_is_deferred_and_visible(client, monkeypatch):
+def test_scheduled_rescan_is_deferred_and_visible(client, monkeypatch, worker_login):
     from app.modules.alerts import worker
     from app.modules.sitescan.models import SiteScan
 
@@ -187,8 +187,9 @@ def test_scheduled_rescan_is_deferred_and_visible(client, monkeypatch):
     client.post(f"/api/sites/{sid}/scan", headers=ORIGIN)
     replies["/site-verify"] = replies["/site-scan"] = 429
     monkeypatch.setattr(worker, "RESCAN_EVERY", site_routes.timedelta(0))
-    with SessionLocal() as db:
+    with SessionLocal(bind=worker_login) as db:
         worker.rescan_sites(db)
+    with SessionLocal() as db:
         assert db.query(SiteScan).filter(SiteScan.site_id == sid).count() == 1  # nothing new stored
         assert db.query(AuditEvent).filter(AuditEvent.action == "site.scan_deferred",
                                            AuditEvent.user_id == uid).count() == 1
