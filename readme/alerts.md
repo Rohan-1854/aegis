@@ -13,7 +13,7 @@ you haven't read, and the **Alerts** page lists them.
 
 **Where alerts go:** always in the app, plus anywhere you add on the Alerts page:
 - **This browser or phone**: pop-up notifications. On iPhone, add Aegis to the Home Screen first.
-- **Email**: we send a 6-digit code to confirm the address.
+- **Email**: Aegis queues a 10-digit code to confirm the address. Enter the newest code; a delayed earlier email may arrive after you request another one.
 - **Telegram**: press Connect, then Start in the Aegis bot.
 
 For each one, choose "Urgent only", "Important and urgent" or "Everything". "Send a test alert"
