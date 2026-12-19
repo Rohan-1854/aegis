@@ -219,3 +219,41 @@ def test_change_of_owner_needs_a_new_proof():
 def test_verify_reports_owner_id_for_the_api_to_store():
     out = cg.verify("octo/demo", REPO_ID, TOKEN, fetch=FakeGitHub())
     assert out == {"verified": True, "sha": SHA, "full_name": "octo/demo", "owner_id": OWNER_ID}
+
+
+@pytest.mark.parametrize("status", [403, 429, 500, 503])
+def test_github_outage_is_try_later_never_no_proof(status):
+    def down(url, method="GET", **kw):
+        return FetchResult(status=status)
+    with pytest.raises(cg.BlockedRequest):  # scanner endpoint maps this to 503 "unavailable"
+        cg.verify("octo/demo", REPO_ID, TOKEN, fetch=down)
+
+
+def test_commit_lookup_outage_is_try_later_and_reads_no_proof():
+    gh = FakeGitHub()
+    real = gh.__call__
+
+    def flaky(url, method="GET", **kw):
+        if "/commits/" in url:
+            gh.calls.append((url, kw))
+            return FetchResult(status=502)
+        return real(url, method, **kw)
+    with pytest.raises(cg.BlockedRequest):
+        cg.run("octo/demo", REPO_ID, OWNER_ID, TOKEN, fetch=flaky, analyse=inline)
+    assert not any("/contents/" in u or "/tarball/" in u for u in gh.urls())
+
+
+def test_scanner_endpoint_maps_outage_to_503(monkeypatch):
+    from fastapi.testclient import TestClient
+    from scanner import main
+
+    def outage(*a, **k):
+        raise cg.BlockedRequest("github http_503")
+    monkeypatch.setattr(main.codeguard, "verify", outage)
+    monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
+    r = TestClient(main.app).post("/codeguard-verify", headers={"X-Scanner-Token": "test-scanner-token"},
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "token": TOKEN})
+    assert r.status_code == 503
+    r = TestClient(main.app).post("/codeguard-verify", headers={"X-Scanner-Token": "test-scanner-token"},
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "token": TOKEN, "extra": 1})
+    assert r.status_code == 422  # unknown fields rejected
