@@ -22,7 +22,7 @@ TOTAL_DEADLINE = 180.0  # hard cap for the whole child process (CI time limit)
 
 
 def test_scamcheck_engine_has_no_slow_patterns():
-    names = sorted(redos_cases.cases())
+    names = sorted({**redos_cases.cases(), **redos_cases.scanner_cases()})
     ctx = mp.get_context("spawn")
     q = ctx.Queue()
     child = ctx.Process(target=redos_cases.run, args=(names, q), daemon=True)
@@ -80,3 +80,41 @@ def test_html_tag_strip_malformed_markup(html, kept, gone):
         assert k in body
     for g in gone:
         assert g not in body
+
+
+def test_txt_strings_matches_old_regex():
+    """The linear TXT parser gives exactly what the quadratic regex it replaced gave.
+
+    Scope: every newline-free string up to 8 characters over {a, ", backslash, space}. Strings with
+    raw newlines are not covered (the old regex's "." skipped them; DNS presentation format escapes them).
+    """
+    import itertools
+    import re
+
+    from scanner.sitescan import txt_strings
+
+    old = re.compile(r'"((?:[^"\\]|\\.)*)"')
+    for length in range(9):
+        for chars in itertools.product('a"\\ ', repeat=length):
+            v = "".join(chars)
+            assert txt_strings(v) == "".join(old.findall(v)), v
+    assert txt_strings('"v=spf1 " "-all"') == "v=spf1 -all"
+
+
+def test_unclosed_txt_quote_is_linear():
+    """Offline regression for the malformed DoH value found by the harness (no live requests).
+
+    Local evidence only: the old regex took 9.4 s here; whether a resolver ever sends this is UNVERIFIED.
+    """
+    import json
+    import time
+
+    from scanner import sitescan
+    from scanner.netguard import FetchResult
+
+    data = '"\\' * 16_000  # an opening quote never closed, 32 KB
+    body = json.dumps({"Answer": [{"type": 16, "data": data}]}).encode()
+    t = time.perf_counter()
+    out = sitescan.doh("example.org", "TXT", fetch=lambda url, **k: FetchResult(status=200, body=body))
+    assert time.perf_counter() - t < PER_CASE_BUDGET
+    assert out == [data.strip('"')]  # no complete string: falls back to the raw value, as before
