@@ -23,7 +23,8 @@ VALID_DAYS = 365
 def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, bytes]:
     """Return (ca_cert_pem, server_key_pem, server_cert_pem)."""
     now = datetime.datetime.now(datetime.timezone.utc)
-    ca_key = ec.generate_private_key(ec.SECP256R1())
+    # P-256 = 128-bit security (NIST SP 800-57 Pt 1, Table 2); TLS 1.3 and RFC 8446 support it.
+    ca_key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Aegis internal scanner CA")])
     ca_ski = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
     ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
@@ -37,7 +38,7 @@ def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, by
                                        decipher_only=False), critical=True)
           .add_extension(ca_ski, critical=False)
           .sign(ca_key, hashes.SHA256()))
-    key = ec.generate_private_key(ec.SECP256R1())
+    key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     cert = (x509.CertificateBuilder()
             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, dns_names[0])]))
             .issuer_name(ca_name).public_key(key.public_key()).serial_number(x509.random_serial_number())
