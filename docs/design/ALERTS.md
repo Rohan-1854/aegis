@@ -31,9 +31,11 @@ Repeats are deduplicated (same kind and subject within a window).
     VAPID (RFC 8292). The payload is end-to-end encrypted to the browser, so the push service
     only relays ciphertext. Subscription endpoints must be on known push services
     (Google, Mozilla, Microsoft, Apple), which prevents SSRF.
-  - **Email**: the address is proven with a 6-digit code (15 minutes, 5 attempts, only a hash is
-    stored). SMTP is configured with `AEGIS_SMTP_*`; in development, emails are written to
-    `backend/outbox/`.
+  - **Email**: the address is proven with a 10-digit code (15 minutes, 5 attempts). Only a
+    channel-bound hash is stored; the plaintext exists in the dedicated worker's memory while it
+    retries delivery. A quota-charged request is queued by the API, and the worker issues the code
+    and sends it through the notifier. SMTP credentials exist only in the notifier. In development,
+    emails are written to the configured outbox directory.
   - **Telegram**: a one-time deep link (`t.me/<bot>?start=<token>`, 15 minutes, private chats
     only). The worker long-polls the bot for `/start`. Configure with
     `AEGIS_TELEGRAM_BOT_TOKEN` and `AEGIS_TELEGRAM_BOT_USERNAME`.
@@ -41,8 +43,12 @@ Repeats are deduplicated (same kind and subject within a window).
   retries with exponential backoff (6 attempts). A gone destination (expired subscription, blocked
   bot, refused address) turns the channel off; 10 consecutive failures also turn it off.
 - **Worker:** a daemon thread in the API in development (`AEGIS_ALERTS_WORKER`). It delivers
-  alerts, polls Telegram, announces released emergency access, and runs **weekly website
-  rescans**. In production, run it as one dedicated process.
+  queued alerts, issues email verification codes, polls Telegram, announces released emergency
+  access, and runs **weekly website rescans**. In production, run one dedicated worker process.
+- **Notifier boundary:** a separate process owns SMTP, Telegram and VAPID credentials and performs
+  provider egress. The API and worker call it over pinned internal TLS with a shared token; the
+  notifier has no database or Redis credentials. Provider calls use fixed templates, bounded
+  requests and no redirects.
 
 ## Privacy
 

@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     scanner_token: str = ""
     scanner_timeout_seconds: float = 8.0
 
+    # Worker-initiated alert delivery to the isolated notifier (provider egress boundary).
+    notifier_url: str = "http://127.0.0.1:8200"
+    notifier_ca_file: str = ""
+    notifier_token: str = ""
+    notifier_token_file: str = ""
+
     # Alerts. The worker thread delivers alerts, polls Telegram and rescans sites weekly.
     alerts_worker: bool = True
     app_url: str = "http://localhost:3000"  # used in links inside emails / Telegram messages
@@ -105,12 +111,13 @@ class Settings(BaseSettings):
             ("smtp_password", "smtp_password_file"),
             ("telegram_bot_token", "telegram_bot_token_file"),
             ("vapid_private_key", "vapid_private_key_file"),
+            ("notifier_token", "notifier_token_file"),
         )
         # Inline values are checked before any file is read into the same field. Messages name
         # fields only, never values.
         inline = [field for field, _ in private_files if getattr(self, field)]
         if self.alerts_worker and self.is_production and inline:
-            raise ValueError("Production worker takes private alert credentials from files only: "
+                raise ValueError("Production worker takes private alert credentials from files only: "
                              + ", ".join(sorted(inline)))
         if not self.alerts_worker:
             mounted = [name for name, _ in private_files

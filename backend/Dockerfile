@@ -13,7 +13,8 @@ COPY --chown=aegis:aegis app ./app
 COPY --chown=aegis:aegis alembic.ini ./
 COPY --chown=aegis:aegis migrations ./migrations
 COPY --chown=aegis:aegis scanner ./scanner
+COPY --chown=aegis:aegis notifier ./notifier
 USER aegis
-EXPOSE 8000
+EXPOSE 8000 8200
 HEALTHCHECK CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')" || exit 1
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers"]

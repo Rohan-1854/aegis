@@ -12,12 +12,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Callable
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
 from app.modules.alerts import senders
 from app.modules.alerts.models import AlertChannel, AlertDelivery, Notification
+from app.modules.alerts.notifier_client import deliver as notify_external
+from app.modules.alerts.templates import ALERT_TEMPLATES as EXTERNAL, GENERIC_TEMPLATE as _GENERIC
 
 log = logging.getLogger("aegis.alerts")
 
@@ -169,42 +171,34 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     return n
 
 
-# Only reviewed constants may leave the app, including for previously queued rows.
-# Audit rules already contain fixed copy and routes. Other notifications can carry
-# user or scanner data, so they need separate external copy.
-EXTERNAL = {kind: (r.title, r.body, r.link) for kind, r in RULES.items()}
-EXTERNAL.update({
-    "vault.family_deleted": ("A family vault was deleted",
-                             "The owner deleted a shared vault. Its items are no longer available.", "/vault"),
-    "test": ("Test alert", "This is a test from Aegis.", "/alerts"),
-    "auth.new_device": ("New sign-in", "Review your recent sign-ins and sign out unfamiliar devices.", "/dashboard"),
-    "vault.emergency_released": ("Emergency access released", "Review emergency access now.", "/dashboard"),
-    "vault.emergency_available": ("Emergency access is ready", "Open Aegis to review access.", "/vault"),
-    "vault.breached": ("Password breach alert", "Review the affected password in your Vault.", "/vault"),
-    "site.exposed": ("Website exposure detected", "Review the urgent finding in Site Scan.", "/sites"),
-    "site.new_problem": ("New website security issue", "Review the finding in Site Scan.", "/sites"),
-    "site.grade_drop": ("Website grade dropped", "Review the latest report in Site Scan.", "/sites"),
-    "site.unverified": ("Website verification lost", "Verify ownership again in Site Scan.", "/sites"),
-})
-_GENERIC = ("Security alert", "Open Aegis to review this alert.", "/alerts")
+# Only reviewed constants may leave the app, including for previously queued rows. They live in
+# a DB-free module so the egress-only notifier can render the same allowlist.
 
 
 def send(ch: AlertChannel, n: Notification) -> None:
-    title, body, link = EXTERNAL.get(n.kind, _GENERIC)
-    urgent = n.severity == "high"
-    if ch.type == "push":
-        tag = n.kind if n.kind in EXTERNAL else "security"
-        senders.send_push(ch.target, {"title": title, "body": body, "url": link, "tag": tag}, urgent=urgent)
-        return
-
-    text = f"{'⚠️ ' if urgent else ''}{title}\n\n{body}\n\nOpen Aegis: {senders.full_link(link)}"
-    if ch.type == "email":
-        senders.send_email(ch.target["email"], f"Aegis: {title}", text)
-    elif ch.type == "telegram":
-        senders.send_telegram(int(ch.target["chat_id"]), text)
-    else:
+    if ch.type not in {"email", "telegram", "push"}:
         raise senders.GoneError("unknown channel type")
+    payload = {
+        "channel": ch.type,
+        "template": n.kind if n.kind in EXTERNAL else "security",
+        "urgent": n.severity == "high" if ch.type == "push" else False,
+    }
+    if ch.type == "email":
+        payload["email"] = ch.target.get("email")
+    elif ch.type == "telegram":
+        payload["chat_id"] = int(ch.target.get("chat_id", 0))
+    else:
+        keys = ch.target.get("keys") or {}
+        payload.update(endpoint=ch.target.get("endpoint"), p256dh=keys.get("p256dh"), auth=keys.get("auth"))
+    notify_external(payload)
 
+
+def _disable_channel(db: Session, ch: AlertChannel) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_disable_alert_channel(ch.id)))
+        db.expire(ch, ["verified"])
+    else:
+        ch.verified = False
 
 def process_pending(db: Session, limit: int = 50) -> int:
     """Deliver due outbox rows. Safe to run from several processes: rows are claimed atomically."""
@@ -231,7 +225,8 @@ def process_pending(db: Session, limit: int = 50) -> int:
         except senders.GoneError as e:
             d.status, d.error = "failed", str(e)[:200]
             if ch:
-                ch.verified, ch.last_error = False, f"Turned off: {e}"[:200]
+                _disable_channel(db, ch)
+                ch.last_error = f"Turned off: {e}"[:200]
         except Exception as e:  # SendError or anything unexpected: retry with backoff
             msg = str(e)[:200] if isinstance(e, senders.SendError) else type(e).__name__
             d.error = msg
@@ -243,7 +238,8 @@ def process_pending(db: Session, limit: int = 50) -> int:
                 ch.fail_count += 1
                 ch.last_error = msg
                 if ch.fail_count >= MAX_FAILS:
-                    ch.verified, ch.last_error = False, f"Turned off after repeated failures: {msg}"[:200]
+                    _disable_channel(db, ch)
+                    ch.last_error = f"Turned off after repeated failures: {msg}"[:200]
         db.commit()
     return done
 
