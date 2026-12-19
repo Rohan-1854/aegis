@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: record ReDoS timings (branch `ci/redos-timings`)
+- The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be
+  checked against real CI timings instead of only the dev machine.
+
 ## Threat model: slow websites, database logins, measured scan limits (branch `docs/tm-deadline-roles`)
 - New row for the 15-second limit on slow websites (PR #36); the database logins and the worker's encrypted scanner
   connection are marked built (PR #38); the per-website limit now cites measured connection counts.
