@@ -33,6 +33,17 @@ class Notification(Base):
     dedupe_key: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_charged: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    external_suppressed: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class AlertBudgetPolicy(Base):
+    __tablename__ = "alert_budget_policy"
+    __table_args__ = (CheckConstraint("id = 1 AND hourly_limit > 0", name="valid_alert_budget"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    hourly_limit: Mapped[int] = mapped_column(Integer)
 
 
 class AlertChannel(Base):
@@ -64,6 +75,7 @@ class AlertDelivery(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

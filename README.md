@@ -86,6 +86,20 @@ via `AEGIS_TELEGRAM_BINDING_KEY_FILE`. Deploy migration 0010, API, worker and no
 Previously issued links must be replaced. Open the new link in a private chat and enter the
 eight-digit code in Alerts within ten minutes. Five incorrect entries invalidate the challenge.
 
+### External alert budget and operator report
+
+Migration 0011 sets a rolling limit of 60 external copies per account per hour. Change the positive
+`hourly_limit` on row 1 of `alert_budget_policy` using the migration role with `SET LOCAL ROLE aegis_owner`
+in a transaction. Retries reuse the existing row. Suppressed copies appear as counts in the inbox.
+Only the account recovery event bypasses this limit.
+
+From `backend`, run `python -m tools.alert_deadletters` with the same migration connection settings
+as Alembic. With an upgraded Compose stack, run
+`docker compose -f infra/docker-compose.yml run --rm --no-deps migrate python -m tools.alert_deadletters`.
+The CSV groups retained terminal failures by UTC day, channel and failure category.
+It excludes failures before this migration with unknown completion dates. Deleting a channel removes
+its outbox history, so the report is a snapshot of retained failures.
+
 ### Rate limits
 
 The local API uses an in-memory window only in development without a Redis host.

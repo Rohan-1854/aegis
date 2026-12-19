@@ -160,7 +160,7 @@ def _fail_email_code(db: Session, request_id: str, channel_id: str | None = None
     if channel_id:
         ch = db.get(AlertChannel, channel_id)
         if ch:
-            ch.last_error = "Email provider rejected this address"
+            ch.last_error = "provider_rejected"
     db.commit()
 
 

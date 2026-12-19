@@ -19,6 +19,7 @@ WORKDIR /app
 COPY --chown=aegis:aegis app ./app
 COPY --chown=aegis:aegis alembic.ini ./
 COPY --chown=aegis:aegis migrations ./migrations
+COPY --chown=aegis:aegis tools/__init__.py tools/alert_deadletters.py ./tools/
 COPY --chown=aegis:aegis scanner ./scanner
 COPY --chown=aegis:aegis notifier ./notifier
 USER aegis

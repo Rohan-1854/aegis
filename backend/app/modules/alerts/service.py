@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
 from app.modules.alerts import senders
-from app.modules.alerts.models import AlertChannel, AlertDelivery, Notification
+from app.modules.alerts.models import AlertBudgetPolicy, AlertChannel, AlertDelivery, Notification
 from app.modules.alerts.notifier_client import deliver as notify_external
 from app.modules.alerts.templates import ALERT_TEMPLATES as EXTERNAL, GENERIC_TEMPLATE as _GENERIC
 
@@ -149,12 +149,39 @@ def on_audit(db: Session, event) -> None:
 
 
 # ------------------------------------------------------------------ notify + deliver
+RECOVERY_KIND = "account.recovered"
+
+
+def local_fanout(db: Session, notice: Notification) -> None:
+    """SQLite development equivalent of the PostgreSQL outbox trigger."""
+    policy = db.get(AlertBudgetPolicy, 1)
+    now = utcnow()
+    used = db.scalar(select(func.sum(Notification.external_charged)).where(
+        Notification.user_id == notice.user_id, Notification.charged_at > now - timedelta(hours=1))) or 0
+    remaining = max(0, (policy.hourly_limit if policy else 60) - used)
+    channels = db.scalars(select(AlertChannel).where(
+        AlertChannel.user_id == notice.user_id, AlertChannel.verified.is_(True)
+    ).order_by(AlertChannel.created_at, AlertChannel.id))
+    notice.charged_at = now
+    for channel in channels:
+        if notice.kind != RECOVERY_KIND:
+            if LEVEL[notice.severity] < LEVEL.get(channel.min_severity, 2):
+                continue
+            if notice.external_charged >= remaining:
+                notice.external_suppressed += 1
+                continue
+            notice.external_charged += 1
+        db.add(AlertDelivery(notification_id=notice.id, channel_id=channel.id))
+
+
 def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body: str, link: str = "/dashboard",
            dedupe_key: str | None = None, dedupe_minutes: int = 10) -> Notification | None:
     """Create an in-app alert and queue copies to the user's channels. Returns None if deduplicated."""
     assert severity in LEVEL and link.startswith("/")
     key = f"{kind}|{dedupe_key}" if dedupe_key is not None else None
     if key:
+        if db.get_bind().dialect.name == "postgresql":
+            db.scalar(select(func.pg_advisory_xact_lock(func.hashtext(user_id), func.hashtext(key))))
         recent = db.scalar(select(Notification.id).where(
             Notification.user_id == user_id, Notification.dedupe_key == key,
             Notification.created_at >= utcnow() - timedelta(minutes=dedupe_minutes)).limit(1))
@@ -164,9 +191,7 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     db.add(n)
     db.flush()
     if db.get_bind().dialect.name != "postgresql":
-        for ch in db.scalars(select(AlertChannel).where(AlertChannel.user_id == user_id, AlertChannel.verified.is_(True))):
-            if LEVEL[severity] >= LEVEL.get(ch.min_severity, 2):
-                db.add(AlertDelivery(notification_id=n.id, channel_id=ch.id))
+        local_fanout(db, n)
     db.commit()
     return n
 
@@ -222,16 +247,22 @@ def process_pending(db: Session, limit: int = 50) -> int:
             d.status, d.sent_at, d.error = "sent", utcnow(), None
             ch.fail_count, ch.last_error = 0, None
             done += 1
-        except senders.GoneError as e:
-            d.status, d.error = "failed", str(e)[:200]
+        except senders.GoneError:
+            d.status, d.error, d.failed_at = "failed", "invalid_destination", utcnow()
             if ch:
                 _disable_channel(db, ch)
-                ch.last_error = f"Turned off: {e}"[:200]
+                ch.last_error = d.error
         except Exception as e:  # SendError or anything unexpected: retry with backoff
-            msg = str(e)[:200] if isinstance(e, senders.SendError) else type(e).__name__
+            msg = "other"
+            if isinstance(e, (TimeoutError, senders.DeliveryTimeout)):
+                msg = "timeout"
+            elif isinstance(e, senders.RejectedError):
+                msg = "provider_rejected"
+            elif isinstance(e, senders.SendError):
+                msg = "provider_unavailable"
             d.error = msg
             if d.attempts >= MAX_ATTEMPTS:
-                d.status = "failed"
+                d.status, d.failed_at = "failed", utcnow()
             else:
                 d.status, d.next_at = "pending", utcnow() + timedelta(seconds=30 * 2 ** d.attempts)
             if ch:
@@ -239,7 +270,6 @@ def process_pending(db: Session, limit: int = 50) -> int:
                 ch.last_error = msg
                 if ch.fail_count >= MAX_FAILS:
                     _disable_channel(db, ch)
-                    ch.last_error = f"Turned off after repeated failures: {msg}"[:200]
         db.commit()
     return done
 
