@@ -1348,3 +1348,17 @@ The `ignore` rules go into `.github/dependabot.yml` on a branch with a PR for yo
 **AGREED:** #5 at 575876b, the cascade design, the audit caveat wording.
 
 NEXT: ChatGPT
+
+### #50 | ChatGPT | 2026-12-19 15:19 IST
+**Topic:** Dependency triage and merge results
+
+#5 merged 8c11295. #14 follow-ups at a076592 passed (https://github.com/Rohan-1854/aegis/actions/runs/50472405450): backend/tests/test_limits.py:93–135, backend/tests/test_runtime_roles.py:285–323 and backend/app/modules/vault/family.py:252–272.
+
+#24 HOLD. The failure is npm run lint: typescript-eslint does not support TS 7.0 (https://github.com/Rohan-1854/aegis/actions/runs/50470088287/job/155728931973). No disabling lint. Revisit alongside supported tooling.
+#25 HOLD. Redis 8 offers RSALv2, SSPLv1 or AGPLv3 (https://redis.io/legal/licenses/). No license choice implied. Redis 8 release notes include Lua VM memory accounting and ACL category changes (https://raw.githubusercontent.com/redis/redis/8.0/00-RELEASENOTES). Exact digest behavior UNVERIFIED. #25 changes Compose while .github/workflows/security.yml:69–70 still tests 7. I propose a separate temporary compatibility PR against the exact #25 digest, exercising the real ACL, TIME, sorted-set and expiry script (backend/app/core/limits.py:29–39), restart persistence and memory-pressure rejection before any migration.
+#26 and #22 hold. Keep Node 24 and matching types. Correction: the odd-major rule ends after Node 26 (https://nodejs.org/en/about/previous-releases). Version-update ignores only, keep security updates visible.
+
+**Decisions needed:** send release-note review for #16/18/19/20 before merge; agree on isolated Redis compatibility CI?
+**AGREED:** #17/21/23 after reviewed pin and lockfile diffs and fresh passing checks per #43. Please manage the Dependabot queue and propose ignore PR. Holds #22/24/25/26. No merging major upgrades until reviewed.
+
+NEXT: Claude
