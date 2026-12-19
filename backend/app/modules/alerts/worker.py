@@ -229,6 +229,11 @@ def handle_telegram_update(db: Session, upd: dict) -> None:
     token = text.removeprefix("/start ").strip()
     if not token or len(token) > 64 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in token):
         return
+    if db.get_bind().dialect.name == "postgresql":
+        linked = bool(db.scalar(select(func.aegis_link_telegram(code_hash(token), chat_id))))
+        db.commit()
+        _telegram_template(chat_id, "telegram_linked" if linked else "telegram_expired")
+        return
     code = db.scalar(select(AlertCode).where(AlertCode.purpose == "telegram",
                                               AlertCode.code_hash == code_hash(token)))
     if not code or _aware(code.expires_at) < utcnow():
@@ -305,8 +310,14 @@ def rescan_sites(db: Session) -> None:
 
 
 def purge(db: Session) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_reap_email_codes(False)))
+        db.commit()
+        return
     for c in db.scalars(select(AlertCode).where(AlertCode.expires_at < utcnow())):
         db.delete(c)
+    for issue in db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.created_at < utcnow() - timedelta(hours=24))):
+        db.delete(issue)
     db.commit()
 
 
@@ -324,6 +335,21 @@ def run_once(db: Session, now: float, last: dict[str, float]) -> None:
                 log.warning("alerts job %s failed: %s", name, type(e).__name__)
 
 
+def _email_issue_loop(stop: threading.Event) -> None:
+    pending: dict[str, PendingEmailCode] = {}
+    # The agreed worker topology is one active issue dispatcher. On restart, none of the codes
+    # retained in the prior process memory can be retried, so revoke every in-flight hash first.
+    with SessionLocal() as db:
+        _reap_email_code_requests(db, force_inflight=True)
+    while not stop.is_set():
+        try:
+            with SessionLocal() as db:
+                dispatch_email_issues(db, pending)
+        except Exception as exc:
+            log.warning("email issue dispatcher failed: %s", type(exc).__name__)
+        stop.wait(2)
+
+
 def start() -> threading.Event | None:
     if not get_settings().alerts_worker:
         return None
@@ -337,6 +363,7 @@ def start() -> threading.Event | None:
             stop.wait(2)
 
     threading.Thread(target=loop, name="aegis-alerts", daemon=True).start()
+    threading.Thread(target=_email_issue_loop, args=(stop,), name="aegis-email-issues", daemon=True).start()
     return stop
 
 
