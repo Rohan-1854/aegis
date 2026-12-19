@@ -126,3 +126,31 @@ def test_make_vapid_pairs_keys_and_refuses_overwrite(tmp_path):
     assert Vapid.load(pem, "mailto:x", str(tmp_path)).public_b64 == public
     with pytest.raises(SystemExit):
         make_vapid.main(str(tmp_path))
+
+
+def test_make_vapid_leaves_an_existing_empty_file_untouched(tmp_path):
+    from tools import make_vapid
+
+    target = tmp_path / "vapid_private_key"
+    target.write_bytes(b"")
+    with pytest.raises(SystemExit):
+        make_vapid.main(str(tmp_path))
+    assert target.read_bytes() == b""
+
+
+def test_make_vapid_does_not_follow_a_symlink(tmp_path):
+    import os
+
+    from tools import make_vapid
+
+    victim = tmp_path / "victim"
+    victim.write_bytes(b"keep me")
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        os.symlink(victim, out / "vapid_private_key")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks not available here")
+    with pytest.raises(SystemExit):
+        make_vapid.main(str(out))
+    assert victim.read_bytes() == b"keep me"

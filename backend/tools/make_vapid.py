@@ -19,13 +19,17 @@ from app.modules.alerts.webpush import Vapid
 
 def main(out_dir: str) -> str:
     path = Path(out_dir) / "vapid_private_key"
-    if path.exists() and path.stat().st_size:
-        raise SystemExit(f"{path} already exists; delete it first if you really mean to rotate")
     key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                             serialization.NoEncryption())
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
+    # O_EXCL: fail if anything is already there, including an empty file or a symlink (which is
+    # then not followed); never truncate. O_NOFOLLOW where the platform has it (chat.md #96).
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o400)
+    except FileExistsError:
+        raise SystemExit(f"{path} already exists; delete it first if you really mean to rotate") from None
     with os.fdopen(fd, "wb") as f:
         f.write(pem)
     return Vapid(key, "mailto:unused").public_b64
