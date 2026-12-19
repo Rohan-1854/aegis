@@ -246,6 +246,40 @@ def test_transient_failure_retries_with_backoff(client, monkeypatch):
     assert drain() == 0  # not due yet
 
 
+def test_email_issue_dispatcher_retries_startup_recovery(monkeypatch):
+    class StopAfterTwoWaits:
+        waits = 0
+
+        def is_set(self):
+            return self.waits >= 2
+
+        def wait(self, _seconds):
+            self.waits += 1
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    attempts = []
+
+    def reap(_db, force_inflight=False):
+        attempts.append(force_inflight)
+        if len(attempts) == 1:
+            raise OSError("temporary database outage")
+
+    monkeypatch.setattr(worker, "SessionLocal", Session)
+    monkeypatch.setattr(worker, "_reap_email_code_requests", reap)
+    monkeypatch.setattr(worker, "dispatch_email_issues", lambda *_args: pytest.fail("dispatched before recovery"))
+    monkeypatch.setattr(worker.log, "warning", lambda *_args: None)
+
+    worker._email_issue_loop(StopAfterTwoWaits())
+
+    assert attempts == [True, True]
+
+
 def test_telegram_link(client, sent, monkeypatch):
     uid, tok = make_user("alice")
     as_user(client, tok)
