@@ -249,6 +249,14 @@ def accept_invite(invite_id: UUID, body: AcceptInvite, request: Request, user: U
 
 
 # ------------------------------------------------------------------ key rotation
+def _lock_rotation(db: Session, vault_id: str) -> Vault:
+    # Same lock order as aegis_confirm_member. Refresh any cached epoch.
+    vault = db.get(Vault, vault_id, with_for_update=True, populate_existing=True)
+    if vault is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Vault changed. Reload and try again.")
+    return vault
+
+
 @router.post("/vaults/{vault_id}/rotate")
 def rotate(vault_id: UUID, body: Rotation, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Atomically switch the vault to a new key. Everything must be re-keyed in one go:
@@ -256,7 +264,7 @@ def rotate(vault_id: UUID, body: Rotation, request: Request, user: User = Depend
     m = _membership(db, vault_id, user)
     if m.role != "owner":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the vault's owner can do that")
-    v = db.get(Vault, vault_id)
+    v = _lock_rotation(db, vault_id)
     if body.epoch != v.key_epoch + 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
 
