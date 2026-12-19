@@ -214,13 +214,12 @@ def _expired(row: CodeGuardRepo) -> bool:
     return row.verification_expires_at is None or _aware(row.verification_expires_at) <= utcnow()
 
 
-def _alert_new_findings(db: Session, row: CodeGuardRepo, previous: CodeGuardReport | None,
-                        current: CodeGuardReport) -> None:
-    if not current.complete:
+def _alert_new_findings(db: Session, row: CodeGuardRepo, previous: dict | None, current: dict) -> None:
+    if not current.get("complete"):
         return
-    old = {c.get("id") for c in (previous.result.get("checks", []) if previous else [])
+    old = {c.get("id") for c in (previous.get("checks", []) if previous else [])
            if isinstance(c, dict) and c.get("status") == "fail"}
-    fresh = [c for c in current.result.get("checks", [])
+    fresh = [c for c in current.get("checks", [])
              if isinstance(c, dict) and c.get("status") == "fail" and c.get("severity") == "high"
              and c.get("id") not in old]
     if not fresh:
@@ -370,7 +369,9 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         raise HTTPException(status.HTTP_409_CONFLICT, "Repository verification expired. Reissue its proof.")
     snap = _snapshot(row)
     full_name, digest, repo_id, owner_id = row.full_name, row.challenge_digest, row.repo_id, row.owner_id
-    previous = _latest_complete(db, row.id)
+    previous_row = _latest_complete(db, row.id)
+    # Snapshot JSON before rollback so deleting old rows cannot expire the alert baseline.
+    previous = dict(previous_row.result) if previous_row else None
     db.rollback()
     try:
         result = scanner_client.scan(full_name, repo_id, owner_id, digest,
@@ -394,13 +395,14 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         _mark_lost(db, rid, user, request, snap_now)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Repository identity changed. Reissue its proof.")
     stored = _report_fits_storage_limit(result)
-    report = CodeGuardReport(integration_id=current.id, user_id=user.id, commit_sha=result["commit"],
-                             complete=result["complete"], result=result, created_at=now)
+    report = None
     current.state = "verified"
     current.last_proved_at = now
     current.last_authorized_sha = result["commit"]
     current.updated_at = now
     if stored:
+        report = CodeGuardReport(integration_id=current.id, user_id=user.id, commit_sha=result["commit"],
+                                 complete=result["complete"], result=result, created_at=now)
         db.add(report)
         db.flush()
         old_rows = db.scalars(select(CodeGuardReport).where(CodeGuardReport.integration_id == current.id)
@@ -412,10 +414,10 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         # Never leave an older report looking current after a live proof with no stored result.
         db.execute(delete(CodeGuardReport).where(CodeGuardReport.integration_id == current.id))
     db.commit()
-    _alert_new_findings(db, current, previous, report)
+    _alert_new_findings(db, current, previous, result)
     record(db, "codeguard.scanned", "success", request, user_id=user.id,
-           details={"repo": current.full_name, "complete": report.complete})
-    return {**result, "id": report.id if stored else None, "stored": stored}
+           details={"repo": current.full_name, "complete": result["complete"]})
+    return {**result, "id": report.id if report else None, "stored": stored}
 
 
 @router.get("/{rid}/report")

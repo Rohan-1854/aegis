@@ -88,7 +88,7 @@ def test_unavailable_hides_report_and_success_restores_fixed_expiry(client, monk
 
 
 def test_proof_loss_marks_lost_and_emits_one_generic_alert(client, monkeypatch):
-    _, token = make_user("proof-lost")
+    uid, token = make_user("proof-lost")
     as_user(client, token)
     rid = add_verified(client, monkeypatch)
     assert scan_with(client, monkeypatch, rid, error=code_routes.scanner_client.ProofLost()).status_code == 403
@@ -96,7 +96,8 @@ def test_proof_loss_marks_lost_and_emits_one_generic_alert(client, monkeypatch):
     assert client.get(f"/api/code/{rid}/report").status_code == 404
     assert client.post(f"/api/code/{rid}/scan", json={}, headers=ORIGIN).status_code == 409
     with SessionLocal() as db:
-        alerts = db.query(Notification).filter(Notification.kind == "codeguard.proof_lost").all()
+        alerts = db.query(Notification).filter(Notification.user_id == uid,
+                                               Notification.kind == "codeguard.proof_lost").all()
         assert len(alerts) == 1
         assert "token" not in alerts[0].body.lower()
 
@@ -167,14 +168,15 @@ def test_serialized_report_byte_limit_is_inclusive_and_exact():
 
 
 def test_partial_scan_does_not_reset_complete_alert_baseline(client, monkeypatch):
-    _, token = make_user("partial-baseline")
+    uid, token = make_user("partial-baseline")
     as_user(client, token)
     rid = add_verified(client, monkeypatch)
     assert scan_with(client, monkeypatch, rid).status_code == 200
     assert scan_with(client, monkeypatch, rid, result=PARTIAL).status_code == 200
     assert scan_with(client, monkeypatch, rid).status_code == 200
     with SessionLocal() as db:
-        alerts = db.query(Notification).filter(Notification.kind == "codeguard.new_finding").all()
+        alerts = db.query(Notification).filter(Notification.user_id == uid,
+                                               Notification.kind == "codeguard.new_finding").all()
         assert len(alerts) == 1
 
 
