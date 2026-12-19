@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import secrets
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import HTTPException
@@ -20,11 +23,14 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, utcnow
 from app.core.security import _aware
 from app.modules.alerts import senders, service
-from app.modules.alerts.models import AlertChannel, AlertCode, AlertState
+from app.modules.alerts.models import AlertChannel, AlertCode, AlertCodeRequest, AlertState
 from app.modules.audit.service import record
 
 log = logging.getLogger("aegis.alerts.worker")
 RESCAN_EVERY = timedelta(days=7)
+MAX_ISSUE_CLAIMS_PER_TICK = 20
+MAX_ISSUE_IN_FLIGHT = 20
+ISSUE_SEND_CONCURRENCY = 4
 
 
 def _state(db: Session, key: str, default: str = "") -> str:
@@ -41,6 +47,169 @@ def _set_state(db: Session, key: str, value: str) -> None:
 
 def code_hash(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
+
+
+@dataclass
+class PendingEmailCode:
+    request_id: str
+    channel_id: str
+    email: str
+    code: str
+    retry_until: object
+    next_attempt: float
+    attempts: int = 0
+
+
+def _reap_email_code_requests(db: Session, force_inflight: bool = False) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_reap_email_codes(force_inflight)))
+        db.commit()
+        return
+    now = utcnow()
+    requests = db.scalars(select(AlertCodeRequest).where(
+        (AlertCodeRequest.status == "pending") & (AlertCodeRequest.created_at <= now - timedelta(minutes=15))
+        | ((AlertCodeRequest.status == "claimed") & (force_inflight | (AlertCodeRequest.claimed_at <= now - timedelta(seconds=30))))
+        | ((AlertCodeRequest.status == "sending") & (force_inflight | (AlertCodeRequest.retry_until <= now)))))
+    for issue in requests:
+        for code in db.scalars(select(AlertCode).where(AlertCode.issue_request_id == issue.id)):
+            db.delete(code)
+        issue.status = "failed"
+    for code in db.scalars(select(AlertCode).where(AlertCode.expires_at <= now)):
+        db.delete(code)
+    for issue in db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.created_at < now - timedelta(hours=24))):
+        db.delete(issue)
+    db.commit()
+
+
+def _claim_email_code(db: Session) -> dict | None:
+    if db.get_bind().dialect.name == "postgresql":
+        claimed = func.aegis_claim_email_code().table_valued(
+            "issue_id", "user_id", "channel_id", "email", "retry_until")
+        row = db.execute(select(claimed)).first()
+        if not row:
+            db.commit()
+            return None
+        issue = dict(row._mapping)
+        db.commit()
+        return issue
+    now = utcnow()
+    row = db.scalar(select(AlertCodeRequest).join(AlertChannel, AlertChannel.id == AlertCodeRequest.channel_id)
+                    .where(AlertCodeRequest.status == "pending",
+                           AlertCodeRequest.created_at > now - timedelta(minutes=15),
+                           AlertChannel.type == "email", AlertChannel.verified.is_(False))
+                    .order_by(AlertCodeRequest.created_at, AlertCodeRequest.id).limit(1))
+    if not row:
+        return None
+    channel = db.get(AlertChannel, row.channel_id)
+    if not channel:
+        row.status = "failed"
+        db.commit()
+        return None
+    row.status, row.claimed_at = "claimed", now
+    row.retry_until = now + timedelta(minutes=2)
+    issue = {"issue_id": row.id, "user_id": row.user_id, "channel_id": row.channel_id,
+             "email": channel.target.get("email", ""), "retry_until": row.retry_until}
+    db.commit()
+    return issue
+
+
+def _begin_email_code(db: Session, issue: dict, code: str) -> bool:
+    digest = code_hash(f"{issue['channel_id']}:{code}")
+    if db.get_bind().dialect.name == "postgresql":
+        started = bool(db.scalar(select(func.aegis_begin_email_code(issue["issue_id"], digest))))
+        db.commit()
+        return started
+    row = db.get(AlertCodeRequest, issue["issue_id"])
+    if not row or row.status != "claimed" or _aware(row.retry_until) <= utcnow():
+        db.rollback()
+        return False
+    for old in db.scalars(select(AlertCode).where(AlertCode.channel_id == row.channel_id,
+                                                  AlertCode.purpose == "email")):
+        db.delete(old)
+    db.add(AlertCode(user_id=row.user_id, channel_id=row.channel_id, purpose="email", code_hash=digest,
+                     attempts=0, expires_at=utcnow() + timedelta(minutes=15), issue_request_id=row.id))
+    row.status, row.code_expires_at = "sending", utcnow() + timedelta(minutes=15)
+    db.commit()
+    return True
+
+
+def _finish_email_code(db: Session, request_id: str) -> bool:
+    if db.get_bind().dialect.name == "postgresql":
+        result = bool(db.scalar(select(func.aegis_finish_email_code(request_id))))
+        db.commit()
+        return result
+    row = db.get(AlertCodeRequest, request_id)
+    if not row or row.status != "sending":
+        return False
+    row.status = "sent"
+    db.commit()
+    return True
+
+
+def _fail_email_code(db: Session, request_id: str, channel_id: str | None = None) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_fail_email_code(request_id)))
+    else:
+        for code in db.scalars(select(AlertCode).where(AlertCode.issue_request_id == request_id)):
+            db.delete(code)
+        issue = db.get(AlertCodeRequest, request_id)
+        if issue and issue.status in {"pending", "claimed", "sending"}:
+            issue.status = "failed"
+    if channel_id:
+        ch = db.get(AlertChannel, channel_id)
+        if ch:
+            ch.last_error = "Email provider rejected this address"
+    db.commit()
+
+
+def dispatch_email_issues(db: Session, pending: dict[str, PendingEmailCode], now: float | None = None) -> None:
+    """Claim bounded requests and retry one code in memory; no plaintext is persisted."""
+    from app.modules.alerts.notifier_client import deliver
+
+    monotonic_now = time.monotonic() if now is None else now
+    _reap_email_code_requests(db)
+    due: list[PendingEmailCode] = []
+    for request_id, issue in list(pending.items()):
+        if _aware(issue.retry_until) <= utcnow():
+            _fail_email_code(db, request_id, issue.channel_id)
+            del pending[request_id]
+        elif issue.next_attempt <= monotonic_now:
+            due.append(issue)
+
+    claim_count = 0
+    while len(pending) < MAX_ISSUE_IN_FLIGHT and claim_count < MAX_ISSUE_CLAIMS_PER_TICK:
+        claimed = _claim_email_code(db)
+        if claimed is None:
+            break
+        claim_count += 1
+        code = f"{secrets.randbelow(10 ** 10):010d}"
+        if not _begin_email_code(db, claimed, code):
+            _fail_email_code(db, claimed["issue_id"], claimed["channel_id"])
+            continue
+        issue = PendingEmailCode(claimed["issue_id"], claimed["channel_id"], claimed["email"], code,
+                                 claimed["retry_until"], monotonic_now)
+        pending[issue.request_id] = issue
+        due.append(issue)
+
+    if not due:
+        return
+    with ThreadPoolExecutor(max_workers=ISSUE_SEND_CONCURRENCY) as pool:
+        futures = {pool.submit(deliver, {"channel": "email", "template": "verification_code",
+                                         "email": item.email, "code": item.code}): item for item in due}
+        for future in as_completed(futures):
+            item = futures[future]
+            try:
+                future.result()
+                _finish_email_code(db, item.request_id)
+                pending.pop(item.request_id, None)
+            except senders.GoneError:
+                _fail_email_code(db, item.request_id, item.channel_id)
+                pending.pop(item.request_id, None)
+            except Exception as exc:
+                item.attempts += 1
+                item.next_attempt = monotonic_now + min(30, 5 * (2 ** min(item.attempts - 1, 3)))
+                db.rollback()
+                log.warning("email issue delivery failed: %s", type(exc).__name__)
 
 
 # ------------------------------------------------------------------ Telegram linking
