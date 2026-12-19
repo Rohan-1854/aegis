@@ -83,7 +83,7 @@ def test_verify_budget_is_shared_and_refused_before_the_scanner(client, monkeypa
     assert calls == ["/site-verify"]
 
 
-def test_scheduled_rescan_over_budget_is_deferred(client, monkeypatch):
+def test_scheduled_rescan_over_budget_is_deferred(client, monkeypatch, worker_login):
     from app.modules.alerts import worker
     from app.modules.sitescan.models import SiteScan
 
@@ -93,8 +93,9 @@ def test_scheduled_rescan_over_budget_is_deferred(client, monkeypatch):
     assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 200
     before = len(calls)
     monkeypatch.setattr(worker, "RESCAN_EVERY", site_routes.timedelta(0))
-    with SessionLocal() as db:
+    with SessionLocal(bind=worker_login) as db:  # only the worker login may record deferrals
         worker.rescan_sites(db)
+    with SessionLocal() as db:
         assert db.query(SiteScan).filter(SiteScan.site_id == sid).count() == 1  # nothing new stored
         assert db.query(AuditEvent).filter(AuditEvent.action == "site.scan_deferred",
                                            AuditEvent.user_id == uid).count() == 1

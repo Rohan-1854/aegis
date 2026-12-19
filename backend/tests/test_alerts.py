@@ -368,3 +368,29 @@ def test_new_breach_alert(client):
     client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)
     client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)  # unchanged: no repeat
     assert [a["kind"] for a in alerts(client)] == ["vault.breached"]
+
+
+SECRET_FIELDS = ("smtp_password", "telegram_bot_token", "vapid_private_key")
+SENTINEL = "inline-secret-value-must-not-be-echoed"
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_api_rejects_inline_private_alert_secret(field):
+    with pytest.raises(ValueError) as e:
+        Settings(alerts_worker=False, **{field: SENTINEL})
+    assert field in str(e.value) and SENTINEL not in str(e.value)
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_production_worker_rejects_inline_private_alert_secret(field):
+    with pytest.raises(ValueError) as e:
+        Settings(env="production", alerts_worker=True, **{field: SENTINEL})
+    assert field in str(e.value) and SENTINEL not in str(e.value)
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_production_worker_accepts_file_backed_secret(field, tmp_path):
+    secret = tmp_path / field
+    secret.write_text("from-file\n", encoding="utf-8")
+    s = Settings(env="production", alerts_worker=True, **{f"{field}_file": str(secret)})
+    assert getattr(s, field) == "from-file"

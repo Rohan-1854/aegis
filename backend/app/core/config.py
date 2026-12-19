@@ -89,10 +89,16 @@ class Settings(BaseSettings):
             ("telegram_bot_token", "telegram_bot_token_file"),
             ("vapid_private_key", "vapid_private_key_file"),
         )
+        # Inline values are checked before any file is read into the same field. Messages name
+        # fields only, never values.
+        inline = [field for field, _ in private_files if getattr(self, field)]
+        if self.alerts_worker and self.is_production and inline:
+            raise ValueError("Production worker takes private alert credentials from files only: "
+                             + ", ".join(sorted(inline)))
         if not self.alerts_worker:
             mounted = [name for name, _ in private_files
                        if (Path("/run/secrets") / name).exists()]
-            configured = [field for _, field in private_files if getattr(self, field)]
+            configured = [field for _, field in private_files if getattr(self, field)] + inline
             if mounted or configured:
                 fields = sorted(set(mounted + configured))
                 raise ValueError(
