@@ -84,6 +84,27 @@ jobs:
           python -m pytest -q
 
 
+  config-lint:
+    # Duplicate YAML keys are silently resolved to the last one (a duplicate worker block once
+    # hid the API's network and hardening settings), so they fail the build here. Compose then
+    # validates the merged model. Placeholder values only satisfy ${VAR:?} checks; nothing runs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.13" }
+      - name: Duplicate keys (yamllint)
+        run: |
+          python -m venv "$RUNNER_TEMP/yamllint"
+          "$RUNNER_TEMP/yamllint/bin/pip" install --require-hashes -r .github/ci-tools/yamllint.txt
+          "$RUNNER_TEMP/yamllint/bin/yamllint" -s -d '{rules: {key-duplicates: enable}}' infra .github
+      - name: Compose model (docker compose config)
+        env: { POSTGRES_PASSWORD: placeholder, REDIS_PASSWORD: placeholder, SCANNER_TOKEN: placeholder }
+        run: |
+          docker compose version
+          docker compose -f infra/docker-compose.yml config --quiet
+
   web-build:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/web } }

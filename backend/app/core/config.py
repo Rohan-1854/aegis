@@ -48,6 +48,9 @@ class Settings(BaseSettings):
 
     # Isolated scanner worker that performs online lookups (empty = offline only)
     scanner_url: str = "http://127.0.0.1:8100"
+    # Internal CA that signed the scanner's certificate; required for an https scanner_url and
+    # the only CA trusted for it (app/core/scanner_client.py). Outside development https is required.
+    scanner_ca_file: str = ""
     scanner_token: str = ""
     scanner_timeout_seconds: float = 8.0
 

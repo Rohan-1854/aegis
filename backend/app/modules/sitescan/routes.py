@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.scanner_client import scanner_client
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, limiter, rate_limit
 from app.modules.audit.service import record
@@ -77,14 +78,10 @@ def _unavailable() -> HTTPException:
 
 
 def _scanner(path: str, body: dict, timeout: float) -> dict:
-    s = get_settings()
-    if not s.scanner_url or not s.effective_scanner_token:
-        raise _unavailable()
-    headers = {"X-Scanner-Token": s.effective_scanner_token, "Accept-Encoding": "identity"}
     raw = bytearray()
-    try:
-        with httpx.Client(transport=_transport, timeout=timeout) as client, \
-                client.stream("POST", f"{s.scanner_url}{path}", json=body, headers=headers) as r:
+    try:  # TLS pinned to the internal CA, no redirects, fail closed (scanner_client.py)
+        with scanner_client(timeout, _transport) as client, \
+                client.stream("POST", path, json=body) as r:
             if r.headers.get("content-encoding", "identity") != "identity":
                 raise _unavailable()  # no decompression of untrusted bytes
             for chunk in r.iter_bytes():  # identity only (checked above), so these are wire bytes
