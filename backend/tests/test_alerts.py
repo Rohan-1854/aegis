@@ -40,6 +40,8 @@ def outbox():
 def sent(monkeypatch):
     """Capture notifier deliveries instead of making provider calls."""
     calls = []
+    settings = get_settings().model_copy(update={"smtp_host": "", "outbox_dir": get_settings().outbox_dir})
+    monkeypatch.setattr(notifier, "get_settings", lambda: settings)
 
     def deliver(payload):
         if payload["channel"] == "email":
@@ -189,7 +191,7 @@ def test_email_verify_and_delivery(client, outbox, sent):
     assert "Hello" not in text and "Body text" not in text
 
 
-def test_code_attempts_are_limited(client, outbox):
+def test_code_attempts_are_limited(client, outbox, sent):
     _, tok = make_user("alice")
     as_user(client, tok)
     assert client.post("/api/alerts/channels/email", json={"email": "a@example.org"}, headers=ORIGIN).status_code == 202
