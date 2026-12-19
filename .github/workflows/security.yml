@@ -215,6 +215,32 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
 
+  trivy-image:
+    # The images that actually ship (OS packages in the base layers included), not only the source
+    # tree that trivy-fs sees. Built locally, never pushed. Phase 8.9, chat.md #127.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: backend, context: backend }
+          - { name: web, context: apps/web }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build ${{ matrix.name }} image (not pushed)
+        run: docker build -t aegis-${{ matrix.name }}:ci ${{ matrix.context }}
+      - name: Trivy (${{ matrix.name }} image)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v0.69.3  # same pinned binary as trivy-fs
+          scan-type: image
+          image-ref: aegis-${{ matrix.name }}:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
 # Every action is pinned to a full commit SHA (tags can be moved or deleted; see
 # docs.github.com/en/actions/reference/security/secure-use). Dependabot proposes updates weekly.
 # TODO: OWASP ZAP baseline against a docker-compose preview.

@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: scan the built images (branch `ci/trivy-image`)
+- CI now builds the backend and web images (without publishing them) and scans each one with
+  Trivy, including the operating-system packages in the base images, which the source scan
+  can't see. A fixable high or critical problem fails the build.
+
 ## Threat model: Code Guard (branch `docs/tm-codeguard`)
 - New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
   of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
