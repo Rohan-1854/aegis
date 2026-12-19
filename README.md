@@ -93,7 +93,9 @@ in a transaction. Retries reuse the existing row. Suppressed copies appear as co
 Only the account recovery event bypasses this limit.
 
 From `backend`, run `python -m tools.alert_deadletters` with the same migration connection settings
-as Alembic. The CSV groups retained terminal failures by UTC day, channel and failure category.
+as Alembic. With an upgraded Compose stack, run
+`docker compose -f infra/docker-compose.yml run --rm --no-deps migrate python -m tools.alert_deadletters`.
+The CSV groups retained terminal failures by UTC day, channel and failure category.
 It excludes failures before this migration with unknown completion dates. Deleting a channel removes
 its outbox history, so the report is a snapshot of retained failures.
 
