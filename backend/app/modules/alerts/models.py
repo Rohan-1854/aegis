@@ -56,8 +56,27 @@ class AlertDelivery(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AlertCodeRequest(Base):
+    """Quota-charged email verification request, claimed and issued by the worker."""
+
+    __tablename__ = "alert_code_requests"
+    __table_args__ = (CheckConstraint("status IN ('pending','claimed','sending','sent','failed','verified')",
+                                      name="alert_code_request_status"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    channel_id: Mapped[str] = mapped_column(ForeignKey("alert_channels.id", ondelete="CASCADE"), index=True)
+    # Kept for at most 24 hours to enforce the per-address issue quota across channel recreation.
+    address_key: Mapped[str] = mapped_column(String(254), index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retry_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    code_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class AlertCode(Base):
-    """Short-lived code: email verification (6 digits) or a Telegram link token."""
+    """Hash-only email verification code or a Telegram link token."""
 
     __tablename__ = "alert_codes"
 
@@ -68,6 +87,8 @@ class AlertCode(Base):
     code_hash: Mapped[str] = mapped_column(String(64), index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    issue_request_id: Mapped[str | None] = mapped_column(
+        ForeignKey("alert_code_requests.id", ondelete="CASCADE"), nullable=True, index=True)
 
 
 class AlertState(Base):
