@@ -116,6 +116,8 @@ services:
   worker:
     build: ../backend
     command: ["python", "-m", "app.modules.alerts.worker"]
+    # The image's HEALTHCHECK probes the API on :8000, which the worker doesn't serve.
+    healthcheck: { disable: true }
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis_worker_login@db:5432/aegis
@@ -151,6 +153,14 @@ services:
     build: ../backend
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
               "--ssl-keyfile", "/run/secrets/scanner.key", "--ssl-certfile", "/run/secrets/scanner.crt"]
+    # Liveness only: is the TLS listener accepting connections? (The image's HEALTHCHECK probes
+    # the API on :8000, which the scanner doesn't serve.) A TCP connect needs no CA file and
+    # never turns certificate checking off.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8100), 3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN}
