@@ -183,7 +183,11 @@ def test_email_verify_and_delivery(client, outbox, sent):
     with SessionLocal() as db:
         service.notify(db, uid, "x", "high", "Hello", "Body text", "/vault")
         service.notify(db, uid, "y", "low", "Quiet", "Low alerts stay in the app", "/vault")  # below 'medium'
-    assert drain() == 1
+    delivered = drain()
+    with SessionLocal() as db:
+        statuses = [(d.status, d.error) for d in db.scalars(
+            select(AlertDelivery).join(Notification).where(Notification.user_id == uid))]
+    assert delivered == 1, statuses
     mails = sorted(outbox.glob("*.eml"))
     assert len(mails) == before + 1
     text = mails[-1].read_text(encoding="utf-8")
