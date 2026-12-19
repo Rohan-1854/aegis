@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Callable
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import utcnow
@@ -192,6 +192,14 @@ def send(ch: AlertChannel, n: Notification) -> None:
         payload.update(endpoint=ch.target.get("endpoint"), p256dh=keys.get("p256dh"), auth=keys.get("auth"))
     notify_external(payload)
 
+
+def _disable_channel(db: Session, ch: AlertChannel) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_disable_alert_channel(ch.id)))
+        db.expire(ch, ["verified"])
+    else:
+        ch.verified = False
+
 def process_pending(db: Session, limit: int = 50) -> int:
     """Deliver due outbox rows. Safe to run from several processes: rows are claimed atomically."""
     now = utcnow()
@@ -217,7 +225,8 @@ def process_pending(db: Session, limit: int = 50) -> int:
         except senders.GoneError as e:
             d.status, d.error = "failed", str(e)[:200]
             if ch:
-                ch.verified, ch.last_error = False, f"Turned off: {e}"[:200]
+                _disable_channel(db, ch)
+                ch.last_error = f"Turned off: {e}"[:200]
         except Exception as e:  # SendError or anything unexpected: retry with backoff
             msg = str(e)[:200] if isinstance(e, senders.SendError) else type(e).__name__
             d.error = msg
@@ -229,7 +238,8 @@ def process_pending(db: Session, limit: int = 50) -> int:
                 ch.fail_count += 1
                 ch.last_error = msg
                 if ch.fail_count >= MAX_FAILS:
-                    ch.verified, ch.last_error = False, f"Turned off after repeated failures: {msg}"[:200]
+                    _disable_channel(db, ch)
+                    ch.last_error = f"Turned off after repeated failures: {msg}"[:200]
         db.commit()
     return done
 

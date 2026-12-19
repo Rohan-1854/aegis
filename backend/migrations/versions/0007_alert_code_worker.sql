@@ -34,8 +34,8 @@ GRANT SELECT(type,target,label,fail_count,last_error) ON @schema@.alert_channels
 GRANT INSERT, UPDATE(target,label,verified,fail_count,last_error) ON @schema@.alert_channels TO aegis_gate;
 CREATE POLICY gate_linked_telegram ON @schema@.alert_channels FOR INSERT TO aegis_gate
     WITH CHECK (type = 'telegram');
-CREATE POLICY gate_update_telegram ON @schema@.alert_channels FOR UPDATE TO aegis_gate
-    USING (true) WITH CHECK (type = 'telegram');
+CREATE POLICY gate_update_alert_channel ON @schema@.alert_channels FOR UPDATE TO aegis_gate
+    USING (true) WITH CHECK (true);
 
 -- The API can request only Telegram link rows directly. Email hashes and attempts are handled by
 -- aegis_verify_email_code and are never readable or writable as arbitrary API rows.
