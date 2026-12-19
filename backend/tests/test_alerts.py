@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.tenant import bind_identity
 from app.core.db import AuditEvent, SessionLocal
 from app.modules.alerts import senders, service, worker
 from app.modules.alerts.models import AlertChannel, AlertCode, AlertDelivery, Notification
@@ -67,6 +68,7 @@ def test_new_device_sign_in(client):
     uid, tok = make_user("alice")
     as_user(client, tok)
     with SessionLocal() as db:
+        bind_identity(db, uid)
         record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # first ever: no alert
         record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # same device: no alert
         record(db, "auth.login", "success", FakeReq(SAFARI_IPHONE), user_id=uid)  # new device: alert
@@ -110,6 +112,7 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 
     monkeypatch.setattr(service, "notify", boom)
     with SessionLocal() as db:
+        bind_identity(db, uid)
         record(db, "vault.passkey_unlock_enabled", "success", None, user_id=uid)  # must not raise
         assert db.scalar(select(AuditEvent).where(AuditEvent.user_id == uid))
 

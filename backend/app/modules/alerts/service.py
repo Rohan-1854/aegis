@@ -37,12 +37,16 @@ class Rule:
 
 
 def _grant_owner(db: Session, d: dict, _uid: str | None) -> str | None:
+    if d.get("owner"):
+        return d["owner"]
     from app.modules.vault.models import EmergencyGrant
     g = db.get(EmergencyGrant, d.get("grant", ""))
     return g.owner_id if g else None
 
 
 def _vault_owner(db: Session, d: dict, _uid: str | None) -> str | None:
+    if d.get("owner"):
+        return d["owner"]
     from app.modules.vault.models import Vault
     v = db.get(Vault, d.get("vault", ""))
     return v.owner_id if v else None
