@@ -24,6 +24,9 @@ jobs:
         with: { python-version: "3.13" }
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: ReDoS timings (slowest 15 cases, for calibrating PER_CASE_BUDGET)
+        env: { AEGIS_REDOS_REPORT: "1" }
+        run: python -m pytest -q -s tests/test_redos.py::test_scamcheck_engine_has_no_slow_patterns | grep -E '^ +[0-9.]+s ' | sort -rn | head -15
       - name: Dependency audit (pip-audit)
         run: |
           python -m venv "$RUNNER_TEMP/pip-audit"
