@@ -5,7 +5,7 @@ import math
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -131,10 +131,24 @@ def list_vaults(user: User = Depends(current_user), db: Session = Depends(get_db
     rows = db.execute(
         select(Vault, VaultMember).join(VaultMember, VaultMember.vault_id == Vault.id).where(VaultMember.user_id == user.id)
     ).all()
-    member_counts = dict(db.execute(
-        select(VaultMember.vault_id, func.count()).where(VaultMember.vault_id.in_([v.id for v, _ in rows])).group_by(VaultMember.vault_id)
-    ).all()) if rows else {}
-    owners = {u.id: u.display_name for u in db.scalars(select(User).where(User.id.in_({v.owner_id for v, _ in rows})))} if rows else {}
+    if not rows:
+        return []
+    if db.get_bind().dialect.name == "postgresql":
+        # Members can see the roster but cannot read other members' wrapped keys.
+        roster = func.aegis_roster(Vault.id).table_valued("user_id", "display_name").lateral()
+        owner_name = func.max(roster.c.display_name).filter(roster.c.user_id == Vault.owner_id)
+        summary = db.execute(
+            select(Vault.id, Vault.owner_id, func.count(), owner_name).select_from(Vault)
+            .join(roster, true()).where(Vault.id.in_([v.id for v, _ in rows]))
+            .group_by(Vault.id, Vault.owner_id)
+        ).all()
+        member_counts = {vid: count for vid, _, count, _ in summary}
+        owners = {uid: name for _, uid, _, name in summary}
+    else:
+        member_counts = dict(db.execute(
+            select(VaultMember.vault_id, func.count()).where(VaultMember.vault_id.in_([v.id for v, _ in rows])).group_by(VaultMember.vault_id)
+        ).all())
+        owners = {u.id: u.display_name for u in db.scalars(select(User).where(User.id.in_({v.owner_id for v, _ in rows})))}
     counts = dict(db.execute(
         select(VaultItem.vault_id, func.count()).where(VaultItem.vault_id.in_([v.id for v, _ in rows])).group_by(VaultItem.vault_id)
     ).all()) if rows else {}

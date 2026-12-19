@@ -187,10 +187,18 @@ def shared_data():
 
 
 def test_family_write_boundaries_and_cascades(runtime, shared_data):
+    from types import SimpleNamespace
+
+    from app.modules.vault.routes import list_vaults
+
     owner, member, personal, family, secret, shared, _ = shared_data
     with Session(runtime) as db:
         bind_identity(db, member)
         assert db.scalars(sa.select(VaultItem.id)).all() == [shared]
+        listing = list_vaults(SimpleNamespace(id=member), db)
+        assert len(listing) == 1
+        assert listing[0]["member_count"] == 2
+        assert listing[0]["owner_name"]
         assert db.scalar(sa.select(sa.func.aegis_usage(owner))) == 84
         assert db.scalar(sa.select(VaultFile.id)) is None
         assert db.execute(sa.update(VaultItem).where(VaultItem.id == shared).values(version=2)).rowcount == 1
@@ -215,8 +223,9 @@ def test_family_write_boundaries_and_cascades(runtime, shared_data):
         assert db.scalars(sa.select(VaultItem.id)).all() == [secret]
 
 
-def test_contact_read_only_after_wait_and_revocation(runtime, shared_data):
-    _, member, personal, _, secret, _, grant = shared_data
+@pytest.mark.parametrize("action", ["deny", "revoke"])
+def test_contact_read_only_after_wait_and_revocation(runtime, shared_data, action):
+    owner, member, personal, _, secret, _, grant = shared_data
     with Session(runtime) as db:
         bind_identity(db, member)
         assert not db.scalar(sa.select(sa.func.aegis_released(personal)))
@@ -224,8 +233,13 @@ def test_contact_read_only_after_wait_and_revocation(runtime, shared_data):
         db.commit()
         projection = sa.func.aegis_contact(grant).table_valued("wrapped_vk")
         assert db.scalar(sa.select(projection.c.wrapped_vk)) is None
-        assert db.execute(sa.update(EmergencyGrant).where(EmergencyGrant.id == grant)
-                          .values(requested_at=utcnow() - timedelta(days=2))).rowcount == 0
+        assert not db.scalar(sa.select(sa.func.aegis_deny_contact(grant)))
+        for change in (dict(requested_at=utcnow() - timedelta(days=2)), dict(status="requested"),
+                       dict(wait_hours=1)):
+            with pytest.raises(sa.exc.ProgrammingError) as denied:
+                db.execute(sa.update(EmergencyGrant).where(EmergencyGrant.id == grant).values(**change))
+            assert denied.value.orig.sqlstate == "42501"
+            db.rollback()
         assert db.get(VaultItem, secret) is None
         db.commit()
         with SessionLocal() as seed:
@@ -237,8 +251,14 @@ def test_contact_read_only_after_wait_and_revocation(runtime, shared_data):
         assert db.execute(sa.delete(VaultItem).where(VaultItem.id == secret)).rowcount == 0
         assert db.execute(sa.update(VaultItem).where(VaultItem.id == secret).values(version=2)).rowcount == 0
         db.commit()
-        with SessionLocal() as seed:
-            seed.delete(seed.get(EmergencyGrant, grant))
-            seed.commit()
+        bind_identity(db, owner)
+        if action == "deny":
+            assert db.scalar(sa.select(sa.func.aegis_deny_contact(grant)))
+            assert not db.scalar(sa.select(sa.func.aegis_deny_contact(grant)))
+        else:
+            assert db.execute(sa.delete(EmergencyGrant).where(EmergencyGrant.id == grant)).rowcount == 1
+        db.commit()
+        bind_identity(db, member)
         assert db.scalar(sa.select(VaultItem.id).where(VaultItem.id == secret)) is None
+        assert db.scalars(sa.select(VaultFile.status)).all() == []
         assert db.scalar(sa.select(projection.c.wrapped_vk)) is None
