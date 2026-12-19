@@ -28,6 +28,8 @@ Only the API may consume. Lock the pending row for the session account and persi
 
 Proposed default is 60 external rows per user per rolling hour across all channel kinds. Serialize fanout by user in the enqueue transaction. Deduplicate first, count each newly queued external row once regardless of delivery outcome, and exclude retries. Preserve the in-app event and increment the user's visible suppression counter for each omitted row. Test races at the last slot and channel deletion during the window.
 
+Exempt only the server-generated account-recovered notice from the per-user fanout cap. Never let request data select the exemption. Exempt rows do not consume ordinary slots. At full quota test that the recovery notice queues and reaches each verified channel while the next ordinary event remains suppressed. Verify that an ordinary event with identical display text cannot bypass the cap.
+
 Map errors in code to provider_rejected, provider_unavailable, invalid_destination, timeout or other before persistence. Never store raw provider text. Keep failing or disabled status visible to the channel owner. Operators run python -m tools.alert_deadletters under the migrator role. Output terminal failure counts only, grouped by UTC day, channel kind and category. No HTTP admin endpoint, identifiers, destinations or message content. Test aggregate output with sensitive fixture values.
 
 ## Validation gates
