@@ -12,6 +12,10 @@ Newest first. Each entry matches a commit on GitHub.
   rate limits per client, no direct access to the API, and dropping clients that stall.
 - Fixes the agreed design's Vault upload path (`/api/vault/vaults/...`), which the earlier pattern
   would have missed.
+- Starting the whole stack in CI for the first time found two bugs in the Docker setup, both fixed:
+  the database setup step ran a bare `psql` (its command was split into words) and so failed on
+  every start, and Vault file uploads failed because the API had nowhere writable to keep the
+  encrypted files (they now go on their own storage volume).
 
 ## Design: signing published images (PR #52)
 - New design for the day Aegis images are first published: each release image is scanned,
