@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Threat model brought up to date (PR #31, merged)
+- Rows for work merged since v0.2 now say "implemented", with the PR and the test that proves it (proof freshness,
+  legacy TLS, scanner result contract, ReDoS, alert templates, shared rate limiter, scanner connection budget, SBOM).
+- New row: restarting the rate-limit store resets every limit (at most one rate-limit window, 60 seconds by default), accepted as a known limit.
+
 ## Dependabot: Node major versions chosen by hand (PR #30, merged)
 - Dependabot no longer proposes new major versions of the `node` image or of `@types/node`; smaller updates
   still come through. Whether security fixes needing a new major are also held back is unverified, so
