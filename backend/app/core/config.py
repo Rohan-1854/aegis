@@ -5,7 +5,7 @@ which is populated from a secrets manager (HashiCorp Vault / cloud KMS).
 """
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,10 +26,13 @@ class Settings(BaseSettings):
     cookie_name: str = "aegis_session"
 
     # Rate limits (requests per window, per client key)
-    rate_limit_auth: int = 10
-    rate_limit_scan: int = 30
-    rate_limit_breach: int = 300  # one lookup per password; a vault check makes many
-    rate_limit_window_seconds: int = 60
+    redis_host: str = ""
+    redis_port: int = Field(default=6379, ge=1, le=65535)
+    redis_password: SecretStr = SecretStr("")
+    rate_limit_auth: PositiveInt = 10
+    rate_limit_scan: PositiveInt = 30
+    rate_limit_breach: PositiveInt = 300  # one lookup per password; a vault check makes many
+    rate_limit_window_seconds: PositiveInt = 60
 
     # Max size of a pasted message/email for Scam Check (bytes)
     scamcheck_max_input: int = 100_000

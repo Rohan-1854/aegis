@@ -168,7 +168,9 @@ def _add_missing_columns() -> None:
                     ddl += f" NOT NULL DEFAULT {int(default)}"
                 elif isinstance(default, int):
                     ddl += f" NOT NULL DEFAULT {default}"
-                conn.execute(text(ddl))
+                # DDL built only from our own model metadata (no user input), dev SQLite only.
+                # Temporary: removed when Alembic replaces this (Topic 2 D).
+                conn.execute(text(ddl))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
 
 
 def get_db() -> Iterator[Session]:

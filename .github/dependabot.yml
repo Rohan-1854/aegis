@@ -17,3 +17,13 @@ updates:
     directory: /apps/web
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+  # Container images are pinned by digest (tag kept for readability). These entries are meant to move
+  # the pins; UNVERIFIED until a Dependabot run on the default branch is observed to do so.
+  - package-ecosystem: docker
+    directories: [/backend, /apps/web]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: docker-compose
+    directory: /infra
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

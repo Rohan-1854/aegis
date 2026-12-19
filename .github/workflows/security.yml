@@ -58,7 +58,31 @@ jobs:
           export AEGIS_MIGRATION_URL="$AEGIS_TEST_DATABASE_URL"
           python -m alembic upgrade head
           python -m alembic check
-      - run: python -m pytest -q
+      - name: Backend tests including the shared Redis window
+        run: |
+          export TEST_REDIS_PASSWORD="$(openssl rand -hex 32)"
+          export TEST_REDIS_PORT=6379
+          export REDIS_PASSWORD="$TEST_REDIS_PASSWORD"
+          docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
+            --env REDIS_PASSWORD --memory 192m \
+            --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh
+          docker exec limiter redis-server --version | grep -F "v=7."
+          trap 'docker rm -f limiter' EXIT
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec limiter sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "Redis did not become ready within 30 attempts" >&2
+            exit 1
+          fi
+          python -m pytest -q
+
 
   web-build:
     runs-on: ubuntu-latest
