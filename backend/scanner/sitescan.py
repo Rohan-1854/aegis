@@ -83,7 +83,7 @@ def https_checks(host: str, tls: TLSInfo, http_res: FetchResult | None, legacy: 
                        if no_service else "Renew or fix the certificate so it matches this domain and comes from a trusted authority."))
     else:
         c.append(Check("https", "https", "pass", "high", "HTTPS works",
-                       f"Valid certificate from {tls.issuer or 'a trusted authority'}" + (f" ({tls.version})." if tls.version else ".")))
+                       f"Valid certificate from {(tls.issuer or 'a trusted authority')[:100]}" + (f" ({tls.version})." if tls.version else ".")))
         days = _days_left(tls.not_after, now)
         if days is not None:
             if days < 14:
@@ -169,7 +169,7 @@ def header_checks(res: FetchResult) -> list[Check]:
                        "Full page addresses (which can include private details) may leak to other sites.",
                        "Add: Referrer-Policy: strict-origin-when-cross-origin"))
 
-    leaks = [f"{k}: {h(k)}" for k in ("server", "x-powered-by", "x-aspnet-version") if h(k) and re.search(r"\d", h(k) or "")]
+    leaks = [f"{k}: {(h(k) or '')[:100]}" for k in ("server", "x-powered-by", "x-aspnet-version") if h(k) and re.search(r"\d", h(k) or "")]
     if leaks:
         c.append(Check("version_leak", "headers", "warn", "low", "Server software versions are public",
                        "; ".join(leaks) + ". This tells attackers exactly which known bugs to try.",
@@ -249,7 +249,7 @@ def email_checks(domain: str, dns: Callable[[str, str], list[str]]) -> list[Chec
 def dns_checks(domain: str, dns: Callable[[str, str], list[str]]) -> list[Check]:
     caa = dns(domain, "CAA")
     if caa:
-        return [Check("caa", "dns", "pass", "low", "Certificate issuers are restricted (CAA)", "; ".join(caa[:3]))]
+        return [Check("caa", "dns", "pass", "low", "Certificate issuers are restricted (CAA)", "; ".join(v[:200] for v in caa[:3]))]
     return [Check("caa", "dns", "warn", "low", "No CAA record",
                   "Any certificate authority may issue certificates for your domain.",
                   f'Add CAA on {domain}: 0 issue "letsencrypt.org" (use your actual certificate provider)')]
