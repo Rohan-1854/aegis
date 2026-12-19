@@ -99,7 +99,6 @@ services:
       AEGIS_SCANNER_URL: https://scanner:8100
       AEGIS_SCANNER_CA_FILE: /run/secrets/scanner-ca.pem
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
-      AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       AEGIS_VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     volumes:
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
