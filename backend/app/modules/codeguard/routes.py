@@ -81,6 +81,13 @@ def _repo(db: Session, rid: str, user: User) -> CodeGuardRepo:
     return row
 
 
+def _repo_for_update(db: Session, rid: str, user: User) -> CodeGuardRepo:
+    row = db.scalar(select(CodeGuardRepo).where(CodeGuardRepo.id == rid).with_for_update())
+    if not row or row.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Repository not found")
+    return row
+
+
 def _latest(db: Session, rid: str) -> CodeGuardReport | None:
     return db.scalar(select(CodeGuardReport).where(CodeGuardReport.integration_id == rid)
                      .order_by(CodeGuardReport.created_at.desc(), CodeGuardReport.id.desc()).limit(1))
@@ -306,7 +313,9 @@ def verify_repo(rid: str, request: Request, user: User = Depends(current_user), 
         result = scanner_client.verify(full_name, digest, repo_id=repo_id)
     except scanner_client.CodeGuardError as exc:
         _scanner_failure(db, rid, user, request, snap, exc)
-    current = _repo(db, rid, user)
+    # Serialize report insertion and retention for this integration. Without the row lock,
+    # simultaneous scans could each prune the same oldest row and exceed KEEP_REPORTS.
+    current = _repo_for_update(db, rid, user)
     if not _same(current, snap):
         db.rollback()
         raise _state_conflict()
