@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Threat model: slow websites, database logins, measured scan limits (branch `docs/tm-deadline-roles`)
+- New row for the 15-second limit on slow websites (PR #36); the database logins and the worker's encrypted scanner
+  connection are marked built (PR #38); the per-website limit now cites measured connection counts.
+
 ## Scanner: time limit for slow websites (PR #36, merged)
 - A website that sends its reply one byte at a time could keep a scanner connection open for days, because the
   timeout only applied to each wait. Every request now has a 15-second total limit, and a scan that is stopped
