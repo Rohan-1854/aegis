@@ -6,6 +6,7 @@ from pathlib import Path
 
 from app.core.db import Base
 from app.modules.alerts import models as alerts
+from app.modules.codeguard import models as codeguard
 from app.modules.sitescan import models as sitescan
 from app.modules.vault import models as vault
 

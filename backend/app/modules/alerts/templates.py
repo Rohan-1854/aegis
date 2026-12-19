@@ -50,6 +50,10 @@ ALERT_TEMPLATES: dict[str, tuple[str, str, str]] = {
     "site.new_problem": ("New website security issue", "Review the finding in Site Scan.", "/sites"),
     "site.grade_drop": ("Website grade dropped", "Review the latest report in Site Scan.", "/sites"),
     "site.unverified": ("Website verification lost", "Verify ownership again in Site Scan.", "/sites"),
+    "codeguard.proof_lost": ("Repository proof could not be confirmed",
+                             "A Code Guard ownership check failed. Sign in to verify the repository again.", "/code"),
+    "codeguard.new_finding": ("New high-risk code issue",
+                               "A repository check found a high-risk issue. Sign in to review it in Code Guard.", "/code"),
 }
 
 GENERIC_TEMPLATE = ("Security alert", "Open Aegis to review this alert.", "/alerts")
