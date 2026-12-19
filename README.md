@@ -89,6 +89,18 @@ requests through the web proxy therefore share its network bucket. Before public
 deployment, configure a trusted ingress that replaces incoming forwarding headers
 with the real peer address and trust only that ingress in Uvicorn. Never trust all peers.
 
+A reference ingress does exactly this: nginx terminates TLS on `127.0.0.1:443`, sends `/api/*`
+to the API and everything else to web, and the API trusts forwarded headers only from nginx's
+fixed address (design: `docs/design/INGRESS.md`). Make a certificate for `localhost` first, then
+start it with the override file:
+
+    openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=localhost" \
+      -addext "subjectAltName=DNS:localhost" -keyout infra/secrets/ingress.key -out infra/secrets/ingress.crt
+    docker compose -f infra/docker-compose.yml -f infra/docker-compose.ingress.yml up --build
+
+The site is then at `https://localhost` (your browser will warn about the self-made certificate).
+CI starts the same stack and checks it (`infra/ingress/ci.sh`).
+
 Protected routes return 429 with `Retry-After` when the window is full and 503
 if Redis is unavailable. Reading Vault keys still requires authentication during
 an outage. Routes without a limiter stay available. Redis uses a 96 MiB limit
@@ -111,7 +123,7 @@ backend/scanner/             isolated worker for all outbound requests (SSRF-har
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
-docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard)
+docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard, image signing)
 readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit
 ```

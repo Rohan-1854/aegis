@@ -33,10 +33,14 @@ services:
   provision:
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     entrypoint: ["/bin/sh", "-ec"]
-    command: >-
-      psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
-      -f /opt/aegis/bootstrap.sql
-      && /bin/sh /opt/aegis/logins.sh
+    # One list item = one argument, so `sh -ec` gets the whole script (a plain string would be split
+    # into words and sh would run only "psql"). $$ leaves the variables for the container's shell,
+    # which has them from `environment:`; Compose would fill a single $ from the host (blank).
+    command:
+      - >-
+        psql -X -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+        -f /opt/aegis/bootstrap.sql
+        && /bin/sh /opt/aegis/logins.sh
     environment:
       PGHOST: db
       POSTGRES_DB: aegis
@@ -104,6 +108,7 @@ services:
       AEGIS_SCANNER_CA_FILE: /run/secrets/scanner-ca.pem
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
       AEGIS_VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      AEGIS_STORAGE_DIR: /var/lib/aegis/vault
     volumes:
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
       - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
@@ -113,6 +118,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - vaultfiles:/var/lib/aegis/vault  # encrypted file chunks only; the root filesystem is read-only
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
@@ -256,3 +262,4 @@ networks:
 volumes:
   pgdata: {}
   limiterdata: {}
+  vaultfiles: {}
