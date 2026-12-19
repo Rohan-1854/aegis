@@ -124,6 +124,7 @@ backend/scanner/             isolated worker for all outbound requests (SSRF-har
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
+docs/security/ROUTES.md      generated security map of every API endpoint
 docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard, image signing)
 readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit
