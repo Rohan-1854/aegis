@@ -223,13 +223,24 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: backend, context: backend }
-          - { name: web, context: apps/web }
+          # smoke: the image still starts what it ships, and pip/npm are really gone from it
+          - name: backend
+            context: backend
+            smoke: >-
+              docker run --rm aegis-backend:ci python -c "import app.main, scanner.main, notifier.main" &&
+              ! docker run --rm aegis-backend:ci python -m pip --version
+          - name: web
+            context: apps/web
+            smoke: >-
+              docker run --rm aegis-web:ci node -e "require('fs').accessSync('node_modules/next/dist/bin/next')" &&
+              ! docker run --rm aegis-web:ci sh -c "command -v npm"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
       - name: Build ${{ matrix.name }} image (not pushed)
         run: docker build -t aegis-${{ matrix.name }}:ci ${{ matrix.context }}
+      - name: Smoke-test ${{ matrix.name }} image
+        run: ${{ matrix.smoke }}
       - name: Trivy (${{ matrix.name }} image)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
