@@ -64,8 +64,20 @@ def scanner_text(target: str, frag: str) -> str:
 
 
 def scanner_cases() -> dict[str, tuple[str, str]]:
-    return {f"scanner_{t}:{n}": (f"scanner:{t}", scanner_text(t, f))
-            for t in SCANNER_TARGETS for n, f in SCANNER_PUMPS.items()}
+    out = {f"scanner_{t}:{n}": (f"scanner:{t}", scanner_text(t, f))
+           for t in SCANNER_TARGETS for n, f in SCANNER_PUMPS.items()}
+    # Notifier inputs are short (Delivery.email max_length=254; Telegram text over 128 is dropped
+    # before matching), so these cases pump to those caps, not the Scam Check cap.
+    out.update({f"notifier_email:{n}": ("scanner:notifier_email", pumped(f, EMAIL_CAP)) for n, f in NOTIFIER_PUMPS.items()})
+    out.update({f"notifier_start:{n}": ("scanner:notifier_start", pumped(f, START_CAP)) for n, f in NOTIFIER_PUMPS.items()})
+    return out
+
+
+EMAIL_CAP, START_CAP = 254, 128
+NOTIFIER_PUMPS = {
+    "dots": ".", "dot_label": "a.", "hyphen_label": "a-", "word": "a", "at": "a@", "at_dot": "@a.", "dotdot": "..",
+    "tld": "a.bc", "start": "/start ", "start_at": "/start@", "token": "A_-", "space": " ",
+}
 
 
 def run_scanner(target: str, text: str) -> None:
@@ -92,6 +104,15 @@ def run_scanner(target: str, text: str) -> None:
         sitescan.email_checks("example.org", dns)
     elif target == "caa":
         sitescan.dns_checks("example.org", lambda name, rtype: [text])
+    elif target == "notifier_email":
+        from notifier.main import EMAIL_RE
+        assert len(text) <= EMAIL_CAP
+        EMAIL_RE.fullmatch(text)
+        EMAIL_RE.fullmatch(text[:-2] + "@a.bc")
+    elif target == "notifier_start":
+        from notifier.main import START_TOKEN_RE
+        assert len(text) <= START_CAP
+        START_TOKEN_RE.fullmatch(text.strip())
     else:
         raw = text.encode()
         for _, _, looks_real in sitescan.PROBES:
@@ -100,6 +121,7 @@ def run_scanner(target: str, text: str) -> None:
 
 def run(names: list[str], q) -> None:  # executed in the child process
     from app.modules.scamcheck.engine import collect
+    import notifier.main  # noqa: F401  imported before timing, so a case measures only its regex work
 
     all_cases = {**cases(), **scanner_cases()}
     for name in names:
