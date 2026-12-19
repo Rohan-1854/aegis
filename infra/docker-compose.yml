@@ -116,6 +116,8 @@ services:
   worker:
     build: ../backend
     command: ["python", "-m", "app.modules.alerts.worker"]
+    # The image's HEALTHCHECK probes the API on :8000, which the worker doesn't serve.
+    healthcheck: { disable: true }
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis_worker_login@db:5432/aegis
@@ -151,6 +153,13 @@ services:
     build: ../backend
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
               "--ssl-keyfile", "/run/secrets/scanner.key", "--ssl-certfile", "/run/secrets/scanner.crt"]
+    # The image's HEALTHCHECK probes the API on :8000. Probe our own /health over the real TLS
+    # listener, verifying the certificate against the internal CA and the "scanner" name.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://scanner:8100/health', timeout=3, context=ssl.create_default_context(cafile='/run/secrets/scanner-ca.pem'))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN}
@@ -158,6 +167,7 @@ services:
     volumes:  # the server key is mounted into the scanner only
       - ./secrets/scanner.key:/run/secrets/scanner.key:ro
       - ./secrets/scanner.crt:/run/secrets/scanner.crt:ro
+      - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only (healthcheck)
     networks: [scan, egress]
     read_only: true
     tmpfs: [/tmp]
