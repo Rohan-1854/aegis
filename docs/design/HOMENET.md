@@ -38,9 +38,9 @@ flowchart LR
    no colours that imply safe or unsafe, and nothing is shared with other modules.
 4. **Save (optional).** Saving is off by default; unsaved work lives only in page memory and is
    cleared on sign-out, leaving the page and `pagehide`. To save, the user picks a vault. Before
-   the save button works the page states who can read it: "Only you" for a personal vault, or the
-   named members of a family vault, and for any vault with an emergency-access grant, that the
-   grantee can read it after the grant takes effect.
+   the save button works the page states who can read it. Personal vault: "you", plus any emergency
+   contacts once their access takes effect (emergency access covers only the personal vault,
+   `backend/app/modules/vault/emergency.py:3,94`). Family vault: its named members.
 5. **Delete.** One action deletes the saved item; the Vault's existing deletion rules apply. A
    "clear" action empties unsaved work.
 
@@ -85,7 +85,7 @@ is UNVERIFIED).
 | Threat | Mitigation |
 | --- | --- |
 | The inventory is a map for an attacker (which camera, which old router) | Saved only by choice, only encrypted in the Vault; audience stated before saving |
-| A family member or emergency grantee reads it unexpectedly | The save step names everyone who can read the chosen vault, emergency grantees included |
+| A family member or emergency contact reads it unexpectedly | The save step names everyone who can read the chosen vault: family members, or for the personal vault its emergency contacts |
 | The user types a router or Wi-Fi password into a free-text field | No secret fields; a fixed warning; free text limited to names and locations. A detector is out of scope (AI Guard covers pasted secrets separately) |
 | The checklist gives wrong or outdated advice | Each item cites its source; archived sources are marked; items without a source are left out |
 | Someone reads "all done" as "my network is safe" | No score, no green state; the summary says Aegis cannot check the router |
@@ -96,7 +96,7 @@ is UNVERIFIED).
 - Unit: inventory limits (count, field lengths, serialised size), checklist state, clear and
   delete.
 - Component: keyboard use, accessible errors, markup rendered as text, the audience statement for
-  personal, family and emergency-granted vaults, and that saving is impossible before it's shown.
+  a personal vault with and without emergency contacts, and for a family vault, and that saving is impossible before it's shown.
 - Round trip: save, reload and decrypt in a test vault; delete removes it.
 - Leak check in a production build with a unique marker in every field: no request other than the
   encrypted Vault write carries it, and nothing lands in storage, the console or error reporting.
