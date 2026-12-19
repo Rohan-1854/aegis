@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.alerts import senders
-from app.modules.alerts.models import AlertChannel, AlertCode, Notification
+from app.modules.alerts.models import AlertChannel, AlertCode, AlertCodeRequest, Notification
 from app.modules.alerts.service import LEVEL, notify, valid_email
 from app.modules.alerts.webpush import valid_endpoint
 from app.modules.alerts.worker import code_hash
@@ -36,7 +36,7 @@ class NewEmail(Strict):
 
 
 class VerifyCode(Strict):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^\d{10}$")
 
 
 class PushKeys(Strict):
