@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Docs: Code Guard in the README (branch `docs/readme-codeguard`)
+- The roadmap now shows Code Guard as in progress (scanner merged, API and dashboard in review),
+  and the guide index links the Code Guard guide.
+
 ## Threat model: Code Guard (branch `docs/tm-codeguard`)
 - New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
   of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
