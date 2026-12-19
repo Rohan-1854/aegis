@@ -65,6 +65,9 @@ def _site_out(db: Session, s: Site) -> dict:
 # must be a JSON object, and its error text is never relayed unless it is one we wrote.
 MAX_REPLY = 256_000
 SCANNER_MESSAGES = {"We couldn't reach that website. Check the address."}
+# The scanner's connection budget for this website is spent (scanner/netguard.py ConnectionBudget).
+# Generic on purpose: it doesn't say whether other accounts scan the same site.
+BUSY = "This website was scanned recently. Try again later."
 _transport: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport
 
 
@@ -101,6 +104,8 @@ def _scanner(path: str, body: dict, timeout: float) -> dict:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail if isinstance(detail, str) and detail in SCANNER_MESSAGES
                             else "We couldn't scan that address")
+    if code == 429:  # budget: nothing is stored; a blocked proof is UNAVAILABLE, never proof loss
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, BUSY)
     if code != 200:
         raise _unavailable()
     return reply

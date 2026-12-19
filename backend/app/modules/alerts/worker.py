@@ -12,6 +12,7 @@ import threading
 import time
 from datetime import timedelta
 
+from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -20,6 +21,7 @@ from app.core.db import SessionLocal, utcnow
 from app.core.security import _aware
 from app.modules.alerts import senders, service
 from app.modules.alerts.models import AlertChannel, AlertCode, AlertState
+from app.modules.audit.service import record
 
 log = logging.getLogger("aegis.alerts.worker")
 RESCAN_EVERY = timedelta(days=7)
@@ -106,6 +108,12 @@ def rescan_sites(db: Session) -> None:
         if last and _aware(last.created_at) < utcnow() - RESCAN_EVERY:
             try:
                 perform_scan(db, s)
+            except HTTPException as e:
+                db.rollback()
+                if e.status_code == 429:  # budget spent: deferred to a later run; last report kept as is
+                    record(db, "site.scan_deferred", "deferred", user_id=s.user_id, details={"host": s.host})
+                else:
+                    log.warning("weekly rescan of a site failed: %s", e.status_code)
             except Exception as e:
                 db.rollback()
                 log.warning("weekly rescan of a site failed: %s", type(e).__name__)
