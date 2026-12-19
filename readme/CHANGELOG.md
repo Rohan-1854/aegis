@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Threat model brought up to date (branch `docs/threat-model-merged-state`)
+- Rows for work merged since v0.2 now say "implemented", with the PR and the test that proves it (proof freshness,
+  legacy TLS, scanner result contract, ReDoS, alert templates, shared rate limiter, scanner connection budget, SBOM).
+- New row: restarting the rate-limit store resets every limit (at most one 3-minute window), under review.
+
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
   have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.
