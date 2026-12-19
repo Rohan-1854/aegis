@@ -2,7 +2,32 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## CI supply-chain hardening (branch `ci/supply-chain`, PR pending)
+## Scam Check: ReDoS regression tests (PR #4, merged)
+- New test runs every Scam Check path on long synthetic inputs at the 100 KB limit, in a separate
+  process that is killed if it stalls.
+- Fixed what it found: an HTML-stripping pattern that slowed down quadratically on emails full of `<`
+  (8 s → under 0.25 s), and a brand look-alike check that repeated work for every brand.
+
+## Site Scan: stricter owner-only checks (PR #1, merged)
+- The old TLS 1.0/1.1 test now runs only for verified owners; other sites show it as "not tested" (no score impact).
+- Ownership is re-checked before every full scan, including weekly rescans. One failure runs that scan
+  passively; two in a row remove the verification and send an alert.
+- Grade-drop and new-problem alerts only compare scans of the same depth (passive vs full).
+
+## Container images pinned by digest (PR #9, merged)
+- Base images (`python:3.13-slim`, `node:24-alpine`) and the Compose Postgres image are pinned by digest,
+  so a re-pushed tag can't change what we build or run. Dependabot is configured to propose pin updates weekly
+  (7-day cooldown); that it actually bumps these digests is UNVERIFIED until we see it run after merge.
+  Redis is pinned in its own change (PR #8).
+
+## Semgrep triage and owner-only legacy TLS test (PR #7, merged)
+- The old-TLS (1.0/1.1) test now runs only for verified site owners; other scans show it as "not tested"
+  with no score impact (RFC 8996: normal browsers never offer only these versions).
+- Four Semgrep findings marked as accepted, each with its reason in the code: P-256 keys required by
+  RFC 8291/8292 for Web Push, the deliberate legacy cipher list in that owner-only test, and dev-only SQLite
+  schema DDL built from our own models (to be removed with Alembic).
+
+## CI supply-chain hardening (PR #2, merged)
 - Every GitHub Action pinned to a full commit SHA; the Semgrep container pinned by digest.
 - Trivy action moved to v0.35.0 (the old `0.28.0` tag was deleted after the March 2026 compromise,
   GHSA-69fq-xp46-6x23) with the Trivy binary pinned to v0.69.3.
@@ -31,7 +56,8 @@ Newest first. Each entry matches a commit on GitHub.
 - Vault health (weak, reused, breached, expiring) and the first real Security Score on the dashboard.
 
 ## Phase 2e: Family vaults (`f76f8ad`)
-- Shared vaults for up to 10 people with tamper-proof invite links; full re-key when someone leaves or is removed.
+- Shared vaults for up to 10 people with tamper-proof invite links; full re-key when someone leaves or is removed
+  (new vault key and item keys; existing file contents are re-wrapped, not re-encrypted).
 
 ## Phase 2d: Encrypted files and ID documents (`066f2d8`)
 - Attach files (up to 25 MB, 1 GB per family), encrypted in the browser in chunks; ID document item type.

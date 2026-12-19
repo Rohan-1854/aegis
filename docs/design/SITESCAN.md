@@ -19,8 +19,25 @@ doesn't count. Broken HTTPS caps the score at 40. Grades: A ≥ 90, B ≥ 80, C 
 ## Safety and ethics
 
 - **Passive by default.** For a site you haven't verified, we make only the requests a normal
-  visitor's browser makes, plus public DNS lookups.
-- **Active probing needs proof of ownership.** You prove it with a TXT record at
+  visitor's browser makes, plus public DNS lookups. Exactly:
+  - one TLS handshake to port 443 (certificate, version, expiry), the way a browser connects;
+  - `GET http://<host>/` and `GET https://<host>/`, each following up to 5 redirects;
+  - `GET https://<host>/.well-known/security.txt` (RFC 9116), following up to 2 redirects;
+  - DNS lookups (SPF, DMARC, DKIM under common selectors, CAA) over DNS-over-HTTPS to Cloudflare.
+- **Owner-only checks** (after proof of ownership, below): the exposed-file probes, and a
+  handshake that offers *only* TLS 1.0/1.1. No modern browser does that (RFC 8996 forbids these
+  versions), so unverified sites show this check as "not tested" with no effect on the score.
+- **Fresh proof before every deep scan**, including the weekly rescan. A stored "verified" flag
+  goes stale when a domain changes hands. The first failed re-check runs that scan passively;
+  two failures in a row clear the verification and send a generic alert ("couldn't confirm you
+  still own one of your websites"). A success resets the count. Each scan records its coverage
+  (`passive` or `deep`), and regression alerts compare only scans with the same coverage.
+  Only an exact `dns` or `file` answer counts as proof. If the check can't run (scanner down or a
+  malformed reply), that scan is passive and the event is audited as `site.verify_unavailable`,
+  but the failure count is not touched, so our own outage never removes a verification.
+  The counter is updated atomically, so a manual scan and the weekly rescan can't lose a failure.
+  The scanner's result must echo the requested mode (`deep` and `coverage`) or it is rejected.
+- **Proof of ownership.** You prove it with a TXT record at
   `_aegis-verify.<host>` or a file at `/.well-known/aegis-verify.txt`, holding a random
   per-site token. Probes are single GETs with no redirects, capped at 32 KB, and the content
   is matched against format signatures (so soft-404 pages don't count). **Contents are never

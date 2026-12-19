@@ -277,8 +277,15 @@ def test_site_regression_alerts(client, monkeypatch):
         {"score": 60, "grade": "D", "checks": [{"id": "exposed:/.env", "category": "exposure", "status": "fail",
                                                   "severity": "high", "title": "Exposed: /.env"}]},
     ])
-    monkeypatch.setattr(site_routes, "_scanner", lambda path, body, t: {**next(results), "host": body["host"], "deep": True})
+    def fake(path, body, t):
+        if path == "/site-verify":
+            return {"method": "dns"}  # verified owner: deep scans, so exposure findings are allowed
+        assert body["deep"] is True
+        return {**next(results), "host": body["host"], "deep": True, "coverage": "deep"}
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/verify", headers=ORIGIN).json()["verified"]
     with SessionLocal() as db:
         from app.modules.sitescan.models import Site
         for _ in range(3):

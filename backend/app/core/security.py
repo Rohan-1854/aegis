@@ -8,14 +8,17 @@ import threading
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
+from math import ceil
 
 from fastapi import Depends, HTTPException, Request, Response, status
+from redis.exceptions import RedisError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import get_settings
 from app.core.db import User, WebSession, get_db
+from app.core.limits import RedisLimiter, network_key
 from app.core.tenant import bind_identity, lookup
 
 settings = get_settings()
@@ -65,30 +68,30 @@ def _json_error(code: int, msg: str) -> Response:
 
 # --------------------------------------------------------------------------- rate limit
 class RateLimiter:
-    """Sliding-window limiter. In-memory for dev; swap for Redis in production
-    (same interface) so limits hold across workers."""
+    """Single-process sliding window for development without Redis."""
 
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
 
-    def hit(self, key: str, limit: int, window: int) -> bool:
+    def retry_after(self, key: str, limit: int, window: int) -> int:
         now = time.monotonic()
         with self._lock:
             q = self._hits[key]
             while q and q[0] <= now - window:
                 q.popleft()
             if len(q) >= limit:
-                return False
+                return max(1, ceil(q[0] + window - now))
             q.append(now)
-            return True
+            return 0
 
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
 
 
-limiter = RateLimiter()
+limiter = (RateLimiter() if settings.env == "development" and not settings.redis_host
+           else RedisLimiter(settings))
 
 
 def client_ip(request: Request) -> str:
@@ -97,12 +100,23 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _enforce(bucket: str, subject: str, limit: int) -> None:
+    try:
+        retry = limiter.retry_after(f"{bucket}:{subject}", limit, settings.rate_limit_window_seconds)
+    except RedisError:
+        if bucket == "vault_keys":
+            return  # This route still requires a valid session and records an audit event.
+        raise HTTPException(503, "Rate limiting temporarily unavailable.") from None
+    if retry:
+        raise HTTPException(429, "Too many requests, slow down.", headers={"Retry-After": str(retry)})
+
+
 def rate_limit(bucket: str, limit_attr: str):
     def dep(request: Request) -> None:
         limit = getattr(settings, limit_attr)
-        key = f"{bucket}:{client_ip(request)}"
-        if not limiter.hit(key, limit, settings.rate_limit_window_seconds):
-            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many requests, slow down.")
+        _enforce(bucket, "ip:" + network_key(client_ip(request)), limit)
+        # Charge an account only after validation, never from a cookie value.
+        request.state.account_limit = (bucket, limit)
 
     return dep
 
@@ -158,6 +172,8 @@ def _load_session(db: Session, request: Request) -> WebSession | None:
         return None
     if _aware(sess.last_seen_at) < now - timedelta(minutes=settings.session_idle_minutes):
         return None
+    if policy := getattr(request.state, "account_limit", None):
+        _enforce(policy[0], f"user:{sess.user_id}", policy[1])
     bind_identity(db, sess.user_id)
     sess.last_seen_at = now
     db.commit()

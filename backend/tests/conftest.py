@@ -4,6 +4,8 @@ import tempfile
 import pytest
 
 _tmp = tempfile.mkdtemp()
+os.environ["AEGIS_ENV"] = "development"
+os.environ["AEGIS_REDIS_HOST"] = ""  # never use deployed state for API tests
 # CI also runs the suite against a real Postgres (job backend-tests-postgres) via AEGIS_TEST_DATABASE_URL.
 os.environ["AEGIS_DATABASE_URL"] = os.getenv("AEGIS_TEST_DATABASE_URL") or f"sqlite:///{_tmp}/test.db"
 os.environ["AEGIS_ALLOWED_ORIGINS"] = '["http://localhost:3000"]'
