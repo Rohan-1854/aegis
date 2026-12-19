@@ -10,7 +10,7 @@ import json
 import threading
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import JSON, bindparam, func, select
 from sqlalchemy.orm import Session
 
 from app.core.db import AuditEvent, utcnow
@@ -47,9 +47,15 @@ def record(
     user_id: str | None = None,
     details: dict | None = None,
 ) -> AuditEvent:
+    # Finish mutations first. Never acquire the global audit lock while holding
+    # business row locks. Only verify_chain recomputes the canonical Python digest.
     with _chain_lock:
-        last = db.scalar(select(AuditEvent).order_by(AuditEvent.id.desc()).limit(1))
-        prev = last.row_hash if last else GENESIS
+        postgres = db.get_bind().dialect.name == "postgresql"
+        if postgres:
+            # Lock before the read so concurrent writers share a single chain.
+            prev = db.scalar(select(func.aegis_audit_tip())) or GENESIS
+        else:
+            prev = db.scalar(select(AuditEvent.row_hash).order_by(AuditEvent.id.desc()).limit(1)) or GENESIS
         event = AuditEvent(
             user_id=user_id,
             action=action,
@@ -61,7 +67,14 @@ def record(
             prev_hash=prev,
         )
         event.row_hash = _digest(prev, _payload(event))
-        db.add(event)
+        if postgres:
+            event.id = db.scalar(select(func.aegis_audit_append(
+                event.user_id, event.action, event.outcome, event.ip, event.user_agent,
+                bindparam("audit_details", event.details, type_=JSON(none_as_null=True)),
+                event.created_at, event.prev_hash, event.row_hash,
+            )))
+        else:
+            db.add(event)
         db.commit()
     _alert(db, event)  # outside the chain lock
     return event

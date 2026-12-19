@@ -13,7 +13,7 @@ import time
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -87,7 +87,12 @@ def announce_released(db: Session) -> None:
     """When an emergency wait ends, tell both the owner and the contact (once per request)."""
     from app.modules.vault.models import EmergencyGrant
 
-    for g in db.scalars(select(EmergencyGrant).where(EmergencyGrant.status == "requested")):
+    if db.get_bind().dialect.name == "postgresql":
+        due = func.aegis_due_grants().table_valued("id", "owner_id", "contact_user_id", "requested_at", "wait_hours")
+        grants = db.execute(select(due)).all()
+    else:
+        grants = db.scalars(select(EmergencyGrant).where(EmergencyGrant.status == "requested")).all()
+    for g in grants:
         if not g.requested_at or _aware(g.requested_at) + timedelta(hours=g.wait_hours) > utcnow():
             continue
         key = f"{g.id}:{_aware(g.requested_at).isoformat()}"
@@ -107,7 +112,7 @@ def rescan_sites(db: Session) -> None:
         last = _latest(db, s.id)
         if last and _aware(last.created_at) < utcnow() - RESCAN_EVERY:
             try:
-                perform_scan(db, s)
+                perform_scan(db, s, scheduled=True)
             except HTTPException as e:
                 db.rollback()
                 if e.status_code == 429:  # budget spent: deferred to a later run; last report kept as is
@@ -153,3 +158,10 @@ def start() -> threading.Event | None:
 
     threading.Thread(target=loop, name="aegis-alerts", daemon=True).start()
     return stop
+
+
+if __name__ == "__main__":
+    stop = start()
+    if stop is None:
+        raise SystemExit("The dedicated worker requires AEGIS_ALERTS_WORKER=true")
+    stop.wait()

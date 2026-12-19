@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
+from app.core.tenant import bind_identity
 from app.core.db import AuditEvent, SessionLocal
 from app.modules.alerts import senders, service, worker
 from app.modules.alerts.models import AlertChannel, AlertCode, AlertDelivery, Notification
@@ -67,6 +68,7 @@ def test_new_device_sign_in(client):
     uid, tok = make_user("alice")
     as_user(client, tok)
     with SessionLocal() as db:
+        bind_identity(db, uid)
         record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # first ever: no alert
         record(db, "auth.login", "success", FakeReq(CHROME_WIN), user_id=uid)   # same device: no alert
         record(db, "auth.login", "success", FakeReq(SAFARI_IPHONE), user_id=uid)  # new device: alert
@@ -76,6 +78,16 @@ def test_new_device_sign_in(client):
     assert client.get("/api/alerts/unread").json() == {"count": 1, "high": 1}
     client.post("/api/alerts/read", json={}, headers=ORIGIN)
     assert client.get("/api/alerts/unread").json()["count"] == 0
+
+
+def test_new_emergency_request_after_denial_always_alerts(em):
+    c, gid = em["c"], em["gid"]
+    for count in (1, 2):
+        as_user(c, em["b"])
+        assert c.post(f"/api/vault/emergency/{gid}/request", headers=ORIGIN).is_success
+        as_user(c, em["a"])
+        assert [a["kind"] for a in alerts(c)].count("vault.emergency_requested") == count
+        assert c.post(f"/api/vault/emergency/{gid}/deny", headers=ORIGIN).is_success
 
 
 def test_emergency_alerts_reach_the_right_people(em, sent):  # noqa: F811
@@ -110,6 +122,7 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 
     monkeypatch.setattr(service, "notify", boom)
     with SessionLocal() as db:
+        bind_identity(db, uid)
         record(db, "vault.passkey_unlock_enabled", "success", None, user_id=uid)  # must not raise
         assert db.scalar(select(AuditEvent).where(AuditEvent.user_id == uid))
 
@@ -174,7 +187,31 @@ def test_push_channel(client, sent):
     assert again["id"] == ch["id"]  # same browser: no duplicate
     client.post("/api/alerts/test", headers=ORIGIN)
     assert drain() == 1 and sent[-1][0] == "push" and sent[-1][2]["url"] == "/alerts"
-    assert client.get("/api/alerts/config").json()["push_key"]
+    assert client.get("/api/alerts/config").json()["push_key"] is None
+
+
+def test_public_vapid_key_is_reported_without_loading_private_key(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "vapid_private_key": "",
+        "vapid_public_key": "public-key-only",
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    from app.modules.alerts.routes import config as alerts_config
+    assert alerts_config()["push_key"] == "public-key-only"
+
+
+def test_api_alert_capabilities_need_no_delivery_credentials(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "alerts_worker": False,
+        "alerts_email_enabled": True,
+        "alerts_telegram_enabled": True,
+        "telegram_bot_username": "aegis_alerts_bot",
+        "smtp_password": "",
+        "telegram_bot_token": "",
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    assert senders.email_configured()
+    assert senders.telegram_configured()
 
 
 def test_gone_subscription_is_turned_off(client, monkeypatch):
@@ -246,6 +283,63 @@ def test_external_messages_are_generic(em, sent):  # noqa: F811
     assert "bob" not in str(payload).lower()  # no names leave Aegis
 
 
+def test_optional_alert_secret_files_strip_whitespace(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text(" \t\r\n", encoding="utf-8")
+    settings = Settings(alerts_worker=True, smtp_password_file=str(secret))
+    assert settings.smtp_password == ""
+
+
+def test_api_rejects_private_alert_secret_file(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text("private-value\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="smtp_password_file"):
+        Settings(alerts_worker=False, smtp_password_file=str(secret))
+
+
+@pytest.mark.parametrize("field", ["smtp_password", "telegram_bot_token", "vapid_private_key"])
+def test_api_rejects_inline_private_alert_credentials(field):
+    value = "sensitive-test-value"
+    with pytest.raises(ValueError) as exc:
+        Settings(alerts_worker=False, **{field: value})
+    assert field in str(exc.value)
+    assert value not in str(exc.value)
+
+
+@pytest.mark.parametrize("field", ["smtp_password", "telegram_bot_token", "vapid_private_key"])
+def test_production_worker_rejects_inline_private_alert_credentials(field):
+    value = "sensitive-test-value"
+    with pytest.raises(ValueError) as exc:
+        Settings(env="production", alerts_worker=True, **{field: value})
+    assert field in str(exc.value)
+    assert value not in str(exc.value)
+
+
+def test_production_worker_loads_explicit_secret_file_with_secrets_dir(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text("file-backed-value\n", encoding="utf-8")
+    settings = Settings(
+        _secrets_dir=str(tmp_path), env="production", alerts_worker=True,
+        smtp_password_file=str(secret),
+    )
+    assert settings.smtp_password == "file-backed-value"
+
+
+def test_production_without_vapid_key_disables_push_without_creating_key(monkeypatch, tmp_path):
+    settings = get_settings().model_copy(update={
+        "env": "production",
+        "vapid_private_key": "",
+        "storage_dir": str(tmp_path),
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    senders.vapid.cache_clear()
+    try:
+        assert senders.vapid() is None
+        assert not (tmp_path / "vapid_private.pem").exists()
+    finally:
+        senders.vapid.cache_clear()
+
+
 def test_channels_and_alerts_are_private(client):
     _, a = make_user("alice")
     as_user(client, a)
@@ -302,3 +396,29 @@ def test_new_breach_alert(client):
     client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)
     client.put("/api/vault/health", json={**body, "breached": 1}, headers=ORIGIN)  # unchanged: no repeat
     assert [a["kind"] for a in alerts(client)] == ["vault.breached"]
+
+
+SECRET_FIELDS = ("smtp_password", "telegram_bot_token", "vapid_private_key")
+SENTINEL = "inline-secret-value-must-not-be-echoed"
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_api_rejects_inline_private_alert_secret(field):
+    with pytest.raises(ValueError) as e:
+        Settings(alerts_worker=False, **{field: SENTINEL})
+    assert field in str(e.value) and SENTINEL not in str(e.value)
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_production_worker_rejects_inline_private_alert_secret(field):
+    with pytest.raises(ValueError) as e:
+        Settings(env="production", alerts_worker=True, **{field: SENTINEL})
+    assert field in str(e.value) and SENTINEL not in str(e.value)
+
+
+@pytest.mark.parametrize("field", SECRET_FIELDS)
+def test_production_worker_accepts_file_backed_secret(field, tmp_path):
+    secret = tmp_path / field
+    secret.write_text("from-file\n", encoding="utf-8")
+    s = Settings(env="production", alerts_worker=True, **{f"{field}_file": str(secret)})
+    assert getattr(s, field) == "from-file"

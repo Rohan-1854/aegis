@@ -53,9 +53,65 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.13" }
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
-      - name: Migrate and verify schema before starting the API
+      - name: Provision Postgres roles and passwords
         run: |
-          export AEGIS_MIGRATION_URL="$AEGIS_TEST_DATABASE_URL"
+          python -c "import os, pathlib, psycopg; c = psycopg.connect(os.environ['AEGIS_TEST_DATABASE_URL'].replace('postgresql+psycopg:', 'postgresql:'), autocommit=True); c.execute(pathlib.Path('../infra/postgres/bootstrap.sql').read_text()); c.close()"
+          python ../infra/postgres/create_secrets.py
+          pg="${{ job.services.postgres.id }}"
+          docker exec "$pg" mkdir -p /run/secrets
+          for role in aegis_api_login aegis_worker_login aegis_migrator; do
+            docker cp "../infra/secrets/$role" "$pg:/run/secrets/$role"
+          done
+          docker exec -i "$pg" sh -s < ../infra/postgres/logins.sh
+      - name: Assert runtime role attributes
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+
+          url = os.environ["AEGIS_TEST_DATABASE_URL"].replace(
+              "postgresql+psycopg:", "postgresql:"
+          )
+          with psycopg.connect(url) as conn:
+              roles = conn.execute("""
+                  SELECT r.rolname, r.rolcanlogin, r.rolsuper, r.rolcreatedb,
+                         r.rolcreaterole, r.rolbypassrls,
+                         COALESCE(array_agg(parent.rolname ORDER BY parent.rolname)
+                                  FILTER (WHERE parent.rolname IS NOT NULL), ARRAY[]::name[])
+                  FROM pg_roles AS r
+                  LEFT JOIN pg_auth_members AS m ON m.member = r.oid
+                  LEFT JOIN pg_roles AS parent ON parent.oid = m.roleid
+                  WHERE r.rolname IN ('aegis_api_login', 'aegis_worker_login')
+                  GROUP BY r.oid, r.rolname, r.rolcanlogin, r.rolsuper,
+                           r.rolcreatedb, r.rolcreaterole, r.rolbypassrls
+              """).fetchall()
+          expected = {
+              "aegis_api_login": (True, False, False, False, False, ["aegis_api"]),
+              "aegis_worker_login": (True, False, False, False, False, ["aegis_worker"]),
+          }
+          actual = {name: (login, superuser, createdb, createrole, bypassrls, memberships)
+                    for name, login, superuser, createdb, createrole, bypassrls, memberships in roles}
+          if actual != expected:
+              print(f"::error title=Runtime role verification::{actual!r}")
+              raise SystemExit(1)
+          PY
+      - name: Verify runtime role passwords
+        run: |
+          python - <<'PY'
+          import pathlib
+          import psycopg
+
+          for role in ("aegis_api_login", "aegis_worker_login"):
+              password = pathlib.Path(f"../infra/secrets/{role}").read_text().strip()
+              with psycopg.connect(host="localhost", dbname="aegis_test",
+                                   user=role, password=password) as conn:
+                  assert conn.execute("SELECT current_user").fetchone()[0] == role
+          PY
+      - name: Run migrations as the migrator
+        env:
+          AEGIS_MIGRATION_URL: postgresql+psycopg://aegis_migrator@localhost:5432/aegis_test
+          AEGIS_MIGRATION_PASSWORD_FILE: ../infra/secrets/aegis_migrator
+        run: |
           python -m alembic upgrade head
           python -m alembic check
       - name: Backend tests including the shared Redis window
