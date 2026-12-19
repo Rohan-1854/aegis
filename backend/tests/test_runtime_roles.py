@@ -184,6 +184,37 @@ def test_deadletters_expose_only_category_counts(worker_login):
             "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
 
 
+def test_recovery_gate_and_session_retirement(runtime, worker_login):
+    from app.core.security import _hash_token
+
+    uid, token = make_user("lost")
+    digest, ceremony, replacement = (secrets.token_hex(32) for _ in range(3))
+    with SessionLocal() as admin:
+        sid = admin.scalar(sa.select(WebSession.id).where(WebSession.token_hash == _hash_token(token)))
+        admin.add(Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"old"))
+        admin.commit()
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        assert not api.scalar(sa.text("SELECT has_table_privilege(current_user,'account_recovery','SELECT')"))
+        api.scalar(sa.select(sa.func.aegis_issue_recovery(digest, sid)))
+        api.commit()
+    with Session(runtime) as public:
+        assert public.scalar(sa.select(sa.func.aegis_reserve_recovery(digest, ceremony))) == uid
+        public.commit()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.rollback()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.commit()
+    with SessionLocal() as admin:
+        assert admin.get(WebSession, sid).revoked
+        assert not admin.scalar(sa.select(Credential.id).where(Credential.user_id == uid))
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_reserve_recovery(text,text)','EXECUTE')"))
+
+
 def test_grants_and_no_escalation(runtime):
     with runtime.connect() as conn:
         assert conn.exec_driver_sql("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole "

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import get_settings
-from app.core.db import User, WebSession, get_db
+from app.core.db import Credential, User, WebSession, get_db
 from app.core.limits import RedisLimiter, network_key
 from app.core.tenant import bind_identity, lookup
 
@@ -136,7 +136,14 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def create_session(db: Session, response: Response, user: User, request: Request) -> None:
+def create_session(db: Session, response: Response, user: User, request: Request,
+                   *, credential_row: str) -> None:
+    # Hold the credential through session insertion. Recovery deletes credentials
+    # before revoking sessions, so a concurrent old login cannot survive it.
+    active = db.scalar(select(Credential.id).where(
+        Credential.id == credential_row, Credential.user_id == user.id).with_for_update())
+    if not active:
+        raise HTTPException(401, "Sign-in failed.")
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
     db.add(

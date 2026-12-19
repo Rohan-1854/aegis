@@ -10,6 +10,9 @@ router = APIRouter(prefix="/api/audit", tags=["audit"])
 FRIENDLY = {
     "auth.register": "Account created with a passkey",
     "auth.login": "Signed in",
+    "auth.recovered": "Recovered account and replaced passkeys",
+    "auth.recovery_issued": "Created an account recovery code",
+    "alerts.telegram_added": "Connected a Telegram alert channel",
     "auth.logout": "Signed out",
     "auth.passkey_added": "New passkey added",
     "auth.sessions_revoked": "Signed out of all other devices",

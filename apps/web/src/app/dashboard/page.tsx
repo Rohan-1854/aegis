@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { notifyAuthChanged } from "@/components/Nav";
+import { AccountRecovery } from "@/components/AccountRecovery";
 import { api, ApiError, type ActivityItem, type Me } from "@/lib/api";
 import { emergencyApi, healthApi, type EmergencyAlert, type ScorePart } from "@/lib/vault/api";
 
@@ -150,6 +151,7 @@ export default function Dashboard() {
 
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="font-semibold">Your passkeys</h2>
+          <AccountRecovery setup />
           <ul className="mt-4 divide-y divide-slate-100 text-sm">
             {me.passkeys.map((p) => (
               <li key={p.id} className="py-2">

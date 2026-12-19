@@ -1,0 +1,168 @@
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.core.db import AccountRecovery, AuditEvent, Credential, SessionLocal, WebSession, utcnow
+from app.main import app
+from app.modules.auth import recovery
+from app.modules.alerts.models import Notification
+from tests.conftest import ORIGIN
+from tests.test_vault_api import as_user, make_user
+
+
+def post(client, path, **kwargs):
+    return client.post("/api/auth/recovery/" + path, headers=ORIGIN, json=kwargs)
+
+
+def issue(client):
+    uid, token = make_user("recover")
+    as_user(client, token)
+    with SessionLocal() as db:
+        db.add(Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"old"))
+        db.commit()
+    code = post(client, "issue").json()["code"]
+    client.cookies.clear()
+    return uid, token, code
+
+
+def verified(monkeypatch, ceremony):
+    fresh = secrets.token_bytes(32)
+
+    def verify(**params):
+        assert params["expected_challenge"] == bytes.fromhex(ceremony)
+        assert params["expected_rp_id"] == recovery.settings.rp_id
+        assert params["expected_origin"] == recovery.settings.allowed_origins
+        assert params["require_user_verification"] is True
+        return SimpleNamespace(credential_id=fresh, credential_public_key=b"new", sign_count=0)
+
+    monkeypatch.setattr(recovery, "verify_registration_response", verify)
+    return fresh
+
+
+def test_code_encoding_and_invalid_values(monkeypatch):
+    for byte in (0, 255):
+        monkeypatch.setattr(recovery.secrets, "token_bytes", lambda n: bytes([byte]) * n)
+        code, digest = recovery._new_code()
+        assert len(code.replace("-", "")) == 26
+        assert recovery._digest(code.lower().replace("-", " ")) == digest
+    for bad in ["8" + "0" * 25, "I" * 26, "0" * 25, "０" * 26, None, {}]:
+        with pytest.raises(HTTPException):
+            recovery._digest(bad)
+
+
+def test_recovery_replaces_all_and_revokes_old_session(client, monkeypatch):
+    uid, old_token, code = issue(client)
+    response = post(client, "options", code=code)
+    assert response.status_code == 200
+    ceremony = response.json()["challenge_id"]
+    assert client.get("/api/auth/me").status_code == 401
+    assert post(client, "options", code=code).status_code == 400
+    assert post(client, "verify", code=code, challenge_id=ceremony, credential={}).status_code == 400
+    fresh = verified(monkeypatch, ceremony)
+    result = post(client, "verify", code=code, challenge_id=ceremony, credential={})
+    assert result.status_code == 200
+    replacement = result.json()["code"]
+    assert replacement != code and client.get("/api/auth/me").json()["id"] == uid
+    assert post(client, "verify", code=code, challenge_id=ceremony, credential={}).status_code == 400
+    assert post(client, "options", code=code).status_code == 400
+    client.cookies.clear()
+    as_user(client, old_token)
+    assert client.get("/api/auth/me").status_code == 401
+    with SessionLocal() as db:
+        assert db.scalars(select(Credential.credential_id).where(Credential.user_id == uid)).all() == [fresh]
+        assert db.get(AccountRecovery, uid).digest == recovery._digest(replacement)
+        assert db.scalars(select(WebSession).where(WebSession.user_id == uid,
+                                                   WebSession.revoked.is_(False))).one()
+        assert db.scalars(select(Notification).where(Notification.user_id == uid)).one().kind == "account.recovered"
+        audit = db.scalars(select(AuditEvent).where(AuditEvent.user_id == uid)).all()
+        assert all(row.details is None and row.user_agent is None for row in audit)
+
+
+def test_reservation_race_expiry_and_reissue(client, monkeypatch):
+    uid, token, code = issue(client)
+
+    def reserve(_):
+        other = TestClient(app)
+        try:
+            return post(other, "options", code=code)
+        finally:
+            other.close()
+
+    with ThreadPoolExecutor(2) as pool:
+        results = sorted(pool.map(reserve, range(2)), key=lambda r: r.status_code)
+    assert [r.status_code for r in results] == [200, 400]
+    old = results[0].json()["challenge_id"]
+    with SessionLocal() as db:
+        db.get(AccountRecovery, uid).reserved_until = utcnow() - timedelta(seconds=1)
+        db.commit()
+    current = post(client, "options", code=code).json()["challenge_id"]
+    verified(monkeypatch, old)
+    assert post(client, "verify", code=code, challenge_id=old, credential={}).status_code == 400
+    as_user(client, token)
+    new = post(client, "issue").json()["code"]
+    verified(monkeypatch, current)
+    assert post(client, "verify", code=code, challenge_id=current, credential={}).status_code == 400
+    assert post(client, "options", code=new).status_code == 200
+
+
+def test_rollback_on_duplicate_credential(client, monkeypatch):
+    uid, token, code = issue(client)
+    ceremony = post(client, "options", code=code).json()["challenge_id"]
+    duplicate = verified(monkeypatch, ceremony)
+    other, _ = make_user("duplicate")
+    with SessionLocal() as db:
+        db.add(Credential(user_id=other, credential_id=duplicate, public_key=b"other"))
+        db.commit()
+    result = post(client, "verify", code=code, challenge_id=ceremony, credential={})
+    assert result.status_code == 400 and code not in result.text
+    as_user(client, token)
+    assert client.get("/api/auth/me").status_code == 200
+    with SessionLocal() as db:
+        assert db.get(AccountRecovery, uid).digest == recovery._digest(code)
+        assert db.scalar(select(Credential.public_key).where(Credential.user_id == uid)) == b"old"
+        assert not db.scalar(select(Notification).where(Notification.user_id == uid))
+
+
+def test_limiter_failure_and_attempt_budget(client, monkeypatch):
+    from redis.exceptions import OutOfMemoryError
+    from app.core import security
+
+    _, _, code = issue(client)
+    original = security.limiter.retry_after
+
+    def fail_global(key, limit, window):
+        if key == "recovery:global":
+            raise OutOfMemoryError()
+        return original(key, limit, window)
+
+    monkeypatch.setattr(security.limiter, "retry_after", fail_global)
+    assert post(client, "options", code=code).status_code == 503
+    monkeypatch.setattr(security.limiter, "retry_after", original)
+    ceremony = post(client, "options", code=code).json()["challenge_id"]
+    for _ in range(5):
+        response = post(client, "verify", code=code, challenge_id=ceremony, credential={})
+        assert response.status_code == 400 and code not in response.text
+    assert post(client, "verify", code=code, challenge_id=ceremony, credential={}).status_code == 429
+
+
+def test_no_session_for_retired_credential(client):
+    from fastapi import Response
+    from starlette.requests import Request
+    from app.core.db import User
+    from app.core.security import create_session
+
+    uid, _, _ = issue(client)
+    with SessionLocal() as db:
+        user = db.get(User, uid)
+        retired = db.scalar(select(Credential).where(Credential.user_id == uid))
+        db.delete(retired)
+        db.commit()
+        with pytest.raises(HTTPException) as error:
+            create_session(db, Response(), user, Request({"type": "http"}), credential_row=retired.id)
+        assert error.value.status_code == 401
