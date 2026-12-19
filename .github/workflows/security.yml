@@ -237,6 +237,50 @@ jobs:
           exit-code: "1"
           ignore-unfixed: true
 
+  trivy-image:
+    name: trivy-image (${{ matrix.name }})
+    # The images that actually ship (OS packages in the base layers included), not only the source
+    # tree that trivy-fs sees. Built locally, never pushed. Phase 8.9, chat.md #127.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # smoke: the image still starts what it ships, and pip/npm are really gone from it
+          - name: backend
+            context: backend
+            smoke: >-
+              docker run --rm aegis-backend:ci python -c "import app.main, scanner.main, notifier.main" &&
+              ! docker run --rm aegis-backend:ci python -m pip --version
+          - name: web
+            context: apps/web
+            smoke: >-
+              ! docker run --rm aegis-web:ci sh -c "command -v npm" &&
+              docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
+              trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
+              for i in $(seq 1 30); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:3000/ || true);
+                [ "$code" = "200" ] && echo "web image served / with 200 after ${i} s" && exit 0;
+                sleep 1;
+              done; echo "web image did not serve / within 30 s (last: $code)"; exit 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build ${{ matrix.name }} image (not pushed)
+        run: docker build -t aegis-${{ matrix.name }}:ci ${{ matrix.context }}
+      - name: Smoke-test ${{ matrix.name }} image
+        run: ${{ matrix.smoke }}
+      - name: Trivy (${{ matrix.name }} image)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v0.69.3  # same pinned binary as trivy-fs
+          scan-type: image
+          image-ref: aegis-${{ matrix.name }}:ci
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
 # Every action is pinned to a full commit SHA (tags can be moved or deleted; see
 # docs.github.com/en/actions/reference/security/secure-use). Dependabot proposes updates weekly.
 # TODO: OWASP ZAP baseline against a docker-compose preview.

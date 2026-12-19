@@ -2,6 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: scan the built images (branch `ci/trivy-image`)
+- CI now builds the backend and web images (without publishing them) and scans each one with
+  Trivy, including the operating-system packages in the base images, which the source scan
+  can't see. A fixable high or critical problem fails the build.
+- The first scan found real problems, now fixed: the backend image moves to the current Python
+  base, and neither image ships its package installer any more (pip, npm), which removes the
+  flagged copies of urllib3, msgpack, setuptools and tar. The web image applies Alpine's pending
+  security updates at build time (busybox). A start-up check confirms both images still run.
+
 ## Tests: ReDoS checks for the last remote-response parsers (PR #47, merged)
 - The slow-pattern test suite now also covers the breach-check reply from HIBP (up to 2 MB) and
   the Code Guard proof file, so every pattern the scanner applies to downloaded data is timed.
