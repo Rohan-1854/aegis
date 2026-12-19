@@ -32,11 +32,11 @@ def upgrade():
             )
             for column in ("user_id", "channel_id", "address_key", "status", "created_at"):
                 op.create_index(f"ix_alert_code_requests_{column}", "alert_code_requests", [column])
-            op.add_column(
-                "alert_codes",
-                sa.Column("issue_request_id", sa.String(36),
-                          sa.ForeignKey("alert_code_requests.id", ondelete="CASCADE"), nullable=True),
-            )
+            with op.batch_alter_table("alert_codes", recreate="always") as batch:
+                batch.add_column(sa.Column("issue_request_id", sa.String(36), nullable=True))
+                batch.create_foreign_key(
+                    None, "alert_code_requests", ["issue_request_id"], ["id"], ondelete="CASCADE"
+                )
             op.create_index("ix_alert_codes_issue_request_id", "alert_codes", ["issue_request_id"])
         return
     schema = connection.dialect.default_schema_name
