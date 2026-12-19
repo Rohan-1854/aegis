@@ -2,18 +2,25 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Site Scan: strict scanner-result contract (branch `sitescan/result-schema`)
+## Site Scan: strict scanner-result contract (PR #11, merged)
 - The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded
   text, strict types, grade consistent with score, no duplicate or owner-only findings in passive results.
   Anything else is refused ("unexpected result") and nothing is stored.
 - Text that comes from the scanned site (server header, CAA records, certificate issuer) is truncated at the source.
 
-## Site Scan: stricter owner-only checks (branch `sitescan/proof-freshness`, PR pending)
+## Scam Check: ReDoS regression tests (PR #4, merged)
+- New test runs every Scam Check path on long synthetic inputs at the 100 KB limit, in a separate
+  process that is killed if it stalls.
+- Fixed what it found: an HTML-stripping pattern that slowed down quadratically on emails full of `<`
+  (8 s → under 0.25 s), and a brand look-alike check that repeated work for every brand.
+
+## Site Scan: stricter owner-only checks (PR #1, merged)
 - The old TLS 1.0/1.1 test now runs only for verified owners; other sites show it as "not tested" (no score impact).
 - Ownership is re-checked before every full scan, including weekly rescans. One failure runs that scan
   passively; two in a row remove the verification and send an alert.
 - Grade-drop and new-problem alerts only compare scans of the same depth (passive vs full).
-## Container images pinned by digest (branch `ci/image-pins`)
+
+## Container images pinned by digest (PR #9, merged)
 - Base images (`python:3.13-slim`, `node:24-alpine`) and the Compose Postgres image are pinned by digest,
   so a re-pushed tag can't change what we build or run. Dependabot is configured to propose pin updates weekly
   (7-day cooldown); that it actually bumps these digests is UNVERIFIED until we see it run after merge.
