@@ -124,7 +124,7 @@ jobs:
         with: { persist-credentials: false }
       - name: Trivy (deps, IaC, Dockerfiles)
         # 0.35.0 is the release GHSA-69fq-xp46-6x23 names as safe; the old 0.x tags were deleted.
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # v0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           version: v0.69.3  # Trivy binary named known-safe in the same advisory; pinned, never "latest"
           scan-type: fs
