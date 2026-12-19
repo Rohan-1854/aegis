@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     redis_password: SecretStr = SecretStr("")
     rate_limit_auth: PositiveInt = 10
     rate_limit_scan: PositiveInt = 30
+    # Per-website budget shared by every account and the weekly rescan (Site Scan layer A), so
+    # many accounts can't add up against one third-party site. Policy values, not measurements.
+    site_host_scans_per_hour: PositiveInt = 6
+    site_host_verifies_per_hour: PositiveInt = 20
     rate_limit_breach: PositiveInt = 300  # one lookup per password; a vault check makes many
     rate_limit_window_seconds: PositiveInt = 60
 
@@ -44,6 +48,9 @@ class Settings(BaseSettings):
 
     # Isolated scanner worker that performs online lookups (empty = offline only)
     scanner_url: str = "http://127.0.0.1:8100"
+    # Internal CA that signed the scanner's certificate; required for an https scanner_url and
+    # the only CA trusted for it (app/core/scanner_client.py). Outside development https is required.
+    scanner_ca_file: str = ""
     scanner_token: str = ""
     scanner_timeout_seconds: float = 8.0
 
