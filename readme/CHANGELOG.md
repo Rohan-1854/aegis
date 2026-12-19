@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Design: signing published images (branch `docs/signing-design`)
+- New design for the day Aegis images are first published: each release image is scanned,
+  pushed to GitHub's registry by digest, signed with a record of how and where it was built plus
+  a list of what's inside, and checked again before use. Nothing is published yet.
+
 ## Tests: ReDoS checks for the last remote-response parsers (PR #47, merged)
 - The slow-pattern test suite now also covers the breach-check reply from HIBP (up to 2 MB) and
   the Code Guard proof file, so every pattern the scanner applies to downloaded data is timed.
