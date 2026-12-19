@@ -1,0 +1,23 @@
+Run commands from backend with a deployment-only AEGIS_MIGRATION_URL.
+Keep this credential out of the API and scanner. Stop writes first. Take a
+database backup and verify a restore in isolation before any existing DB upgrade.
+
+Fresh PostgreSQL or already versioned database:
+    python -m alembic upgrade head
+    python -m alembic check
+
+For a dedicated, unversioned pre-Alembic database only, first review schema,
+ownership, grants, policies, extensions and triggers on the restored copy.
+After review, rehearse and then apply:
+    python -m alembic -x adopt=baseline upgrade head
+    python -m alembic check
+
+The adoption guard compares tables, columns, defaults, primary keys, indexes
+and foreign keys using SQLAlchemy and Alembic inspection. It does not certify
+privileges, policies, triggers or stored functions. Unexpected drift must be
+resolved explicitly. Never stamp over a mismatch. Roll back by restoring the
+verified backup with the previous application version.
+
+Local Compose runs a migration job for fresh or versioned databases. Its local
+bootstrap login is not suitable for deployment. Separate runtime roles and
+tenant policies remain required before public release.
