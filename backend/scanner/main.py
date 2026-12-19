@@ -13,9 +13,9 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from scanner import intel, sitescan
+from scanner import codeguard, intel, sitescan
 from scanner.netguard import BlockedRequest, BudgetExceeded
 
 ENV = os.getenv("AEGIS_ENV", "development")
@@ -80,6 +80,42 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
         return {"method": sitescan.verify(body.host, body.token)}
     except BudgetExceeded:  # fixed text; the API treats any non-200 as "try later", never as no proof
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+class CodeGuardRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repo: str = Field(max_length=300)
+    repo_id: StrictInt = Field(gt=0)
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{20,64}$")
+    osv_opt_in: StrictBool = False
+
+
+@app.post("/codeguard-verify")
+def codeguard_verify(body: CodeGuardRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return codeguard.verify(body.repo, body.repo_id, body.token)
+    except BudgetExceeded:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except BlockedRequest:  # GitHub unreachable or rate-limited: "try later", never "no proof"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+@app.post("/codeguard-scan")
+def codeguard_scan(body: CodeGuardRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return codeguard.run(body.repo, body.repo_id, body.token, osv_opt_in=body.osv_opt_in)
+    except PermissionError:  # fresh proof failed or the repository id changed: nothing was read
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "not verified") from None
+    except BudgetExceeded:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except BlockedRequest:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 
