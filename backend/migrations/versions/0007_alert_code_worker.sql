@@ -221,8 +221,8 @@ BEGIN
         UPDATE @schema@.alert_channels SET verified = true, fail_count = 0, last_error = NULL
          WHERE id = channel;
     ELSE
-        INSERT INTO @schema@.alert_channels(id,user_id,type,label,target,verified,min_severity,fail_count)
-        VALUES (gen_random_uuid()::text,uid,'telegram','Telegram',json_build_object('chat_id',linked_chat),true,'medium',0);
+        INSERT INTO @schema@.alert_channels(id,user_id,type,label,target,verified,min_severity,fail_count,created_at)
+        VALUES (gen_random_uuid()::text,uid,'telegram','Telegram',json_build_object('chat_id',linked_chat),true,'medium',0,now());
     END IF;
     DELETE FROM @schema@.alert_codes WHERE purpose = 'telegram' AND code_hash = digest;
     RETURN true;
