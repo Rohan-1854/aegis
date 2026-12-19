@@ -251,6 +251,7 @@ def test_contact_read_only_after_wait_and_revocation(runtime, shared_data, actio
         assert db.execute(sa.delete(VaultItem).where(VaultItem.id == secret)).rowcount == 0
         assert db.execute(sa.update(VaultItem).where(VaultItem.id == secret).values(version=2)).rowcount == 0
         db.commit()
+    with Session(runtime) as db:
         bind_identity(db, owner)
         if action == "deny":
             assert db.scalar(sa.select(sa.func.aegis_deny_contact(grant)))
@@ -258,6 +259,7 @@ def test_contact_read_only_after_wait_and_revocation(runtime, shared_data, actio
         else:
             assert db.execute(sa.delete(EmergencyGrant).where(EmergencyGrant.id == grant)).rowcount == 1
         db.commit()
+    with Session(runtime) as db:
         bind_identity(db, member)
         assert db.scalar(sa.select(VaultItem.id).where(VaultItem.id == secret)) is None
         assert db.scalars(sa.select(VaultFile.status)).all() == []
