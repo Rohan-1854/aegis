@@ -15,6 +15,7 @@ Outcome mapping (the API decides what to show; this module never retries):
 """
 from __future__ import annotations
 
+import json
 import re
 
 import httpx
@@ -27,6 +28,10 @@ VERIFY_TIMEOUT = 45.0   # three GitHub requests, each bounded by netguard's dead
 SCAN_TIMEOUT = 180.0    # proof + snapshot download (60 s) + analysis (60 s) + optional OSV
 MAX_CHECKS = 200
 MAX_TEXT = 2000
+# Largest legal scan answer: 200 checks x (300+32+8+8+300+2000+2000 chars), each char at most 6
+# bytes as JSON (\uXXXX escape), plus keys and the fixed top level: about 5.6 MB. Cap at 8 MiB;
+# test_largest_legal_report_fits_the_byte_cap checks the arithmetic.
+MAX_REPLY = 8 * 1024 * 1024
 
 
 class CodeGuardError(Exception):
@@ -50,22 +55,34 @@ class Unavailable(CodeGuardError):
 
 
 def _post(path: str, body: dict, timeout: float, transport=None) -> dict:
+    """Same bounded read as Site Scan (app/modules/sitescan/routes.py _scanner): identity encoding
+    only, wire bytes counted before the buffer grows, JSON decoded only after the cap held."""
+    raw = bytearray()
     try:
-        with scanner_client(timeout, transport) as c:
-            r = c.post(path, json=body)
+        with scanner_client(timeout, transport) as c, c.stream("POST", path, json=body) as r:
+            code = r.status_code
+            if code in (403, 429, 422):
+                pass  # the status alone is the answer; the body is not read
+            elif r.headers.get("content-encoding", "identity") != "identity":
+                raise Unavailable("scanner response encoded")  # no decompression of untrusted bytes
+            else:
+                for chunk in r.iter_bytes():  # identity only (checked above), so these are wire bytes
+                    if len(raw) + len(chunk) > MAX_REPLY:
+                        raise Unavailable("scanner response too large")
+                    raw += chunk
     except httpx.HTTPError:
         raise Unavailable("scanner unreachable") from None
-    if r.status_code == 403:
+    if code == 403:
         raise ProofLost("not verified")
-    if r.status_code == 429:
+    if code == 429:
         raise Busy("busy")
-    if r.status_code == 422:
+    if code == 422:
         raise InvalidRepo("invalid repository")
-    if r.status_code != 200:
-        raise Unavailable(f"scanner http_{r.status_code}")
+    if code != 200:
+        raise Unavailable(f"scanner http_{code}")
     try:
-        data = r.json()
-    except ValueError:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):  # malformed, or nested deep enough to exhaust the decoder
         raise Unavailable("scanner bad json") from None
     if not isinstance(data, dict):
         raise Unavailable("scanner bad json")
@@ -112,6 +129,16 @@ def _check_ok(c) -> bool:
     return all((c[k] is None and k == "fix") or _str(c[k], n) for k, n in _CHECK_FIELDS.items())
 
 
+_BASE_KEYS = {"repo", "repo_id", "commit", "scanned_at", "categories", "complete", "score", "grade", "checks"}
+_COMPLETE_KEYS = _BASE_KEYS | {"files", "skipped", "packages"}   # scanner.codeguard.report(), complete
+_PARTIAL_KEYS = _BASE_KEYS | {"reason"}                           # scanner.codeguard.report(), partial
+
+
+def _categories_ok(c) -> bool:
+    return (isinstance(c, dict) and 0 < len(c) <= 16
+            and all(_str(k, 32) and _str(v, 100) for k, v in c.items()))
+
+
 def scan(repo: str, repo_id: int, owner_id: int, challenge_digest: str, osv_opt_in: bool = False,
          transport=None) -> dict:
     """Scan the verified repository. A complete result is bound to repo_id and one commit; a
@@ -122,13 +149,16 @@ def scan(repo: str, repo_id: int, owner_id: int, challenge_digest: str, osv_opt_
                                   "challenge_digest": challenge_digest, "osv_opt_in": bool(osv_opt_in)},
               SCAN_TIMEOUT, transport)
     commit = d.get("commit")
-    ok = (d.get("repo_id") == repo_id and _str(commit) and bool(SHA_RE.fullmatch(commit))
+    keys = _COMPLETE_KEYS if d.get("complete") is True else _PARTIAL_KEYS
+    ok = (set(d) == keys and _str(d.get("repo"), 200) and _str(d.get("scanned_at"), 64) and _categories_ok(d.get("categories"))
+          and d.get("repo_id") == repo_id and _str(commit) and bool(SHA_RE.fullmatch(commit))
           and type(d.get("complete")) is bool and isinstance(d.get("checks"), list))
     if ok and d["complete"]:
-        ok = (type(d.get("score")) is int and 0 <= d["score"] <= 100 and d.get("grade") in ("A", "B", "C", "D", "F")
+        ok = (all(type(d.get(k)) is int and 0 <= d[k] <= 10_000_000 for k in ("files", "skipped", "packages"))
+              and type(d.get("score")) is int and 0 <= d["score"] <= 100 and d.get("grade") in ("A", "B", "C", "D", "F")
               and len(d["checks"]) <= MAX_CHECKS and all(_check_ok(c) for c in d["checks"]))
     elif ok:
-        ok = d.get("score") is None and d.get("grade") is None and d["checks"] == []
+        ok = _str(d.get("reason"), 200) and d.get("score") is None and d.get("grade") is None and d["checks"] == []
     if not ok:
         raise Unavailable("scanner answer out of contract")
     return d

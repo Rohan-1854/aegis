@@ -15,7 +15,8 @@ VERIFIED = {"verified": True, "sha": SHA, "full_name": "octo/demo", "repo_id": 4
 CHECK = {"id": "secrets", "category": "secrets", "status": "pass", "severity": "high",
          "title": "No leaked secrets found", "detail": "Checked 3 text files.", "fix": None}
 COMPLETE = {"repo": "octo/demo", "repo_id": 4242, "commit": SHA, "complete": True, "score": 95, "grade": "A",
-            "checks": [CHECK], "scanned_at": "2026-12-19T00:00:00+00:00", "categories": {}}
+            "checks": [CHECK], "scanned_at": "2026-12-19T00:00:00+00:00", "categories": {"secrets": "Leaked secrets"},
+            "files": 3, "skipped": 0, "packages": 1}
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +100,8 @@ def test_scan_answers_out_of_contract_are_unavailable(bad):
 
 
 def test_partial_scan_is_accepted_without_grade():
-    partial = {**COMPLETE, "complete": False, "reason": "time limit", "score": None, "grade": None, "checks": []}
+    partial = {k: v for k, v in COMPLETE.items() if k not in ("files", "skipped", "packages")}
+    partial.update(complete=False, reason="time limit", score=None, grade=None, checks=[])
     assert sc.scan("octo/demo", 4242, 77, DIGEST, transport=transport(body=partial))["complete"] is False
 
 
@@ -121,3 +123,73 @@ def test_real_scanner_output_passes_the_client_contract():
         return httpx.Response(200, json=json.loads(json.dumps(result)))
     out = sc.scan("octo/demo", REPO_ID, OWNER_ID, SDIGEST, transport=httpx.MockTransport(handler))
     assert out["complete"] is True and any(c["id"] == "wf-unpinned" for c in out["checks"])
+
+
+# ------------------------------------------------------------------ bounded read and exact schema (chat.md #108)
+def test_oversized_response_is_unavailable_without_decoding(monkeypatch):
+    monkeypatch.setattr(sc, "MAX_REPLY", 1000)
+    big = json.dumps({**COMPLETE, "checks": [CHECK] * 20}).encode()
+    assert len(big) > 1000
+
+    def handler(request):
+        return httpx.Response(200, content=big, headers={"content-type": "application/json"})
+    with pytest.raises(sc.Unavailable, match="too large"):
+        sc.scan("octo/demo", 4242, 77, DIGEST, transport=httpx.MockTransport(handler))
+
+
+def test_encoded_response_is_refused():
+    def handler(request):
+        return httpx.Response(200, content=b"x", headers={"content-encoding": "gzip"})
+    with pytest.raises(sc.Unavailable, match="encoded"):
+        sc.verify("octo/demo", DIGEST, transport=httpx.MockTransport(handler))
+
+
+def test_deeply_nested_json_is_unavailable():
+    def handler(request):
+        return httpx.Response(200, content=b"[" * 100_000 + b"]" * 100_000)
+    with pytest.raises(sc.Unavailable):
+        sc.verify("octo/demo", DIGEST, transport=httpx.MockTransport(handler))
+
+
+PARTIAL = {"repo": "octo/demo", "repo_id": 4242, "commit": SHA, "scanned_at": "2026-12-19T00:00:00+00:00",
+           "categories": {"secrets": "Leaked secrets"}, "complete": False, "reason": "time limit",
+           "score": None, "grade": None, "checks": []}
+FULL = {**COMPLETE, "categories": {"secrets": "Leaked secrets"}, "files": 3, "skipped": 0, "packages": 1}
+
+
+@pytest.mark.parametrize("bad", [
+    {**FULL, "unexpected": 1},
+    {**PARTIAL, "unexpected": 1},
+    {**PARTIAL, "files": 3},                            # complete-only key on a partial result
+    {k: v for k, v in FULL.items() if k != "files"},
+    {**FULL, "files": -1},
+    {**FULL, "categories": {}},
+    {**FULL, "categories": {"x": 1}},
+    {**FULL, "repo": "r" * 201},
+    {**PARTIAL, "reason": None},
+])
+def test_unknown_or_missing_top_level_keys_are_unavailable(bad):
+    with pytest.raises(sc.Unavailable):
+        sc.scan("octo/demo", 4242, 77, DIGEST, transport=transport(body=bad))
+
+
+def test_exact_complete_and_partial_shapes_are_accepted():
+    assert sc.scan("octo/demo", 4242, 77, DIGEST, transport=transport(body=FULL))["complete"] is True
+    assert sc.scan("octo/demo", 4242, 77, DIGEST, transport=transport(body=PARTIAL))["complete"] is False
+
+
+def test_largest_legal_report_fits_the_byte_cap():
+    worst = "\x01"  # control characters are escaped as \u0001: 6 bytes each, the most per character
+    check = {k: worst * n for k, n in sc._CHECK_FIELDS.items()}
+    report = {**FULL, "repo": worst * 200, "scanned_at": worst * 64, "checks": [check] * sc.MAX_CHECKS,
+              "categories": {worst * 32: worst * 100 for _ in range(1)}}
+    assert len(json.dumps(report, ensure_ascii=False).encode()) < sc.MAX_REPLY
+
+
+def test_error_statuses_are_mapped_without_reading_the_body(monkeypatch):
+    monkeypatch.setattr(sc, "MAX_REPLY", 10)
+    for status, error in ((403, sc.ProofLost), (429, sc.Busy), (422, sc.InvalidRepo)):
+        def handler(request, status=status):
+            return httpx.Response(status, content=b"x" * 1000)
+        with pytest.raises(error):
+            sc.verify("octo/demo", DIGEST, transport=httpx.MockTransport(handler))
