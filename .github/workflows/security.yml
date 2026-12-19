@@ -216,6 +216,7 @@ jobs:
           ignore-unfixed: true
 
   trivy-image:
+    name: trivy-image (${{ matrix.name }})
     # The images that actually ship (OS packages in the base layers included), not only the source
     # tree that trivy-fs sees. Built locally, never pushed. Phase 8.9, chat.md #127.
     runs-on: ubuntu-latest
