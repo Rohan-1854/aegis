@@ -25,7 +25,7 @@ def network_key(host: str) -> str:
 
 # Prune, count and admit in a single atomic operation. Use Redis time so
 # differences between API worker clocks cannot change the window.
-_ADMIT = """
+_ADMIT = """#!lua
 local clock = redis.call('TIME')
 local now = clock[1] * 1000 + math.floor(clock[2] / 1000)
 local window = tonumber(ARGV[1])

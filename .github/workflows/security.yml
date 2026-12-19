@@ -123,13 +123,19 @@ jobs:
         run: |
           export TEST_REDIS_PASSWORD="$(openssl rand -hex 32)"
           export TEST_REDIS_PORT=6379
+          export TEST_REDIS_OOM_PORT=6380
           export REDIS_PASSWORD="$TEST_REDIS_PASSWORD"
+          for size in 0 00 0b 0K 00MB 0gb '' -1; do
+            status=0
+            sh ../infra/redis-limiter.sh "$size" || status=$?
+            test "$status" = 2 || exit 1
+          done
           docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
             --env REDIS_PASSWORD --memory 192m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
             redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh
           docker exec limiter redis-server --version | grep -F "v=7."
-          trap 'docker rm -f limiter' EXIT
+          trap 'docker rm -f limiter limiter-oom 2>/dev/null || true' EXIT
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
@@ -140,6 +146,22 @@ jobs:
           done
           if [ "$ready" != true ]; then
             echo "Redis did not become ready within 30 attempts" >&2
+            exit 1
+          fi
+          docker run --detach --name limiter-oom --publish 127.0.0.1:6380:6379 \
+            --env REDIS_PASSWORD --memory 64m \
+            --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh 1
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec limiter-oom sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "OOM-test Redis did not become ready within 30 attempts" >&2
             exit 1
           fi
           python -m pytest -q
@@ -211,6 +233,50 @@ jobs:
           version: v0.69.3  # Trivy binary named known-safe in the same advisory; pinned, never "latest"
           scan-type: fs
           scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: true
+
+  trivy-image:
+    name: trivy-image (${{ matrix.name }})
+    # The images that actually ship (OS packages in the base layers included), not only the source
+    # tree that trivy-fs sees. Built locally, never pushed. Phase 8.9, chat.md #127.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # smoke: the image still starts what it ships, and pip/npm are really gone from it
+          - name: backend
+            context: backend
+            smoke: >-
+              docker run --rm aegis-backend:ci python -c "import app.main, scanner.main, notifier.main" &&
+              ! docker run --rm aegis-backend:ci python -m pip --version
+          - name: web
+            context: apps/web
+            smoke: >-
+              ! docker run --rm aegis-web:ci sh -c "command -v npm" &&
+              docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
+              trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
+              for i in $(seq 1 30); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:3000/ || true);
+                [ "$code" = "200" ] && echo "web image served / with 200 after ${i} s" && exit 0;
+                sleep 1;
+              done; echo "web image did not serve / within 30 s (last: $code)"; exit 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build ${{ matrix.name }} image (not pushed)
+        run: docker build -t aegis-${{ matrix.name }}:ci ${{ matrix.context }}
+      - name: Smoke-test ${{ matrix.name }} image
+        run: ${{ matrix.smoke }}
+      - name: Trivy (${{ matrix.name }} image)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v0.69.3  # same pinned binary as trivy-fs
+          scan-type: image
+          image-ref: aegis-${{ matrix.name }}:ci
+          scanners: vuln,secret
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true

@@ -8,6 +8,12 @@ RUN npm run build
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 ENV NODE_ENV=production
+# apk upgrade: Alpine security fixes not yet in the pinned base (busybox CVE-2026-124747 when added;
+# trivy-image run on PR #48). Checked alternative: node:24-alpine3.24 has 13 HIGH, not fewer.
+# Remove this line once Dependabot moves the digest to a base whose trivy-image result is clean
+# without it. No npm at run time: Next.js is started directly, so npm and its bundled tar aren't shipped.
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 COPY --from=build --chown=node:node /app/.next ./.next
 COPY --from=build --chown=node:node /app/node_modules ./node_modules
@@ -15,4 +21,4 @@ COPY --from=build --chown=node:node /app/package.json /app/next.config.ts ./
 COPY --from=build --chown=node:node /app/public ./public
 USER node
 EXPOSE 3000
-CMD ["npm", "start"]
+CMD ["node", "node_modules/next/dist/bin/next", "start"]
