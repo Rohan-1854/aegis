@@ -22,6 +22,14 @@ from app.main import app  # noqa: E402
 ORIGIN = {"Origin": "http://localhost:3000"}
 
 
+@pytest.fixture(autouse=True)
+def fresh_scan_budget(monkeypatch):
+    """Each test gets its own scanner connection budget, so no test sees another's spent counts."""
+    from scanner import netguard
+
+    monkeypatch.setattr(netguard, "BUDGET", netguard.ConnectionBudget())
+
+
 @pytest.fixture
 def client():
     limiter.reset()
