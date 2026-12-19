@@ -92,7 +92,6 @@ services:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis_api_login@db:5432/aegis
       AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_api_login
-      AEGIS_EMAIL_ISSUES_PER_HOUR: ${EMAIL_ISSUES_PER_HOUR:-100}
       AEGIS_EMAIL_QUOTA_KEY_FILE: /run/secrets/email_quota_key
       AEGIS_TELEGRAM_BINDING_KEY_FILE: /run/secrets/telegram_binding_key
       AEGIS_ALERTS_WORKER: "false"

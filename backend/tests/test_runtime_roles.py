@@ -28,7 +28,7 @@ def runtime():
     yield from _login("aegis_api")
 
 
-def test_email_global_last_slot(runtime):
+def test_email_global_last_slot(runtime, last_email_slot):
     from threading import Barrier
     from app.modules.alerts.models import AlertChannel, AlertCodeRequest
 
@@ -42,9 +42,9 @@ def test_email_global_last_slot(runtime):
             db.flush()
             contenders.append((uid, channel.id))
             db.commit()
-    with SessionLocal() as db:
-        limit = db.scalar(sa.select(sa.func.count()).select_from(AlertCodeRequest).where(
-            AlertCodeRequest.created_at > utcnow() - timedelta(hours=1))) + 1
+    with runtime.connect() as conn:
+        assert not conn.scalar(sa.text(
+            "SELECT has_table_privilege(current_user,'email_budget_policy','UPDATE')"))
     barrier = Barrier(2)
 
     def reserve(item):
@@ -53,7 +53,7 @@ def test_email_global_last_slot(runtime):
             bind_identity(db, uid)
             db.connection()
             barrier.wait(timeout=10)
-            issued = db.scalar(sa.select(sa.func.aegis_request_email_code(cid, secrets.token_hex(32), limit, None)))
+            issued = db.scalar(sa.select(sa.func.aegis_request_email_code(cid, secrets.token_hex(32), None)))
             db.commit()
             return issued
 
