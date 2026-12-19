@@ -5,6 +5,8 @@
 #   data     internal-only: db, redis, api           -> no internet
 #   scan     internal-only: api <-> scanner          -> no internet
 #   egress   scanner only                            -> internet
+#   notify   worker <-> notifier (internal only)
+#   notify_egress notifier only                      -> internet
 #   edge     internal-only: web <-> api
 #   public   web only, published on 127.0.0.1:3000
 # So the only container that can reach the internet (scanner) cannot reach the
@@ -127,26 +129,73 @@ services:
       AEGIS_SCANNER_CA_FILE: /run/secrets/scanner-ca.pem
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
       AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
-      AEGIS_SMTP_HOST: ${SMTP_HOST:-}
-      AEGIS_SMTP_USER: ${SMTP_USER:-}
-      AEGIS_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
-      AEGIS_TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token
-      AEGIS_VAPID_PRIVATE_KEY_FILE: /run/secrets/vapid_private_key
+      AEGIS_NOTIFIER_URL: https://notifier:8200
+      AEGIS_NOTIFIER_CA_FILE: /run/secrets/scanner-ca.pem
+      AEGIS_NOTIFIER_TOKEN_FILE: /run/secrets/notifier_token
+      AEGIS_ALERTS_EMAIL_ENABLED: ${ALERTS_EMAIL_ENABLED:-false}
+      AEGIS_ALERTS_TELEGRAM_ENABLED: ${ALERTS_TELEGRAM_ENABLED:-false}
+      AEGIS_APP_URL: ${APP_URL:-http://localhost:3000}
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_started }
-    networks: [data, scan]
+      notifier: { condition: service_started }
+    networks: [data, scan, notify]
     volumes:
       - ./secrets/aegis_worker_login:/run/secrets/aegis_worker_login:ro
-      - ./secrets/smtp_password:/run/secrets/smtp_password:ro
-      - ./secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro
-      - ./secrets/vapid_private_key:/run/secrets/vapid_private_key:ro
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
+      - ./secrets/notifier_token:/run/secrets/notifier_token:ro
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
+
+  notifier:
+    build: ../backend
+    command: ["uvicorn", "notifier.main:app", "--host", "0.0.0.0", "--port", "8200",
+              "--ssl-keyfile", "/run/secrets/notifier.key", "--ssl-certfile", "/run/secrets/notifier.crt"]
+    # The image's HEALTHCHECK probes the API on :8000. Probe our own /healthz over the real TLS
+    # listener on loopback, verifying the certificate against the internal CA and the "notifier"
+    # name (server_hostname), so no service-name lookup from inside the container is needed.
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import socket, ssl; c = ssl.create_default_context(cafile="/run/secrets/scanner-ca.pem"); s = c.wrap_socket(socket.create_connection(("127.0.0.1", 8200), 3), server_hostname="notifier"); s.sendall(b"GET /healthz HTTP/1.1\r\nHost: notifier\r\nConnection: close\r\n\r\n"); assert s.makefile("rb").readline(256).startswith(b"HTTP/1.1 200")']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-development}
+      AEGIS_ALERTS_WORKER: "true"
+      AEGIS_APP_URL: ${APP_URL:-http://localhost:3000}
+      AEGIS_NOTIFIER_TOKEN_FILE: /run/secrets/notifier_token
+      AEGIS_SMTP_HOST: ${SMTP_HOST:-}
+      AEGIS_SMTP_PORT: ${SMTP_PORT:-587}
+      AEGIS_SMTP_USER: ${SMTP_USER:-}
+      AEGIS_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      AEGIS_SMTP_FROM: ${SMTP_FROM:-Aegis <alerts@localhost>}
+      AEGIS_SMTP_STARTTLS: "true"
+      AEGIS_TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token
+      AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      AEGIS_ALERTS_EMAIL_ENABLED: ${ALERTS_EMAIL_ENABLED:-false}
+      AEGIS_ALERTS_TELEGRAM_ENABLED: ${ALERTS_TELEGRAM_ENABLED:-false}
+      AEGIS_VAPID_PRIVATE_KEY_FILE: /run/secrets/vapid_private_key
+      AEGIS_VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:security@localhost}
+      AEGIS_STORAGE_DIR: /tmp
+      AEGIS_OUTBOX_DIR: /tmp/outbox
+    volumes:
+      - ./secrets/notifier.key:/run/secrets/notifier.key:ro
+      - ./secrets/notifier.crt:/run/secrets/notifier.crt:ro
+      - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only (healthcheck)
+      - ./secrets/notifier_token:/run/secrets/notifier_token:ro
+      - ./secrets/smtp_password:/run/secrets/smtp_password:ro
+      - ./secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro
+      - ./secrets/vapid_private_key:/run/secrets/vapid_private_key:ro
+    networks: [notify, notify_egress]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 192m
+    pids_limit: 64
   scanner:
     build: ../backend
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
@@ -180,6 +229,8 @@ networks:
   data: { internal: true }
   scan: { internal: true }
   egress: {}
+  notify: { internal: true }
+  notify_egress: {}
   edge: { internal: true }
   public: {}
 

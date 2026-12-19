@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.modules.alerts import senders, service
+from app.modules.alerts import service
 from app.modules.alerts.models import AlertChannel, Notification
 
 
@@ -12,25 +12,21 @@ from app.modules.alerts.models import AlertChannel, Notification
 def test_external_copy_is_fixed(kind, monkeypatch):
     calls = []
 
-    def capture(*args, **kwargs):
-        calls.append((args, kwargs))
-
-    for name in ("send_email", "send_telegram", "send_push"):
-        monkeypatch.setattr(senders, name, capture)
+    monkeypatch.setattr(service, "notify_external", calls.append)
     n = Notification(kind=kind, title="private title", body="private body", link="/private", severity="high")
     for channel, target in (("email", {"email": "a@example.org"}), ("telegram", {"chat_id": 1}), ("push", {})):
         service.send(AlertChannel(type=channel, target=target), n)
 
     assert len(calls) == 3
     assert "private" not in repr(calls)
-    payload = calls[2][0][1]
-    assert payload["url"] in {"/sites", "/alerts", "/dashboard", "/vault"}
-    assert payload["tag"] == (kind if kind in service.EXTERNAL else "security")
-    assert calls[0][0][1] == "Aegis: " + payload["title"]
-    assert calls[0][0][2] == calls[1][0][1]
-    assert payload["body"] in calls[1][0][1]
-    assert senders.full_link(payload["url"]) in calls[1][0][1]
-    assert calls[2][1]["urgent"] is True
+    template = kind if kind in service.EXTERNAL else "security"
+    assert [payload["channel"] for payload in calls] == ["email", "telegram", "push"]
+    assert all(payload["template"] == template for payload in calls)
+    assert calls[0]["email"] == "a@example.org"
+    assert calls[1]["chat_id"] == 1
+    assert calls[2]["urgent"] is True
+    assert all(set(payload) <= {"channel", "template", "email", "chat_id", "endpoint", "p256dh", "auth", "urgent"}
+               for payload in calls)
 
 
 def test_every_notification_has_external_copy():

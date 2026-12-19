@@ -1,11 +1,11 @@
-"""Generate the internal TLS material for the API -> scanner channel (app/core/scanner_client.py).
+"""Generate the internal TLS material for scanner and notifier channels.
 
     python -m tools.make_scanner_tls ../infra/secrets
 
-Writes scanner-ca.pem (mount into the API and worker), scanner.key and scanner.crt (mount into
-the scanner only). The CA's private key is never written: it signs the one server certificate
-and is discarded, so a leaked file can't mint another trusted scanner. To rotate, run again and
-restart the three services. Refuses to overwrite existing files. Not shipped in the image.
+Writes scanner-ca.pem (mount into API and worker), plus separate scanner and notifier certificate
+keys (each server key is mounted only into its own service). The CA's private key is never
+written: it signs both server certificates and is discarded. To rotate, run again and restart the
+services. Refuses to overwrite existing files. Not shipped in the image.
 """
 import datetime
 import os
@@ -20,8 +20,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 VALID_DAYS = 365
 
 
-def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, bytes]:
-    """Return (ca_cert_pem, server_key_pem, server_cert_pem)."""
+def _make_ca(days: int):
     now = datetime.datetime.now(datetime.timezone.utc)
     # P-256 = 128-bit security (NIST SP 800-57 Pt 1, Table 2); TLS 1.3 and RFC 8446 support it.
     ca_key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
@@ -38,6 +37,11 @@ def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, by
                                        decipher_only=False), critical=True)
           .add_extension(ca_ski, critical=False)
           .sign(ca_key, hashes.SHA256()))
+    return ca_key, ca.public_bytes(serialization.Encoding.PEM), ca_name, ca_ski
+
+
+def _make_leaf(ca_key, ca_name, ca_ski, dns_names: list[str], days: int):
+    now = datetime.datetime.now(datetime.timezone.utc)
     key = ec.generate_private_key(ec.SECP256R1())  # nosemgrep: python.cryptography.security.insufficient-ec-key-size.insufficient-ec-key-size
     cert = (x509.CertificateBuilder()
             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, dns_names[0])]))
@@ -55,16 +59,26 @@ def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, by
             .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_ski), critical=False)
             .sign(ca_key, hashes.SHA256()))
     pem = serialization.Encoding.PEM
-    return (ca.public_bytes(pem),
-            key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()),
+    return (key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()),
             cert.public_bytes(pem))
+
+
+def make(dns_names: list[str], days: int = VALID_DAYS) -> tuple[bytes, bytes, bytes]:
+    """Return (ca_cert_pem, server_key_pem, server_cert_pem) for the existing scanner tests."""
+    ca_key, ca_pem, ca_name, ca_ski = _make_ca(days)
+    key, cert = _make_leaf(ca_key, ca_name, ca_ski, dns_names, days)
+    return ca_pem, key, cert
 
 
 def main(directory: str) -> None:
     out = Path(directory)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
-    ca, key, cert = make(["scanner"])
-    for name, data in (("scanner-ca.pem", ca), ("scanner.crt", cert), ("scanner.key", key)):
+    ca_key, ca, ca_name, ca_ski = _make_ca(VALID_DAYS)
+    scanner_key, scanner_cert = _make_leaf(ca_key, ca_name, ca_ski, ["scanner"], VALID_DAYS)
+    notifier_key, notifier_cert = _make_leaf(ca_key, ca_name, ca_ski, ["notifier"], VALID_DAYS)
+    files = (("scanner-ca.pem", ca), ("scanner.crt", scanner_cert), ("scanner.key", scanner_key),
+             ("notifier.crt", notifier_cert), ("notifier.key", notifier_key))
+    for name, data in files:
         path = out / name
         with path.open("xb") as f:  # never overwrite
             f.write(data)

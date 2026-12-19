@@ -8,10 +8,12 @@ from sqlalchemy import select
 from app.core.config import Settings, get_settings
 from app.core.tenant import bind_identity
 from app.core.db import AuditEvent, SessionLocal
-from app.modules.alerts import senders, service, worker
+from app.modules.alerts import notifier_client, senders, service, worker
 from app.modules.alerts.models import AlertChannel, AlertCode, AlertDelivery, Notification
+from app.modules.alerts.templates import template_for
 from app.modules.audit.service import record
 from app.modules.sitescan import routes as site_routes
+from notifier import main as notifier
 from tests.conftest import ORIGIN
 from tests.test_vault_api import as_user, make_user
 from tests.test_vault_emergency import backdate, em  # noqa: F401  (fixture)
@@ -36,10 +38,32 @@ def outbox():
 
 @pytest.fixture
 def sent(monkeypatch):
-    """Capture external sends instead of making network calls."""
+    """Capture notifier deliveries instead of making provider calls."""
     calls = []
-    monkeypatch.setattr(senders, "send_telegram", lambda chat, text: calls.append(("telegram", chat, text)))
-    monkeypatch.setattr(senders, "send_push", lambda sub, payload, urgent: calls.append(("push", sub["endpoint"], payload)))
+    settings = get_settings().model_copy(update={"smtp_host": "", "outbox_dir": get_settings().outbox_dir})
+    monkeypatch.setattr(notifier, "get_settings", lambda: settings)
+
+    def deliver(payload):
+        if payload["channel"] == "email":
+            notifier._deliver(notifier.Delivery.model_validate(payload))
+        elif payload["channel"] == "telegram":
+            template = payload["template"]
+            if template == "telegram_linked":
+                text = "Linked. You'll get Aegis security alerts here. You can change or remove this in Aegis under Alerts."
+            elif template == "telegram_expired":
+                text = "This link has expired or was already used. Create a new one in Aegis under Alerts."
+            else:
+                title, body, link = template_for(template)
+                text = f"{title}\n\n{body}\n\nOpen Aegis: {get_settings().app_url.rstrip('/')}{link}"
+            calls.append(("telegram", payload["chat_id"], text))
+        else:
+            title, body, link = template_for(payload["template"])
+            calls.append(("push", payload["endpoint"], {
+                "title": title, "body": body, "url": link, "tag": payload["template"],
+            }))
+
+    monkeypatch.setattr(service, "notify_external", deliver)
+    monkeypatch.setattr(notifier_client, "deliver", deliver)
     return calls
 
 
@@ -50,7 +74,12 @@ def drain():
 
 def latest_code(outbox: Path) -> str:
     mails = sorted(outbox.glob("*.eml"))
-    return re.search(r"Your code is (\d{6})", mails[-1].read_text(encoding="utf-8"))[1]
+    return re.search(r"Your code is (\d{10})", mails[-1].read_text(encoding="utf-8"))[1]
+
+
+def issue_email_codes():
+    with SessionLocal() as db:
+        worker.dispatch_email_issues(db, {})
 
 
 def alerts(client):
@@ -132,9 +161,12 @@ def test_email_verify_and_delivery(client, outbox, sent):
     uid, tok = make_user("alice")
     as_user(client, tok)
     assert client.post("/api/alerts/channels/email", json={"email": "not-an-email"}, headers=ORIGIN).status_code == 422
-    ch = client.post("/api/alerts/channels/email", json={"email": "alice@example.org"}, headers=ORIGIN).json()
+    response = client.post("/api/alerts/channels/email", json={"email": "alice@example.org"}, headers=ORIGIN)
+    assert response.status_code == 202 and response.json() == {"status": "sending"}
+    [ch] = client.get("/api/alerts/channels").json()
     assert ch["verified"] is False and ch["address"] == "alice@example.org"
     assert client.post("/api/alerts/channels/email", json={"email": "ALICE@example.org"}, headers=ORIGIN).status_code == 409
+    issue_email_codes()
     code = latest_code(outbox)
     with SessionLocal() as db:
         assert code not in str([c.code_hash for c in db.scalars(select(AlertCode))])  # only a hash is stored
@@ -143,7 +175,7 @@ def test_email_verify_and_delivery(client, outbox, sent):
     client.post("/api/alerts/test", headers=ORIGIN)
     assert drain() == 0
 
-    wrong = "000000" if code != "000000" else "111111"
+    wrong = "0000000000" if code != "0000000000" else "1111111111"
     assert client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": wrong}, headers=ORIGIN).status_code == 400
     assert client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": code}, headers=ORIGIN).json()["verified"]
 
@@ -151,7 +183,11 @@ def test_email_verify_and_delivery(client, outbox, sent):
     with SessionLocal() as db:
         service.notify(db, uid, "x", "high", "Hello", "Body text", "/vault")
         service.notify(db, uid, "y", "low", "Quiet", "Low alerts stay in the app", "/vault")  # below 'medium'
-    assert drain() == 1
+    delivered = drain()
+    with SessionLocal() as db:
+        statuses = [(d.status, d.error) for d in db.scalars(
+            select(AlertDelivery).join(Notification).where(Notification.user_id == uid))]
+    assert delivered == 1, statuses
     mails = sorted(outbox.glob("*.eml"))
     assert len(mails) == before + 1
     text = mails[-1].read_text(encoding="utf-8")
@@ -159,12 +195,14 @@ def test_email_verify_and_delivery(client, outbox, sent):
     assert "Hello" not in text and "Body text" not in text
 
 
-def test_code_attempts_are_limited(client, outbox):
+def test_code_attempts_are_limited(client, outbox, sent):
     _, tok = make_user("alice")
     as_user(client, tok)
-    ch = client.post("/api/alerts/channels/email", json={"email": "a@example.org"}, headers=ORIGIN).json()
+    assert client.post("/api/alerts/channels/email", json={"email": "a@example.org"}, headers=ORIGIN).status_code == 202
+    [ch] = client.get("/api/alerts/channels").json()
+    issue_email_codes()
     code = latest_code(outbox)
-    wrong = "000000" if code != "000000" else "111111"
+    wrong = "0000000000" if code != "0000000000" else "1111111111"
     for _ in range(5):
         client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": wrong}, headers=ORIGIN)
     r = client.post(f"/api/alerts/channels/{ch['id']}/verify", json={"code": code}, headers=ORIGIN)
@@ -222,7 +260,7 @@ def test_gone_subscription_is_turned_off(client, monkeypatch):
     def gone(*a, **k):
         raise senders.GoneError("subscription expired")
 
-    monkeypatch.setattr(senders, "send_push", gone)
+    monkeypatch.setattr(service, "notify_external", gone)
     client.post("/api/alerts/test", headers=ORIGIN)
     drain()
     [c] = client.get("/api/alerts/channels").json()
@@ -237,13 +275,47 @@ def test_transient_failure_retries_with_backoff(client, monkeypatch):
     def flaky(*a, **k):
         raise senders.SendError("push: http_503")
 
-    monkeypatch.setattr(senders, "send_push", flaky)
+    monkeypatch.setattr(service, "notify_external", flaky)
     client.post("/api/alerts/test", headers=ORIGIN)
     assert drain() == 0
     with SessionLocal() as db:
         d = db.scalar(select(AlertDelivery).join(Notification).where(Notification.user_id == uid))
         assert d.status == "pending" and d.attempts == 1 and d.error == "push: http_503"
     assert drain() == 0  # not due yet
+
+
+def test_email_issue_dispatcher_retries_startup_recovery(monkeypatch):
+    class StopAfterTwoWaits:
+        waits = 0
+
+        def is_set(self):
+            return self.waits >= 2
+
+        def wait(self, _seconds):
+            self.waits += 1
+
+    class Session:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+    attempts = []
+
+    def reap(_db, force_inflight=False):
+        attempts.append(force_inflight)
+        if len(attempts) == 1:
+            raise OSError("temporary database outage")
+
+    monkeypatch.setattr(worker, "SessionLocal", Session)
+    monkeypatch.setattr(worker, "_reap_email_code_requests", reap)
+    monkeypatch.setattr(worker, "dispatch_email_issues", lambda *_args: pytest.fail("dispatched before recovery"))
+    monkeypatch.setattr(worker.log, "warning", lambda *_args: None)
+
+    worker._email_issue_loop(StopAfterTwoWaits())
+
+    assert attempts == [True, True]
 
 
 def test_telegram_link(client, sent, monkeypatch):
@@ -331,13 +403,13 @@ def test_production_without_vapid_key_disables_push_without_creating_key(monkeyp
         "vapid_private_key": "",
         "storage_dir": str(tmp_path),
     })
-    monkeypatch.setattr(senders, "get_settings", lambda: settings)
-    senders.vapid.cache_clear()
+    monkeypatch.setattr(notifier, "get_settings", lambda: settings)
+    notifier._vapid.cache_clear()
     try:
-        assert senders.vapid() is None
+        assert notifier._vapid() is None
         assert not (tmp_path / "vapid_private.pem").exists()
     finally:
-        senders.vapid.cache_clear()
+        notifier._vapid.cache_clear()
 
 
 def test_channels_and_alerts_are_private(client):
