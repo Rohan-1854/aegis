@@ -84,7 +84,6 @@ class Settings(BaseSettings):
     app_url: str = "http://localhost:3000"  # used in links inside emails / Telegram messages
     # Email (SMTP). Empty host: in development, emails are written to outbox_dir instead.
     alerts_email_enabled: bool = False
-    email_issues_per_hour: PositiveInt = Field(default=100, le=2147483647)
     email_quota_key_file: str = ""
     email_quota_previous_key_file: str = ""
     telegram_binding_key_file: str = ""

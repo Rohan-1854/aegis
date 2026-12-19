@@ -67,6 +67,14 @@ class AlertDelivery(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class EmailBudgetPolicy(Base):
+    __tablename__ = "email_budget_policy"
+    __table_args__ = (CheckConstraint("id = 1 AND hourly_limit > 0", name="valid_email_budget"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    hourly_limit: Mapped[int] = mapped_column(Integer)
+
+
 class AlertCodeRequest(Base):
     """Quota-charged email verification request, claimed and issued by the worker."""
 

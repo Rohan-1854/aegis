@@ -8,7 +8,7 @@ The current email channel flow is authenticated: adding an address and resending
 
 Retain the shared alerts_code IP/account limiter for add and resend. Require 8.1 peer attribution before release. Write only HMAC-SHA256 of the normalized destination using an API-only file-mounted secret. During migration count existing plaintext rows until the 24-hour purge runs. For rotation count the previous digest as well through at least 24 hours and the next deployment. Fail closed if either configured file is unavailable.
 
-Trust boundary for migration 0009 (backend/migrations/versions/0009_email_budget.sql:3-36). PostgreSQL cannot independently bind the supplied HMAC to the channel address. The API also supplies the global ceiling. A compromised API could bypass those two dimensions. The database independently enforces the account and channel ceilings.
+Trust boundary for migration 0009 (backend/migrations/versions/0009_email_budget.sql:1-42). PostgreSQL cannot independently bind the supplied HMAC to the channel address. A compromised API could bypass the destination dimension. The database independently enforces the global, account and channel ceilings.
 
 Proposed policy default is 100 accepted issuances per rolling hour globally, configurable independently of provider limits. Serialize the global check before narrower quotas and charge all dimensions in the same transaction as queue insertion. Rollback charges nothing. Resends count again. Worker retries of the same code do not. Recovery uses an offline code. Post-recovery email is an external alert under 8.5, never a recovery credential.
 

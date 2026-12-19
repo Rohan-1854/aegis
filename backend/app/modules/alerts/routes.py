@@ -167,11 +167,13 @@ def _queue_email_code(db: Session, user: User, ch: AlertChannel) -> str:
     now = utcnow()
     address = ch.target["email"].strip().lower()
     digests = _address_keys(address)
-    ceiling = get_settings().email_issues_per_hour
     if db.get_bind().dialect.name == "postgresql":
         previous = digests[1] if len(digests) == 2 else None
-        request_id = db.scalar(select(func.aegis_request_email_code(ch.id, digests[0], ceiling, previous)))
+        request_id = db.scalar(select(func.aegis_request_email_code(ch.id, digests[0], previous)))
     else:
+        from app.modules.alerts.models import EmailBudgetPolicy
+        policy = db.get(EmailBudgetPolicy, 1)
+        ceiling = policy.hourly_limit if policy else 100
         # SQLite is a development-only fallback. Production quotas are enforced in the guarded
         # PostgreSQL function, under transaction-scoped locks.
         global_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
