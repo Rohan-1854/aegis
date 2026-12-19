@@ -229,6 +229,8 @@ def test_telegram_link(client, sent, monkeypatch):
     client.post("/api/alerts/test", headers=ORIGIN)
     drain()
     assert sent[-1][:2] == ("telegram", 42)
+    assert "This is a test from Aegis." in sent[-1][2]
+    assert "If you can read this" not in sent[-1][2]  # in-app copy only
 
 
 # ------------------------------------------------------------------ privacy + access
