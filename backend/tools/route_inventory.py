@@ -12,7 +12,7 @@ from starlette.routing import Route
 
 from app.core import security
 
-WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+WRITE_METHODS = security.WRITE_METHODS
 DOC_ROUTES = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 
@@ -22,6 +22,7 @@ class RouteInfo:
     path: str
     endpoint: str
     signed_in: bool = False
+    exemption: str | None = None
     limits: list[str] = field(default_factory=list)
 
     @property
@@ -32,7 +33,9 @@ class RouteInfo:
 def _walk(dependant, info: RouteInfo) -> None:
     for dep in dependant.dependencies:
         call = dep.call
-        if getattr(call, "__qualname__", "") == "rate_limit.<locals>.dep":
+        if reason := getattr(call, "write_exemption", None):
+            info.exemption = reason
+        elif getattr(call, "__qualname__", "") == "rate_limit.<locals>.dep":
             cells = dict(zip(call.__code__.co_freevars, (c.cell_contents for c in call.__closure__)))
             info.limits.append(f'{cells["bucket"]} ({cells["limit_attr"]})')
         elif call in (security.current_user, security.current_session):
@@ -67,6 +70,8 @@ def inventory(app) -> list[RouteInfo]:
     for route in _routes(app.routes, _no_include_extras):
         info = RouteInfo(tuple(sorted(route.methods)), route.path, f"{route.endpoint.__module__}.{route.endpoint.__name__}")
         _walk(route.dependant, info)
+        if info.signed_in and info.writes and not info.exemption and not info.limits:
+            info.limits.append("write (rate_limit_write)")
         out.append(info)
     return sorted(out, key=lambda r: (r.path, r.methods))
 
@@ -74,8 +79,9 @@ def inventory(app) -> list[RouteInfo]:
 def markdown(routes: list[RouteInfo]) -> str:
     lines = ["| Method | Path | Signed in | Rate limits |", "|---|---|---|---|"]
     for r in routes:
+        label = f"Exempt: {r.exemption}" if r.exemption else ", ".join(r.limits) or "—"
         lines.append(f"| {','.join(r.methods)} | `{r.path}` | {'yes' if r.signed_in else '**no**'} | "
-                     f"{', '.join(r.limits) or '—'} |")
+                     f"{label} |")
     return "\n".join(lines) + "\n"
 
 

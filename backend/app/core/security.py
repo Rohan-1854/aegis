@@ -116,6 +116,18 @@ def _enforce(bucket: str, subject: str, limit: int) -> None:
         raise HTTPException(429, "Too many requests, slow down.", headers={"Retry-After": str(retry)})
 
 
+WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def no_write_budget(reason: str):
+    """Mark a containment operation that must remain available during an outage."""
+    def exempt(request: Request) -> None:
+        request.state.write_exemption = reason
+
+    exempt.write_exemption = reason
+    return exempt
+
+
 def rate_limit(bucket: str, limit_attr: str):
     def dep(request: Request) -> None:
         limit = getattr(settings, limit_attr)
@@ -186,6 +198,8 @@ def _load_session(db: Session, request: Request) -> WebSession | None:
         return None
     if policy := getattr(request.state, "account_limit", None):
         _enforce(policy[0], f"user:{sess.user_id}", policy[1])
+    elif request.method in WRITE_METHODS and not getattr(request.state, "write_exemption", None):
+        _enforce("write", f"user:{sess.user_id}", settings.rate_limit_write)
     bind_identity(db, sess.user_id)
     sess.last_seen_at = now
     db.commit()

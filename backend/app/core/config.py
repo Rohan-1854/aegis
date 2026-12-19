@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     redis_port: int = Field(default=6379, ge=1, le=65535)
     redis_password: SecretStr = SecretStr("")
     rate_limit_auth: PositiveInt = 10
+    rate_limit_write: PositiveInt = 120
     rate_limit_scan: PositiveInt = 30
     # Per-website budget shared by every account and the weekly rescan (Site Scan layer A), so
     # many accounts can't add up against one third-party site. Policy values, not measurements.

@@ -43,6 +43,7 @@ from app.core.security import (
     current_session,
     current_user,
     end_session,
+    no_write_budget,
     rate_limit,
 )
 from app.modules.audit.service import record
@@ -266,14 +267,14 @@ def me(user: User = Depends(current_user)):
     }
 
 
-@router.post("/logout")
+@router.post("/logout", dependencies=[Depends(no_write_budget("sign out this session"))])
 def logout(request: Request, response: Response, sess: WebSession = Depends(current_session), db: Session = Depends(get_db)):
     end_session(db, response, sess)
     record(db, "auth.logout", "success", request, user_id=sess.user_id)
     return {"ok": True}
 
 
-@router.post("/sessions/revoke-others")
+@router.post("/sessions/revoke-others", dependencies=[Depends(no_write_budget("revoke other sessions"))])
 def revoke_others(request: Request, sess: WebSession = Depends(current_session), db: Session = Depends(get_db)):
     others = db.scalars(
         select(WebSession).where(
