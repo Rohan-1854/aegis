@@ -17,6 +17,7 @@ from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.modules.alerts.templates import GENERIC_TEMPLATE, TEMPLATE_IDS, template_for
@@ -52,15 +53,14 @@ class Delivery(BaseModel):
         system = self.template in {"verification_code", "telegram_linked", "telegram_expired"}
         if self.template not in TEMPLATE_IDS and not system:
             raise ValueError("unsupported template")
+        if self.channel == "email" and (self.email is None or not EMAIL_RE.fullmatch(self.email)):
+            raise ValueError("invalid email destination")
         if self.template == "verification_code":
             if self.channel != "email" or self.code is None or self.email is None:
                 raise ValueError("invalid verification delivery")
         elif self.template in {"telegram_linked", "telegram_expired"}:
             if self.channel != "telegram" or self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram response")
-        elif self.channel == "email":
-            if self.email is None or not EMAIL_RE.fullmatch(self.email):
-                raise ValueError("invalid email destination")
         elif self.channel == "telegram":
             if self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram destination")
@@ -273,9 +273,19 @@ async def deliver(request: Request, x_notifier_token: str | None = Header(defaul
     if not _authorized(x_notifier_token):
         raise HTTPException(401, "Unauthorized")
     payload = await _payload(request, Delivery)
+    await run_in_threadpool(_deliver_after_gate, payload)
+    return {"status": "accepted"}
+
+
+def _deliver_after_gate(payload: Delivery) -> None:
     _allow_egress()
     _deliver(payload)
-    return {"status": "accepted"}
+
+
+def _poll_telegram(offset: int) -> dict:
+    _allow_egress()
+    return _telegram_call("getUpdates", {"offset": offset, "timeout": 0, "limit": 50,
+                                          "allowed_updates": ["message"]})
 
 
 @app.post("/v1/telegram/updates")
@@ -283,25 +293,26 @@ async def telegram_updates(request: Request, x_notifier_token: str | None = Head
     if not _authorized(x_notifier_token):
         raise HTTPException(401, "Unauthorized")
     payload = await _payload(request, Poll)
-    _allow_egress()
-    data = _telegram_call("getUpdates", {"offset": payload.offset, "timeout": 0,
-                                          "allowed_updates": ["message"]})
+    data = await run_in_threadpool(_poll_telegram, payload.offset)
     s = get_settings()
     bot = (s.telegram_bot_username or "").lstrip("@").lower()
     bounded = []
+    next_offset = payload.offset
     updates = data.get("result")
     if not isinstance(updates, list):
-        return {"updates": []}
+        return {"updates": [], "next_offset": next_offset}
     for update in updates[:50]:
         if not isinstance(update, dict):
             continue
+        update_id = update.get("update_id")
+        if (isinstance(update_id, bool) or not isinstance(update_id, int) or update_id < payload.offset):
+            continue
+        next_offset = max(next_offset, update_id + 1)
         message = update.get("message")
         chat = message.get("chat") if isinstance(message, dict) else None
         text = message.get("text") if isinstance(message, dict) else None
-        update_id = update.get("update_id")
         chat_id = chat.get("id") if isinstance(chat, dict) else None
-        if (isinstance(update_id, bool) or not isinstance(update_id, int) or update_id < payload.offset
-                or isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0
+        if (isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0
                 or not isinstance(chat, dict) or chat.get("type") != "private"
                 or not isinstance(text, str) or len(text) > 128):
             continue
@@ -312,4 +323,4 @@ async def telegram_updates(request: Request, x_notifier_token: str | None = Head
         if addressed_bot and (not bot or addressed_bot.lower() != bot):
             continue
         bounded.append({"update_id": update_id, "chat_id": chat_id, "text": f"/start {token}"})
-    return {"updates": bounded}
+    return {"updates": bounded, "next_offset": next_offset}
