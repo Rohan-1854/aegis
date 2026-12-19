@@ -247,3 +247,35 @@ def test_scanner_unavailable(client):
     person(client, "alice")
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
     assert client.post(f"/api/sites/{sid}/scan", headers=ORIGIN).status_code == 503
+
+
+# ------------------------------------------------------------------ passive mode makes no legacy-TLS handshake
+def _offline_run(monkeypatch, deep):
+    legacy_calls = []
+    monkeypatch.setattr(sitescan, "tls_probe", lambda host: TLSInfo(ok=True, version="TLSv1.3", not_after="Jun  1 00:00:00 2027 GMT"))
+    monkeypatch.setattr(sitescan, "legacy_tls_accepted", lambda host: legacy_calls.append(host) or True)
+    monkeypatch.setattr(sitescan, "safe_request", lambda url, **k: res(final="https://example.org/"))
+    monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
+    monkeypatch.setattr(sitescan, "security_txt_check", lambda host: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
+    monkeypatch.setattr(sitescan, "exposure_checks", lambda host: [])
+    return sitescan.run("example.org", deep, NOW), legacy_calls
+
+
+def test_passive_scan_never_offers_legacy_tls(monkeypatch):
+    out, calls = _offline_run(monkeypatch, deep=False)
+    assert calls == []  # RFC 8996: a normal browser never offers only TLS 1.0/1.1
+    c = {x["id"]: x for x in out["checks"]}
+    assert c["legacy_tls"]["status"] == "info" and out["coverage"] == "passive"
+
+
+def test_deep_scan_tests_legacy_tls(monkeypatch):
+    out, calls = _offline_run(monkeypatch, deep=True)
+    assert calls == ["example.org"] and out["coverage"] == "deep"
+    assert {x["id"]: x for x in out["checks"]}["legacy_tls"]["status"] == "warn"
+
+
+def test_skipped_legacy_check_has_no_score_impact():
+    good = TLSInfo(ok=True, version="TLSv1.3", not_after="Jun  1 00:00:00 2027 GMT")
+    passive = sitescan.https_checks("example.org", good, res(), None, NOW, deep=False)
+    deep_clean = sitescan.https_checks("example.org", good, res(), False, NOW, deep=True)
+    assert sitescan.score(passive) == sitescan.score(deep_clean)

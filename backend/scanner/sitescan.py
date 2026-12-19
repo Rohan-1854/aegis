@@ -72,7 +72,8 @@ def _days_left(not_after: str | None, now: datetime) -> int | None:
     return (exp - now).days
 
 
-def https_checks(host: str, tls: TLSInfo, http_res: FetchResult | None, legacy: bool | None, now: datetime) -> list[Check]:
+def https_checks(host: str, tls: TLSInfo, http_res: FetchResult | None, legacy: bool | None, now: datetime,
+                 deep: bool = True) -> list[Check]:
     c: list[Check] = []
     if not tls.ok:
         no_service = (tls.error or "").startswith("no HTTPS")
@@ -97,7 +98,13 @@ def https_checks(host: str, tls: TLSInfo, http_res: FetchResult | None, legacy: 
         if tls.version in ("TLSv1", "TLSv1.1"):
             c.append(Check("tls_version", "https", "fail", "medium", f"Old encryption ({tls.version})",
                            "Your server prefers an outdated TLS version.", "Enable TLS 1.2 and 1.3 in your server or host settings."))
-        if legacy:
+        if not deep:
+            # Offering only TLS 1.0/1.1 is not something a normal browser does (RFC 8996),
+            # so this test runs only for verified owners. Info: no score impact.
+            c.append(Check("legacy_tls", "https", "info", "low", "Old TLS 1.0/1.1: not tested",
+                           "This test makes a connection a normal browser wouldn't, so it only runs for verified owners.",
+                           "Verify that you own this site to include it."))
+        elif legacy:
             c.append(Check("legacy_tls", "https", "warn", "low", "Old TLS 1.0/1.1 still allowed",
                            "Modern browsers don't need these and they have known weaknesses.", "Disable TLS 1.0 and 1.1."))
 
@@ -332,7 +339,7 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
             return None
 
     f_tls = _pool.submit(safe, tls_probe, host)
-    f_legacy = _pool.submit(safe, legacy_tls_accepted, host)
+    f_legacy = _pool.submit(safe, legacy_tls_accepted, host) if deep else None  # owners only, see https_checks
     f_http = _pool.submit(safe, safe_request, f"http://{host}/", max_redirects=5, max_body=64_000, truncate=True)
     f_https = _pool.submit(safe, safe_request, f"https://{host}/", max_redirects=5, max_body=64_000, truncate=True)
     f_email = _pool.submit(email_checks, domain, dns)
@@ -350,7 +357,8 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
             tls = TLSInfo(ok=True, version=tls.version if tls else None, issuer=None)
     if tls is None:
         raise ValueError("We couldn't reach that website. Check the address.")
-    checks = https_checks(host, tls, f_http.result(timeout=20), f_legacy.result(timeout=20), now)
+    legacy = f_legacy.result(timeout=20) if f_legacy else None
+    checks = https_checks(host, tls, f_http.result(timeout=20), legacy, now, deep=deep)
     if https_res is not None and https_res.status and https_res.headers:
         checks += header_checks(https_res)
     checks += f_email.result(timeout=30) + f_dns.result(timeout=20)
@@ -360,7 +368,7 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
 
     s, grade = score(checks)
     return {
-        "host": host, "domain": domain, "deep": deep, "score": s, "grade": grade, "scanned_at": now.isoformat(),
+        "host": host, "domain": domain, "deep": deep, "coverage": "deep" if deep else "passive", "score": s, "grade": grade, "scanned_at": now.isoformat(),
         "categories": CATEGORIES,
         "checks": [asdict(ch) for ch in checks],
     }
