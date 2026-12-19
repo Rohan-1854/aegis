@@ -5,10 +5,14 @@ digest=$(printf %s "${REDIS_PASSWORD:?missing limiter password}" | sha256sum | c
 unset REDIS_PASSWORD
 umask 077
 config=$(mktemp)
+maxmemory=${1:-96mb}
+case "$maxmemory" in
+  *[!0-9kKmMgGbB]*) echo "invalid maxmemory value" >&2; exit 2 ;;
+esac
 cat > "$config" <<EOF
 user default off
 user limiter on #$digest ~rl:* +ping +eval +time +zremrangebyscore +zcard +zrange +zadd +pexpire
-maxmemory 96mb
+maxmemory $maxmemory
 maxmemory-policy noeviction
 save ""
 appendonly yes

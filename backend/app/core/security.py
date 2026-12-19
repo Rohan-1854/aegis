@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 from math import ceil
 
 from fastapi import Depends, HTTPException, Request, Response, status
-from redis.exceptions import RedisError
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError, TimeoutError as RedisTimeoutError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -103,9 +104,13 @@ def client_ip(request: Request) -> str:
 def _enforce(bucket: str, subject: str, limit: int) -> None:
     try:
         retry = limiter.retry_after(f"{bucket}:{subject}", limit, settings.rate_limit_window_seconds)
-    except RedisError:
-        if bucket == "vault_keys":
-            return  # This route still requires a valid session and records an audit event.
+    except RedisError as exc:
+        # Vault-key reads may remain available during a transport outage, but an OOM,
+        # authentication/authorization error, or other Redis failure must not disable
+        # the limiter. Use exact exception types: redis-py also subclasses these for
+        # auth, ACL, and capacity errors that are not transport outages.
+        if bucket == "vault_keys" and type(exc) in (RedisConnectionError, RedisTimeoutError):
+            return
         raise HTTPException(503, "Rate limiting temporarily unavailable.") from None
     if retry:
         raise HTTPException(429, "Too many requests, slow down.", headers={"Retry-After": str(retry)})
