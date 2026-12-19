@@ -96,6 +96,10 @@ def _serialized_report_size(result: dict) -> int:
     return len(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
 
+def _report_fits_storage_limit(result: dict) -> bool:
+    return _serialized_report_size(result) <= MAX_REPORT_JSON_BYTES
+
+
 def _visible(row: CodeGuardRepo, now=None) -> bool:
     now = now or utcnow()
     return (row.state == "verified" and row.verification_expires_at is not None
@@ -379,7 +383,7 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         snap_now = _snapshot(current)
         _mark_lost(db, rid, user, request, snap_now)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Repository identity changed. Reissue its proof.")
-    stored = _serialized_report_size(result) <= MAX_REPORT_JSON_BYTES
+    stored = _report_fits_storage_limit(result)
     report = CodeGuardReport(integration_id=current.id, user_id=user.id, commit_sha=result["commit"],
                              complete=result["complete"], result=result, created_at=now)
     current.state = "verified"

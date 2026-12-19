@@ -68,7 +68,8 @@ export default function CodeGuardPage() {
   }, [selected, repos]);
 
   const current = repos?.find((x) => x.id === selected) ?? null;
-  const shown = current?.last && report && report.repo.toLowerCase() === current.repo.toLowerCase() ? report : null;
+  const shown = report && report.repo.toLowerCase() === current?.repo.toLowerCase()
+    && (report.stored === false || !!current.last) ? report : null;
 
   function upsert(repo: CodeRepo) {
     setRepos((list) => list ? (list.some((x) => x.id === repo.id)
@@ -175,7 +176,7 @@ export default function CodeGuardPage() {
           Send dependency names and versions to OSV.dev to check for known vulnerabilities. This is optional.
         </label>}
         <div className="mt-6">
-          {shown ? <CodeReportView report={shown} /> : !busy && <p className="text-sm text-slate-500">{current.last ? "No recent verified report is available." : "No check yet."}</p>}
+          {shown ? <>{shown.stored === false && <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">This result is shown once and was not saved because it exceeded the 1 MiB report limit. It won’t be available after you leave or reload this page.</p>}<CodeReportView report={shown} /></> : !busy && <p className="text-sm text-slate-500">{current.last ? "No recent verified report is available." : "No check yet."}</p>}
         </div>
       </section>}
 

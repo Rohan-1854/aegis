@@ -160,7 +160,10 @@ def test_serialized_report_byte_limit_is_inclusive_and_exact():
     base = {"payload": ""}
     value = {"payload": "x" * (limit - code_routes._serialized_report_size(base))}
     assert code_routes._serialized_report_size(value) == limit
-    assert code_routes._serialized_report_size({"payload": value["payload"] + "x"}) == limit + 1
+    assert code_routes._report_fits_storage_limit(value) is True
+    over = {"payload": value["payload"] + "x"}
+    assert code_routes._serialized_report_size(over) == limit + 1
+    assert code_routes._report_fits_storage_limit(over) is False
 
 
 def test_partial_scan_does_not_reset_complete_alert_baseline(client, monkeypatch):
