@@ -119,6 +119,12 @@ its outbox history, so the report is a snapshot of retained failures.
 
 ### Rate limits
 
+Signed-in POST, PUT, PATCH and DELETE requests with no route-specific limit share a budget
+of 120 writes per account per 60 seconds by default. Configure `AEGIS_RATE_LIMIT_WRITE`
+and `AEGIS_RATE_LIMIT_WINDOW_SECONDS` on the API. Exhaustion returns 429. Limiter errors
+return 503. Signing out, revoking other sessions, denying emergency access and revoking an
+emergency grant remain available. See [the route inventory](docs/security/ROUTES.md).
+
 The local API uses an in-memory window only in development without a Redis host.
 For shared limits set `AEGIS_REDIS_HOST`, `AEGIS_REDIS_PORT` (default 6379) and
 `AEGIS_REDIS_PASSWORD` on the API. Compose supplies these and creates the restricted

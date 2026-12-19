@@ -12,7 +12,7 @@ from sqlalchemy import JSON, func, literal, select
 from sqlalchemy.orm import Session
 
 from app.core.db import User, get_db, utcnow
-from app.core.security import _aware, current_user, rate_limit
+from app.core.security import _aware, current_user, no_write_budget, rate_limit
 from app.core.tenant import peer_profile
 from app.modules.audit.service import record
 from app.modules.vault import storage
@@ -144,7 +144,7 @@ def confirm(gid: UUID, body: ConfirmGrant, request: Request, user: User = Depend
     return {"ok": True}
 
 
-@router.post("/{gid}/deny")
+@router.post("/{gid}/deny", dependencies=[Depends(no_write_budget("deny emergency access"))])
 def deny(gid: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     g = _owned(db, gid, user)
     if g.status != "requested":
@@ -161,7 +161,7 @@ def deny(gid: UUID, request: Request, user: User = Depends(current_user), db: Se
     return {"ok": True}
 
 
-@router.delete("/{gid}", status_code=204)
+@router.delete("/{gid}", status_code=204, dependencies=[Depends(no_write_budget("revoke emergency grant"))])
 def revoke(gid: UUID, request: Request, reason: str = "revoked", user: User = Depends(current_user), db: Session = Depends(get_db)):
     g = _owned(db, gid, user)
     db.delete(g)

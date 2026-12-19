@@ -395,7 +395,7 @@ def test_pre_auth_and_session_binding(runtime):
         assert cred.user_id == uid and cred.public_key == b"test"
         assert db.scalar(sa.select(sa.func.aegis_identity())) is None
         header = f"{get_settings().cookie_name}={cookie}".encode()
-        req = Request({"type": "http", "headers": [(b"cookie", header)]})
+        req = Request({"type": "http", "method": "GET", "headers": [(b"cookie", header)]})
         assert _load_session(db, req).user_id == uid
         assert db.scalar(sa.select(sa.func.aegis_identity())) == uid
 
