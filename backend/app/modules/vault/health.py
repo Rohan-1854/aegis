@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.scanner_client import scanner_client
 from app.core.db import User, get_db, utcnow
 from app.core.security import current_user, rate_limit
 from app.modules.vault.models import VaultHealth
@@ -28,8 +29,8 @@ def breach_range(prefix: str, _: User = Depends(current_user)):
     if not s.scanner_url or not s.effective_scanner_token:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Breach check is not available right now")
     try:
-        r = httpx.post(f"{s.scanner_url}/pwned-range", json={"prefix": prefix},
-                       headers={"X-Scanner-Token": s.effective_scanner_token}, timeout=s.scanner_timeout_seconds)
+        with scanner_client(s.scanner_timeout_seconds) as client:
+            r = client.post("/pwned-range", json={"prefix": prefix})
         r.raise_for_status()
         return {"range": r.json()["range"]}
     except (httpx.HTTPError, ValueError, KeyError):

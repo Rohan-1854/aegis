@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.scanner_client import scanner_client
 from app.core.db import User, get_db
 from app.core.security import optional_user, rate_limit
 from app.modules.audit.service import record
@@ -28,12 +29,8 @@ def run_online_checks(targets: dict) -> tuple[dict | None, dict]:
     if not settings.scanner_url or not settings.effective_scanner_token:
         return None, {"checked": False, "reason": "disabled"}
     try:
-        r = httpx.post(
-            f"{settings.scanner_url}/enrich",
-            json=targets,
-            headers={"X-Scanner-Token": settings.effective_scanner_token},
-            timeout=settings.scanner_timeout_seconds,
-        )
+        with scanner_client(settings.scanner_timeout_seconds) as client:
+            r = client.post("/enrich", json=targets)
         r.raise_for_status()
         data = r.json()
     except (httpx.HTTPError, ValueError):

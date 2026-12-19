@@ -54,8 +54,13 @@ services:
       AEGIS_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}
       AEGIS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
       AEGIS_RP_ID: localhost
-      AEGIS_SCANNER_URL: http://scanner:8100
+      # Pinned TLS to the scanner (backend/app/core/scanner_client.py). Make the files first:
+      #   cd backend && python -m tools.make_scanner_tls ../infra/secrets
+      AEGIS_SCANNER_URL: https://scanner:8100
+      AEGIS_SCANNER_CA_FILE: /run/secrets/scanner-ca.pem
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
+    volumes:
+      - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
@@ -67,11 +72,15 @@ services:
 
   scanner:
     build: ../backend
-    command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100"]
+    command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
+              "--ssl-keyfile", "/run/secrets/scanner.key", "--ssl-certfile", "/run/secrets/scanner.crt"]
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN}
       AEGIS_GSB_API_KEY: ${GSB_API_KEY:-}
+    volumes:  # the server key is mounted into the scanner only
+      - ./secrets/scanner.key:/run/secrets/scanner.key:ro
+      - ./secrets/scanner.crt:/run/secrets/scanner.crt:ro
     networks: [scan, egress]
     read_only: true
     tmpfs: [/tmp]

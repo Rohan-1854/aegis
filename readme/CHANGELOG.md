@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scanner channel: pinned TLS (branch `scanner/internal-tls`)
+- The app now talks to its scanner over TLS that trusts only Aegis's own internal certificate authority, checks
+  the scanner's name and never follows redirects, so a fake scanner on the internal network can't receive the
+  access token or return made-up scan, scam or breach results. Outside development it refuses to connect
+  without this. A small tool generates the certificates; Docker Compose wiring follows.
+
 ## Threat model brought up to date (PR #31, merged)
 - Rows for work merged since v0.2 now say "implemented", with the PR and the test that proves it (proof freshness,
   legacy TLS, scanner result contract, ReDoS, alert templates, shared rate limiter, scanner connection budget, SBOM).
