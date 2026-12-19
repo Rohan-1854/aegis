@@ -100,7 +100,7 @@ flowchart LR
 | Info disclosure | Alert content leaks through email/Telegram/push providers | Fixed generic text only, no names or vault data; push payloads end-to-end encrypted (RFC 8291) (done, tested) |
 | Denial of service | Alerts break or slow the action that triggered them | Outbox + background worker; rule errors are caught and logged (done, tested) |
 | Info disclosure | Removed family member reads existing files | Full re-key re-encrypts items and re-wraps file keys, but file *contents* are not re-encrypted, so someone who kept an old file key can still read files they could already read as a member (documented; `apps/web/src/lib/crypto/family.ts:175-178`) |
-| Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
+| Supply chain | Malicious dependency or action (e.g. the 2026-03 trivy-action tag compromise, GHSA-69fq-xp46-6x23) | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI; every action pinned to a commit SHA, Semgrep image pinned by digest, Trivy binary version pinned; Python installs hash-checked (`--require-hashes`, runtime and test locks split); weekly Dependabot PRs; CycloneDX SBOMs on main (on branch `ci/supply-chain`). Signing deferred until the first published image (agreed in chat.md, Topic 2 G) |
 
 ## Phase 3–4 refresh (v0.2)
 

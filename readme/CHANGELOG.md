@@ -2,6 +2,27 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Container images pinned by digest (branch `ci/image-pins`)
+- Base images (`python:3.13-slim`, `node:24-alpine`) and the Compose Postgres image are pinned by digest,
+  so a re-pushed tag can't change what we build or run. Dependabot is configured to propose pin updates weekly
+  (7-day cooldown); that it actually bumps these digests is UNVERIFIED until we see it run after merge.
+  Redis is pinned in its own change (PR #8).
+
+## Semgrep triage and owner-only legacy TLS test (PR #7, merged)
+- The old-TLS (1.0/1.1) test now runs only for verified site owners; other scans show it as "not tested"
+  with no score impact (RFC 8996: normal browsers never offer only these versions).
+- Four Semgrep findings marked as accepted, each with its reason in the code: P-256 keys required by
+  RFC 8291/8292 for Web Push, the deliberate legacy cipher list in that owner-only test, and dev-only SQLite
+  schema DDL built from our own models (to be removed with Alembic).
+
+## CI supply-chain hardening (PR #2, merged)
+- Every GitHub Action pinned to a full commit SHA; the Semgrep container pinned by digest.
+- Trivy action moved to v0.35.0 (the old `0.28.0` tag was deleted after the March 2026 compromise,
+  GHSA-69fq-xp46-6x23) with the Trivy binary pinned to v0.69.3.
+- Python dependencies are hash-locked (`requirements.txt` for the app, `requirements-dev.txt` for tests);
+  the runtime image no longer contains pytest.
+- Weekly Dependabot update PRs; CycloneDX SBOMs for backend and web on every push to main.
+
 ## Phase 4: Alerts (`1616861`)
 - Bell in the menu with an unread count, and an Alerts page.
 - Alerts by browser/phone notification (Web Push), email (verified by code) and Telegram (one-time link);
