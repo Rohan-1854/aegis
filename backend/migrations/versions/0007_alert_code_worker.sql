@@ -3,7 +3,7 @@
 CREATE TABLE @schema@.alert_code_requests (
     id varchar(36) PRIMARY KEY,
     user_id varchar(36) NOT NULL REFERENCES @schema@.users(id) ON DELETE CASCADE,
-    channel_id varchar(36) NOT NULL REFERENCES @schema@.alert_channels(id) ON DELETE CASCADE,
+    channel_id varchar(36) NOT NULL,
     address_key varchar(254) NOT NULL,
     status varchar(10) NOT NULL CHECK (status IN ('pending','claimed','sending','sent','failed','verified')),
     created_at timestamptz NOT NULL,
@@ -91,6 +91,7 @@ CREATE FUNCTION @schema@.aegis_claim_email_code()
 RETURNS TABLE(issue_id varchar, user_id varchar, channel_id varchar, email text, retry_until timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE picked record;
+        v_retry_until timestamptz;
 BEGIN
     SELECT r.id,r.user_id,r.channel_id,c.target ->> 'email' AS email
     INTO picked
@@ -102,13 +103,14 @@ BEGIN
     FOR UPDATE OF r SKIP LOCKED
     LIMIT 1;
     IF NOT FOUND THEN RETURN; END IF;
-    retry_until := statement_timestamp() + interval '2 minutes';
+    v_retry_until := statement_timestamp() + interval '2 minutes';
     UPDATE @schema@.alert_code_requests r
-       SET status = 'claimed', claimed_at = statement_timestamp(), retry_until = aegis_claim_email_code.retry_until
+       SET status = 'claimed', claimed_at = statement_timestamp(), retry_until = v_retry_until
      WHERE r.id = picked.id;
     issue_id := picked.id;
     user_id := picked.user_id;
     channel_id := picked.channel_id;
+    retry_until := v_retry_until;
     email := picked.email;
     RETURN NEXT;
 END $$;
