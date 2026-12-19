@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from math import ceil
 
 from fastapi import Depends, HTTPException, Request, Response, status
-from redis.exceptions import RedisError
+from redis.exceptions import ConnectionError as RedisConnectionError, RedisError, TimeoutError as RedisTimeoutError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -102,8 +102,9 @@ def client_ip(request: Request) -> str:
 def _enforce(bucket: str, subject: str, limit: int) -> None:
     try:
         retry = limiter.retry_after(f"{bucket}:{subject}", limit, settings.rate_limit_window_seconds)
-    except RedisError:
-        if bucket == "vault_keys":
+    except RedisError as exc:
+        # Authentication and server capacity errors can subclass ConnectionError.
+        if bucket == "vault_keys" and type(exc) in (RedisConnectionError, RedisTimeoutError):
             return  # This route still requires a valid session and records an audit event.
         raise HTTPException(503, "Rate limiting temporarily unavailable.") from None
     if retry:

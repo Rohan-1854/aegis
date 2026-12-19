@@ -4,6 +4,10 @@ permissions:
   contents: read
 jobs:
   redis8:
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [7, 8]
     runs-on: ubuntu-latest
     timeout-minutes: 8
     defaults: { run: { working-directory: backend } }
@@ -21,6 +25,9 @@ jobs:
           echo "::add-mask::$REDIS_PASSWORD"
           export TEST_REDIS_PASSWORD="$REDIS_PASSWORD"
           image=redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+          if [[ "${{ matrix.major }}" == 7 ]]; then
+            image=redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+          fi
           trap 'docker rm -fv compat pressure >/dev/null 2>&1 || true' EXIT
           ready() {
             for attempt in {1..40}; do
@@ -35,7 +42,7 @@ jobs:
             docker run -d --name "$1" --memory 192m --publish "127.0.0.1:$TEST_REDIS_PORT:6379" \
               -e REDIS_PASSWORD --volume "$2:/limiter.sh:ro" "$image" sh /limiter.sh
             ready "$1"
-            docker exec "$1" redis-server --version | grep -F 'v=8.'
+            docker exec "$1" redis-server --version | grep -F 'v=${{ matrix.major }}.'
           }
           export TEST_REDIS_PORT=16380
           start_server compat "$GITHUB_WORKSPACE/infra/redis-limiter.sh"
