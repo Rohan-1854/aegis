@@ -269,19 +269,19 @@ def test_requires_login(client):
 
 # ------------------------------------------------------------------ site + health hooks
 def test_site_regression_alerts(client, monkeypatch):
+    from tests.test_sitescan import fake_result
     _, tok = make_user("alice")
     as_user(client, tok)
     results = iter([
-        {"score": 92, "grade": "A", "checks": []},
-        {"score": 70, "grade": "C", "checks": []},
-        {"score": 60, "grade": "D", "checks": [{"id": "exposed:/.env", "category": "exposure", "status": "fail",
-                                                  "severity": "high", "title": "Exposed: /.env"}]},
+        dict(fails=()),                                        # all pass: A
+        dict(fails=(), warns=("spf", "dmarc")),                # warnings only: grade drops, no new failure
+        dict(fails=(), warns=("spf", "dmarc"), exposed=("/.env",)),  # new exposed file
     ])
     def fake(path, body, t):
         if path == "/site-verify":
             return {"method": "dns"}  # verified owner: deep scans, so exposure findings are allowed
         assert body["deep"] is True
-        return {**next(results), "host": body["host"], "deep": True, "coverage": "deep"}
+        return fake_result(body["host"], True, **next(results))
 
     monkeypatch.setattr(site_routes, "_scanner", fake)
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
