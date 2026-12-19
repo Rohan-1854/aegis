@@ -32,7 +32,7 @@ function ProofCard({ proof, onClose }: { proof: CodeProof; onClose: () => void }
       <button onClick={copy} className="mt-3 rounded-lg bg-indigo-700 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-600">
         {copied ? "Copied" : "Copy proof line"}
       </button>
-      <p className="mt-2 text-xs text-indigo-900">Anyone who can read the public repository can see this temporary proof. Remove it after verification.</p>
+      <p className="mt-2 text-xs text-indigo-900">Anyone who can read the public repository can see this proof. Keep the file on the default branch; Code Guard checks it before every scan, and removing it stops checks.</p>
     </section>
   );
 }
@@ -78,7 +78,7 @@ export default function CodeGuardPage() {
   async function add(e: React.FormEvent) {
     e.preventDefault();
     if (!input.trim()) return;
-    setBusy("Adding repository…"); setError(null);
+    setBusy("Adding repository…"); setError(null); setNotice(null);
     try {
       const repo = await codeApi.add(input);
       upsert(repo); setSelected(repo.id); setProof({ repoId: repo.id, proof: repo.proof }); setInput("");
@@ -89,7 +89,7 @@ export default function CodeGuardPage() {
 
   async function reissue(repo: CodeRepo) {
     if (!window.confirm("Replace the current proof code? Any earlier code committed to the repository will stop working.")) return;
-    setBusy("Creating a new verification proof…"); setError(null);
+    setBusy("Creating a new verification proof…"); setError(null); setNotice(null);
     try {
       const updated = await codeApi.reissue(repo.id);
       upsert(updated); setProof({ repoId: repo.id, proof: updated.proof }); setReport(null);
@@ -98,17 +98,17 @@ export default function CodeGuardPage() {
   }
 
   async function verify(repo: CodeRepo) {
-    setBusy("Checking the proof file…"); setError(null);
+    setBusy("Checking the proof file…"); setError(null); setNotice(null);
     try {
       const updated = await codeApi.verify(repo.id);
       upsert(updated); setProof(null);
-      setError("Ownership verified. You can now run a check.");
+      setNotice("Ownership verified. You can now run a check.");
     } catch (e) { setError(e instanceof Error ? e.message : "Couldn't verify the repository."); }
     finally { setBusy(null); }
   }
 
   async function scan(repo: CodeRepo) {
-    setBusy(`Checking ${repo.repo}… large repositories may take a couple of minutes.`); setError(null);
+    setBusy(`Checking ${repo.repo}… large repositories may take a couple of minutes.`); setError(null); setNotice(null);
     try {
       const result = await codeApi.scan(repo.id, osvOptIn);
       setReport(result);
@@ -144,7 +144,8 @@ export default function CodeGuardPage() {
       <p className="mt-2 text-xs text-slate-500">Public repositories only. You must prove control before any source files are read. The proof is a temporary file in the repository.</p>
 
       {busy && <p role="status" className="mt-4 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">{busy}</p>}
-      {error && <p role="status" className="mt-4 rounded-lg bg-slate-100 p-3 text-sm text-slate-800">{error}</p>}
+      {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+      {notice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {proof && <ProofCard proof={proof.proof} onClose={() => setProof(null)} />}
 
       {repos?.length ? <div className="mt-8 flex flex-wrap gap-2">
@@ -196,15 +197,15 @@ function CodeReportView({ report }: { report: CodeReport }) {
     </div>
     {Object.entries(report.categories).map(([category, label]) => {
       const group = checks.filter((check) => check.category === category);
-      if (!group.length) return null;
+      const findings = group.filter((check) => check.status !== "pass");
       return <section key={category} className="mt-6">
         <h3 className="font-semibold">{label}</h3>
-        <ul className="mt-2 space-y-2">{group.filter((c) => c.status !== "pass").map((check) => <li key={check.id} className="rounded-xl border border-slate-200 p-4">
+        {findings.length ? <ul className="mt-2 space-y-2">{findings.map((check) => <li key={check.id} className="rounded-xl border border-slate-200 p-4">
           <div className="flex items-start gap-3"><span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold ${STATUS_TONE[check.status]}`}>{STATUS_ICON[check.status]}</span>
             <div className="min-w-0"><p className="font-medium">{check.title}</p>{check.detail && <p className="mt-1 break-words text-sm text-slate-600">{check.detail}</p>}
               {check.fix && <p className="mt-2 break-words rounded-lg bg-indigo-50 p-2 text-sm text-indigo-900"><b>How to fix:</b> {check.fix}</p>}</div>
           </div>
-        </li>)}</ul>
+        </li>)}</ul> : <p className="mt-2 text-sm text-emerald-800">All checks passed.</p>}
       </section>;
     })}
   </div>;
