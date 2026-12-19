@@ -4,13 +4,15 @@ Secrets are never hard-coded: in production they come from the environment,
 which is populated from a secrets manager (HashiCorp Vault / cloud KMS).
 """
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field, PositiveInt, SecretStr
+from pydantic import Field, PositiveInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", env_file_encoding="utf-8",
+                                      secrets_dir="/run/secrets", extra="ignore")
 
     env: str = "development"  # development | production
     database_url: str = "sqlite:///./aegis-dev.db"
@@ -58,19 +60,50 @@ class Settings(BaseSettings):
     alerts_worker: bool = True
     app_url: str = "http://localhost:3000"  # used in links inside emails / Telegram messages
     # Email (SMTP). Empty host: in development, emails are written to outbox_dir instead.
+    alerts_email_enabled: bool = False
+    alerts_telegram_enabled: bool = False
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
     smtp_password: str = ""
+    smtp_password_file: str = ""
     smtp_from: str = "Aegis <alerts@localhost>"
     smtp_starttls: bool = True
     outbox_dir: str = "./outbox"
     # Telegram bot (create one with @BotFather). Empty: Telegram alerts are unavailable.
     telegram_bot_token: str = ""
+    telegram_bot_token_file: str = ""
     telegram_bot_username: str = ""
-    # Web Push VAPID key: PEM text or a file path. Empty: dev key generated in storage_dir.
+    # Private VAPID key: worker-only PEM text or a file path; dev processes may generate one locally.
     vapid_private_key: str = ""
+    vapid_private_key_file: str = ""
+    # Public portion can be sent to browsers; the private key stays in the worker.
+    vapid_public_key: str = ""
     vapid_subject: str = "mailto:security@localhost"
+
+    @model_validator(mode="after")
+    def load_private_credential_files(self):
+        """Load alert credentials from mounted files, never from inline env values."""
+        private_files = (
+            ("smtp_password", "smtp_password_file"),
+            ("telegram_bot_token", "telegram_bot_token_file"),
+            ("vapid_private_key", "vapid_private_key_file"),
+        )
+        if not self.alerts_worker:
+            mounted = [name for name, _ in private_files
+                       if (Path("/run/secrets") / name).exists()]
+            configured = [field for _, field in private_files if getattr(self, field)]
+            if mounted or configured:
+                fields = sorted(set(mounted + configured))
+                raise ValueError(
+                    "API must not receive private alert credential files: " + ", ".join(fields)
+                )
+        for field, file_field in private_files:
+            secret_path = getattr(self, file_field)
+            if secret_path:
+                value = Path(secret_path).read_text(encoding="utf-8").strip()
+                setattr(self, field, value)
+        return self
 
     @property
     def effective_scanner_token(self) -> str:

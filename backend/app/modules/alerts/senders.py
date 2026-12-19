@@ -37,6 +37,8 @@ def full_link(link: str) -> str:
 # ------------------------------------------------------------------ email
 def email_configured() -> bool:
     s = get_settings()
+    if not s.alerts_worker:
+        return s.alerts_email_enabled or not s.is_production
     return bool(s.smtp_host) or not s.is_production
 
 
@@ -70,6 +72,8 @@ def send_email(to: str, subject: str, text: str) -> None:
 # ------------------------------------------------------------------ Telegram
 def telegram_configured() -> bool:
     s = get_settings()
+    if not s.alerts_worker:
+        return s.alerts_telegram_enabled and bool(s.telegram_bot_username)
     return bool(s.telegram_bot_token and s.telegram_bot_username)
 
 
@@ -93,8 +97,10 @@ def send_telegram(chat_id: int, text: str) -> None:
 
 # ------------------------------------------------------------------ Web Push
 @lru_cache
-def vapid() -> Vapid:
+def vapid() -> Vapid | None:
     s = get_settings()
+    if s.is_production and not s.vapid_private_key.strip():
+        return None
     return Vapid.load(s.vapid_private_key, s.vapid_subject, s.storage_dir)
 
 
@@ -103,7 +109,10 @@ def send_push(sub: dict, payload: dict, urgent: bool) -> None:
     if not valid_endpoint(endpoint):
         raise GoneError("endpoint not allowed")
     body = encrypt(json.dumps(payload, separators=(",", ":")).encode(), sub["keys"]["p256dh"], sub["keys"]["auth"])
-    headers = {"Authorization": vapid().authorization(endpoint), "Content-Encoding": "aes128gcm",
+    key = vapid()
+    if key is None:
+        raise SendError("push not configured")
+    headers = {"Authorization": key.authorization(endpoint), "Content-Encoding": "aes128gcm",
                "Content-Type": "application/octet-stream", "TTL": "86400", "Urgency": "high" if urgent else "normal"}
     try:
         r = httpx.post(endpoint, content=body, headers=headers, timeout=15, follow_redirects=False)

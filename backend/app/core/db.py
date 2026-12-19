@@ -4,7 +4,9 @@ SQLite is used for local development. PostgreSQL requires Alembic migrations.
 """
 from collections.abc import Iterator
 from datetime import datetime, timezone
+import os
 import uuid
+from pathlib import Path
 
 from sqlalchemy import (
     JSON,
@@ -115,8 +117,19 @@ class AuditEvent(Base):
 
 
 _settings = get_settings()
-_connect_args = {"check_same_thread": False} if _settings.database_url.startswith("sqlite") else {}
-engine = create_engine(_settings.database_url, connect_args=_connect_args, pool_pre_ping=True)
+from sqlalchemy.engine import make_url
+
+_database_url = make_url(_settings.database_url)
+_database_password_file = os.environ.get("AEGIS_DATABASE_PASSWORD_FILE")
+if _database_password_file:
+    _database_password = Path(_database_password_file).read_text(encoding="ascii").strip()
+    if not _database_password:
+        raise RuntimeError("AEGIS_DATABASE_PASSWORD_FILE must contain a non-empty password")
+    _database_url = _database_url.set(
+        password=_database_password
+    )
+_connect_args = {"check_same_thread": False} if _database_url.drivername.startswith("sqlite") else {}
+engine = create_engine(_database_url, connect_args=_connect_args, pool_pre_ping=True)
 
 if _settings.database_url.startswith("sqlite"):
     @event.listens_for(engine, "connect")

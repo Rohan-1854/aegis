@@ -158,3 +158,10 @@ def start() -> threading.Event | None:
 
     threading.Thread(target=loop, name="aegis-alerts", daemon=True).start()
     return stop
+
+
+if __name__ == "__main__":
+    stop = start()
+    if stop is None:
+        raise SystemExit("The dedicated worker requires AEGIS_ALERTS_WORKER=true")
+    stop.wait()

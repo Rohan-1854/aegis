@@ -110,8 +110,10 @@ def test_alert(user: User = Depends(current_user), db: Session = Depends(get_db)
 # ------------------------------------------------------------------ channels
 @router.get("/config")
 def config():
+    settings = senders.get_settings()
     return {"email": senders.email_configured(), "telegram": senders.telegram_configured(),
-            "telegram_bot": senders.get_settings().telegram_bot_username or None, "push_key": senders.vapid().public_b64}
+            "telegram_bot": settings.telegram_bot_username or None,
+            "push_key": settings.vapid_public_key or None}
 
 
 @router.get("/channels")

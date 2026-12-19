@@ -14,6 +14,8 @@ __pycache__/
 backend/storage/
 backend/outbox/
 
+/infra/secrets/
+
 # node
 node_modules/
 .next/
