@@ -11,6 +11,11 @@ Newest first. Each entry matches a commit on GitHub.
   flagged copies of urllib3, msgpack, setuptools and tar. The web image applies Alpine's pending
   security updates at build time (busybox). A start-up check confirms both images still run.
 
+## Tests: ReDoS checks for the last remote-response parsers (PR #47, merged)
+- The slow-pattern test suite now also covers the breach-check reply from HIBP (up to 2 MB) and
+  the Code Guard proof file, so every pattern the scanner applies to downloaded data is timed.
+  Slowest new case: 0.12 s on this machine (limit 2 s).
+
 ## Docs: Code Guard done in the README and threat model (PR #46, merged)
 - The roadmap shows Code Guard (Phase 5) as done, and the guide index links its guide.
 - Threat model: Code Guard rows now say implemented, citing the API's state, visibility and

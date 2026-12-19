@@ -233,8 +233,14 @@ jobs:
           - name: web
             context: apps/web
             smoke: >-
-              docker run --rm aegis-web:ci node -e "require('fs').accessSync('node_modules/next/dist/bin/next')" &&
-              ! docker run --rm aegis-web:ci sh -c "command -v npm"
+              ! docker run --rm aegis-web:ci sh -c "command -v npm" &&
+              docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
+              trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
+              for i in $(seq 1 30); do
+                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:3000/ || true);
+                [ "$code" = "200" ] && echo "web image served / with 200 after ${i} s" && exit 0;
+                sleep 1;
+              done; echo "web image did not serve / within 30 s (last: $code)"; exit 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
