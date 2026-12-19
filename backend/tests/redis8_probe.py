@@ -23,7 +23,9 @@ def probe(stage):
             with pytest.raises(NoPermissionError):
                 shared.client.config_get("maxmemory")
         elif stage == "after":
-            assert 0 < shared.retry_after("restart", 1, 180) <= 180
+            remaining = shared.retry_after("restart", 1, 180)
+            print("Remaining seconds after restart:", remaining)
+            assert 0 < remaining <= 180
         elif stage == "pressure":
             updated = limits._ADMIT
             assert updated.startswith("#!lua\n")

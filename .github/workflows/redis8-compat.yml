@@ -48,12 +48,17 @@ jobs:
           start_server compat "$GITHUB_WORKSPACE/infra/redis-limiter.sh"
           python -m pytest -q tests/test_limits.py::test_shared_window_and_acl
           python -m tests.redis8_probe before
+          docker exec compat sh -c 'pwd; ls -l /data/appendonlydir'
           docker restart compat
           ready compat
-          python -m tests.redis8_probe after
+          docker logs compat 2>&1 | grep -Ei 'AOF|append only|loaded|shutdown|saving|signal' || true
+          docker exec compat sh -c 'ls -l /data/appendonlydir'
+          restart_ok=1
+          python -m tests.redis8_probe after || restart_ok=0
           # Separate server. Change only the memory limit, leaving the real ACL intact.
           sed 's/^maxmemory 96mb$/maxmemory 1/' ../infra/redis-limiter.sh > "$RUNNER_TEMP/pressure.sh"
           grep -qx 'maxmemory 1' "$RUNNER_TEMP/pressure.sh"
           export TEST_REDIS_PORT=16381
           start_server pressure "$RUNNER_TEMP/pressure.sh"
           python -m tests.redis8_probe pressure
+          test "$restart_ok" = 1
