@@ -89,6 +89,50 @@ def test_route_charges_validated_account(client, monkeypatch, method, path):
     assert charges == expected
 
 
+def test_username_lookup_is_registration_only():
+    import ast
+    from pathlib import Path
+
+    root = Path(main.__file__).parent
+    uses = []
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_bytes(), filename=str(path))
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in ast.walk(tree):
+            name = node.id if isinstance(node, ast.Name) else getattr(node, "attr", None)
+            if name not in {"_username_taken", "aegis_username_taken"}:
+                continue
+            assert path == root / "modules" / "auth" / "routes.py"
+            scope = parents[node]
+            while not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+                scope = parents[scope]
+            uses.append((name, getattr(scope, "name", None)))
+    assert sorted(uses) == [("_username_taken", "register_options"), ("_username_taken", "register_verify"),
+                            ("aegis_username_taken", "_username_taken")]
+
+
+@pytest.mark.parametrize("route", ["register", "login"])
+def test_throttled_ceremony_creates_no_challenge(client, monkeypatch, route):
+    from sqlalchemy import select
+    from app.core.db import Challenge, SessionLocal
+
+    charges = []
+
+    def throttle(key, limit, window):
+        charges.append(key)
+        return 1
+
+    monkeypatch.setattr(security.limiter, "retry_after", throttle)
+    with SessionLocal() as db:
+        before = set(db.scalars(select(Challenge.id)))
+    response = client.post(f"/api/auth/{route}/options", headers=ORIGIN,
+                           json={"username": "sample", "display_name": "Sample"})
+    assert response.status_code == 429
+    assert charges == ["auth:ip:unknown"]
+    with SessionLocal() as db:
+        assert set(db.scalars(select(Challenge.id))) == before
+
+
 def test_outage_policy(client, monkeypatch):
     def down(*args):
         raise ConnectionError("unavailable")

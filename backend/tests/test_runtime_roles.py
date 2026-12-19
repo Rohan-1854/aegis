@@ -278,6 +278,40 @@ def test_family_write_boundaries_and_cascades(runtime, shared_data):
         assert db.scalars(sa.select(VaultItem.id)).all() == [secret]
 
 
+def test_rotation_serializes_confirmation(runtime, shared_data):
+    from app.modules.vault.family import _lock_rotation
+    from app.modules.vault.models import VaultInvite
+
+    owner, _, _, family, *_ = shared_data
+    recipient, _ = make_user("recipient")
+    iid = new_id()
+    with SessionLocal() as seed:
+        seed.add(VaultInvite(id=iid, vault_id=family, created_by=owner, enc_secret={},
+                             status="accepted", accepted_user_id=recipient,
+                             expires_at=utcnow() + timedelta(days=1)))
+        seed.commit()
+    attempt = sa.select(sa.func.aegis_confirm_member(
+        family, iid, recipient, 1, sa.literal({}, type_=sa.JSON), sa.literal({}, type_=sa.JSON)))
+    independent = sa.create_engine(runtime.url, poolclass=sa.pool.NullPool)
+    try:
+        with Session(runtime) as rotating, Session(independent) as confirming:
+            bind_identity(rotating, owner)
+            bind_identity(confirming, owner)
+            vault = _lock_rotation(rotating, family)
+            confirming.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            with pytest.raises(sa.exc.OperationalError) as blocked:
+                confirming.scalar(attempt)
+            assert blocked.value.orig.sqlstate == "55P03"
+            confirming.rollback()
+            vault.key_epoch += 1
+            rotating.commit()
+            assert confirming.scalar(attempt) is False
+            assert confirming.scalar(sa.select(VaultMember.id).where(
+                VaultMember.vault_id == family, VaultMember.user_id == recipient)) is None
+    finally:
+        independent.dispose()
+
+
 def test_single_family_confirmation(runtime, shared_data):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
