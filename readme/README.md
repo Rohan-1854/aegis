@@ -11,5 +11,6 @@ covers setup; [docs/](../docs) holds the design docs and threat model.
 | [site-scan.md](site-scan.md) | Website report card and ownership verification |
 | [security-score.md](security-score.md) | How the 0–100 Security Score is calculated |
 | [alerts.md](alerts.md) | What you get alerted about and where |
+| [code-guard.md](code-guard.md) | Repository check-up: proving control, what's checked, what each scanner answer means |
 
 These guides are updated with every change.

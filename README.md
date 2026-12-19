@@ -12,7 +12,8 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 | 2 | Vault (zero-knowledge): recovery key, passkey unlock, encrypted items, files and ID scans, family vaults, emergency access, breach check, vault health → Security Score ([design](docs/design/VAULT.md)) | **Done** |
 | 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | **Done** |
 | 4 | Alerts: in-app bell, browser/phone push, email and Telegram; new-device sign-ins, emergency access, breached passwords, website regressions; weekly site rescans ([design](docs/design/ALERTS.md)) | **Done** |
-| 5–8 | Code Guard, AI Guard, Home Net, hardening | Planned |
+| 5 | Code Guard: security check-up for a public GitHub repository you prove you control (leaked-secret indicators, vulnerable dependencies via optional OSV.dev, GitHub Actions risks, housekeeping) ([guide](readme/code-guard.md)) | **Done** (PR #41, #45) |
+| 6–8 | AI Guard, Home Net, hardening | Planned |
 
 More: [readme/](readme/README.md) has a guide per module and the [changelog](readme/CHANGELOG.md).
 
@@ -84,12 +85,13 @@ backend/app/modules/scamcheck/  scam detection engine and API
 backend/app/modules/vault/   zero-knowledge vault API: items, files, families, emergency access, health, score
 backend/app/modules/sitescan/  Site Scan API (sites, ownership verification, scan history)
 backend/app/modules/alerts/  alert rules, outbox, email/Telegram/Web Push worker client
+backend/app/modules/codeguard/  Code Guard client for the scanner (bounded, exact-schema answers)
 backend/notifier/             isolated provider egress for SMTP, Telegram and Web Push
-backend/scanner/             isolated worker for all outbound requests (SSRF-hardened HTTP, RDAP, short links, HIBP, Site Scan)
+backend/scanner/             isolated worker for all outbound requests (SSRF-hardened HTTP, RDAP, short links, HIBP, Site Scan, Code Guard)
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
-docs/design/                 design docs (Vault, Site Scan, Alerts)
+docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard)
 readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit
 ```

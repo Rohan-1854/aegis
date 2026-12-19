@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Docs: Code Guard done in the README and threat model (branch `docs/readme-codeguard`)
+- The roadmap shows Code Guard (Phase 5) as done, and the guide index links its guide.
+- Threat model: Code Guard rows now say implemented, citing the API's state, visibility and
+  cross-tenant tests, plus a new row for the report storage limit.
+
 ## Threat model: Code Guard (branch `docs/tm-codeguard`)
 - New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
   of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
