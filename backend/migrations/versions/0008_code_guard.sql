@@ -17,7 +17,7 @@ CREATE TABLE @schema@.code_guard_repos (
     CONSTRAINT code_guard_repo_id_positive CHECK (repo_id IS NULL OR repo_id > 0),
     CONSTRAINT code_guard_owner_id_positive CHECK (owner_id IS NULL OR owner_id > 0),
     CONSTRAINT code_guard_repo_verified_fields CHECK (
-        state NOT IN ('verified','unavailable','lost','expired') OR
+    state NOT IN ('verified','unavailable','lost') OR
         (repo_id IS NOT NULL AND owner_id IS NOT NULL AND verified_at IS NOT NULL
          AND verification_expires_at IS NOT NULL AND last_proved_at IS NOT NULL
          AND last_authorized_sha IS NOT NULL)

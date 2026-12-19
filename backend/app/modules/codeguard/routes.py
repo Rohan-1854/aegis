@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import secrets
 from datetime import timedelta
@@ -22,7 +23,8 @@ from app.modules.codeguard.models import CodeGuardRepo, CodeGuardReport
 router = APIRouter(prefix="/api/code", tags=["code"])
 
 MAX_REPOS = 10
-KEEP_REPORTS = 20
+KEEP_REPORTS = 5
+MAX_REPORT_JSON_BYTES = 1024 * 1024
 CHALLENGE_TTL = timedelta(hours=24)
 VERIFY_TTL = timedelta(days=90)
 REPORT_FRESHNESS = timedelta(days=8)
@@ -82,6 +84,16 @@ def _repo(db: Session, rid: str, user: User) -> CodeGuardRepo:
 def _latest(db: Session, rid: str) -> CodeGuardReport | None:
     return db.scalar(select(CodeGuardReport).where(CodeGuardReport.integration_id == rid)
                      .order_by(CodeGuardReport.created_at.desc(), CodeGuardReport.id.desc()).limit(1))
+
+
+def _latest_complete(db: Session, rid: str) -> CodeGuardReport | None:
+    return db.scalar(select(CodeGuardReport).where(CodeGuardReport.integration_id == rid,
+                                                    CodeGuardReport.complete.is_(True))
+                     .order_by(CodeGuardReport.created_at.desc(), CodeGuardReport.id.desc()).limit(1))
+
+
+def _serialized_report_size(result: dict) -> int:
+    return len(json.dumps(result, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"))
 
 
 def _visible(row: CodeGuardRepo, now=None) -> bool:
@@ -346,7 +358,7 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         raise HTTPException(status.HTTP_409_CONFLICT, "Repository verification expired. Reissue its proof.")
     snap = _snapshot(row)
     full_name, digest, repo_id, owner_id = row.full_name, row.challenge_digest, row.repo_id, row.owner_id
-    previous = _latest(db, row.id)
+    previous = _latest_complete(db, row.id)
     db.rollback()
     try:
         result = scanner_client.scan(full_name, repo_id, owner_id, digest,
@@ -367,24 +379,29 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         snap_now = _snapshot(current)
         _mark_lost(db, rid, user, request, snap_now)
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Repository identity changed. Reissue its proof.")
+    stored = _serialized_report_size(result) <= MAX_REPORT_JSON_BYTES
     report = CodeGuardReport(integration_id=current.id, user_id=user.id, commit_sha=result["commit"],
                              complete=result["complete"], result=result, created_at=now)
     current.state = "verified"
     current.last_proved_at = now
     current.last_authorized_sha = result["commit"]
     current.updated_at = now
-    db.add(report)
-    db.flush()
-    old_rows = db.scalars(select(CodeGuardReport).where(CodeGuardReport.integration_id == current.id)
-                          .order_by(CodeGuardReport.created_at.desc(), CodeGuardReport.id.desc())
-                          .offset(KEEP_REPORTS)).all()
-    for old in old_rows:
-        db.delete(old)
+    if stored:
+        db.add(report)
+        db.flush()
+        old_rows = db.scalars(select(CodeGuardReport).where(CodeGuardReport.integration_id == current.id)
+                              .order_by(CodeGuardReport.created_at.desc(), CodeGuardReport.id.desc())
+                              .offset(KEEP_REPORTS)).all()
+        for old in old_rows:
+            db.delete(old)
+    else:
+        # Never leave an older report looking current after a live proof with no stored result.
+        db.execute(delete(CodeGuardReport).where(CodeGuardReport.integration_id == current.id))
     db.commit()
     _alert_new_findings(db, current, previous, report)
     record(db, "codeguard.scanned", "success", request, user_id=user.id,
            details={"repo": current.full_name, "complete": report.complete})
-    return {**result, "id": report.id}
+    return {**result, "id": report.id if stored else None, "stored": stored}
 
 
 @router.get("/{rid}/report")
