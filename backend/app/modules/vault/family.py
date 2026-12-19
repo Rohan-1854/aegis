@@ -7,7 +7,7 @@ owner's browser: invite MACs, pinned member keys and key epochs. See VAULT.md §
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import JSON, delete, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -180,12 +180,24 @@ def confirm_invite(vault_id: UUID, invite_id: UUID, body: ConfirmMember, request
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Invite not found")
     if db.scalar(select(VaultMember).where(VaultMember.vault_id == vault_id, VaultMember.user_id == inv.accepted_user_id)):
         raise HTTPException(status.HTTP_409_CONFLICT, "Already a member")
-    db.add(VaultMember(vault_id=vault_id, user_id=inv.accepted_user_id, role="member",
-                       wrapped_vk=body.wrapped_vk.model_dump(), enc_pin=body.enc_pin.model_dump()))
-    db.delete(inv)
+    recipient = inv.accepted_user_id
+    envelope, pin = body.wrapped_vk.model_dump(), body.enc_pin.model_dump()
+    if db.get_bind().dialect.name == "postgresql":
+        consumed = db.scalar(select(func.aegis_confirm_member(
+            vault_id, invite_id, recipient, body.epoch, literal(envelope, type_=JSON), literal(pin, type_=JSON))))
+    else:
+        consumed = db.execute(delete(VaultInvite).where(
+            VaultInvite.id == invite_id, VaultInvite.vault_id == vault_id,
+            VaultInvite.created_by == user.id, VaultInvite.status == "accepted",
+            VaultInvite.accepted_user_id == recipient)).rowcount
+        if consumed:
+            db.add(VaultMember(vault_id=vault_id, user_id=recipient, role="member",
+                               wrapped_vk=envelope, enc_pin=pin))
+    if not consumed:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Invitation or vault changed. Reload and try again.")
     db.commit()
     record(db, "vault.member_added", "success", request, user_id=user.id,
-           details={"vault": vault_id, "member": inv.accepted_user_id})
+           details={"vault": vault_id, "member": recipient})
     return {"ok": True}
 
 
