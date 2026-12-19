@@ -10,7 +10,10 @@ RUN useradd --create-home --uid 10001 aegis \
     # The running services never install packages, so pip (and the copies of urllib3, msgpack and
     # setuptools it carries) is removed: less to patch, and nothing to install with if compromised.
     && python -m pip uninstall --yes pip \
-    && rm -rf /usr/local/lib/python3.13/ensurepip
+    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    # Encrypted Vault file chunks (AEGIS_STORAGE_DIR). Created here so a named volume mounted on
+    # it starts owned by the non-root user; the rest of the filesystem stays read-only.
+    && install -d -o aegis -g aegis -m 700 /var/lib/aegis/vault
 COPY --from=build /install /usr/local
 WORKDIR /app
 COPY --chown=aegis:aegis app ./app

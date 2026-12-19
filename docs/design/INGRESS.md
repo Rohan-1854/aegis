@@ -1,6 +1,6 @@
 # Production API ingress: design proposal (Phase 8.1)
 
-**Status: draft for Claude review; no deployment or implementation is approved.**
+**Status:** agreed (chat.md #135–#139). Reference implementation: `infra/docker-compose.ingress.yml`, `infra/ingress/`, checked in CI (job `ingress`). No production deployment exists yet.
 
 ## Goal and current state
 
@@ -34,13 +34,13 @@ This requires production routing to bypass the current Next.js `/api/*` rewrite.
 
 Add an opt-in Compose override with nginx pinned by digest. Publish only port 443, terminate TLS there and set HSTS on every HTTPS response (initial max-age 86400). Use HTTP only on private upstream networks. Remove web port publication, isolate web from API and bind the API listener only to the ingress-facing interface. Allow only the fixed nginx peer. Preserve the /api prefix, replace X-Forwarded-For with $remote_addr and X-Forwarded-Proto with $scheme, strip Forwarded and X-Real-IP and reject unknown hosts.
 
-Default to a 1 MiB body ceiling. For the nginx location matching `^/api/vaults/[^/]+/files/[^/]+/chunks/[0-9]+$` set `client_max_body_size 1100k` and reuse API forwarding controls. The exact PUT limit is 1,048,604 bytes including 28 bytes of encryption overhead (`backend/app/modules/vault/storage.py:18-23`, `backend/app/modules/vault/routes.py:315-339`). Cite storage.py in the nginx config. This was the only explicit inbound route cap above 1 MiB found. Code Guard limits a report result (`backend/app/modules/codeguard/routes.py:27,107`). Arbitrarily padded JSON compatibility is UNVERIFIED.
+Default to a 1 MiB body ceiling. For the nginx location matching `^/api/vault/vaults/[^/]+/files/[^/]+/chunks/[0-9]+$` (the Vault router's prefix is `/api/vault`, `backend/app/modules/vault/routes.py:20`; an earlier draft said `/api/vaults/`, which matches no route) set `client_max_body_size 1100k` and reuse API forwarding controls. The exact PUT limit is 1,048,604 bytes including 28 bytes of encryption overhead (`backend/app/modules/vault/storage.py:18-23`, `backend/app/modules/vault/routes.py:315-339`). Cite storage.py in the nginx config. This was the only explicit inbound route cap above 1 MiB found. Code Guard limits a report result (`backend/app/modules/codeguard/routes.py:27,107`). Arbitrarily padded JSON compatibility is UNVERIFIED.
 
 Compose CI must authenticate a writable member and create a file with two full chunks. PUT 1,048,604 bytes through nginx at index 0 and require 204. PUT 1,048,605 bytes at index 1 and require 413.
 
 Start with a 10 s header timeout, 15 s body read idle timeout and 30 s upstream read idle timeout. Use a shared upstream zone and max_conns=32 per single-server upstream with upstream keepalive off. Test upload compatibility, slow requests, saturation and recovery before closing the flood threat. Capacity and digest are UNVERIFIED. See nginx [request limits](https://nginx.org/en/docs/http/ngx_http_core_module.html), [proxy settings](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) and [upstream limits](https://nginx.org/en/docs/http/ngx_http_upstream_module.html).
 
-Run the override in CI with a test certificate and two distinct client addresses. In test_uvicorn_058_trusted_peer_chain, inject a known multi-hop chain directly from the allow-listed peer in an isolated fixture. Record which address Uvicorn selects and assert the reviewed result (currently UNVERIFIED). Repeat from an untrusted peer and require the socket address. Separately require a single actual sender through nginx for all forged chains below. Check HSTS on success and error.
+Run the override in CI with a test certificate and two distinct client addresses. In test_uvicorn_058_trusted_peer_chain, inject a known multi-hop chain directly from the allow-listed peer in an isolated fixture. Record which address Uvicorn selects and assert the reviewed result. Measured on 0.58.0 (`backend/tests/test_proxy_headers.py`, from `uvicorn/middleware/proxy_headers.py`): from an allow-listed peer the rightmost entry that is not itself trusted wins, duplicate headers are joined first, an empty header keeps the socket address, and any other peer's header is ignored; with `*` the leftmost (client-chosen) entry wins, so `*` is never used. Repeat from an untrusted peer and require the socket address. Separately require a single actual sender through nginx for all forged chains below. Check HSTS on success and error.
 
 ## Validation and release gates
 
