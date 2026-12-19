@@ -28,6 +28,49 @@ def runtime():
     yield from _login("aegis_api")
 
 
+def test_email_global_last_slot(runtime, last_email_slot):
+    from threading import Barrier
+    from app.modules.alerts.models import AlertChannel, AlertCodeRequest
+
+    contenders = []
+    for _ in range(2):
+        uid, _ = make_user("quota")
+        with SessionLocal() as db:
+            address = f"{uid}@example.org"
+            channel = AlertChannel(user_id=uid, type="email", label=address, target={"email": address})
+            db.add(channel)
+            db.flush()
+            contenders.append((uid, channel.id))
+            db.commit()
+    with runtime.connect() as conn:
+        assert not conn.scalar(sa.text(
+            "SELECT has_table_privilege(current_user,'email_budget_policy','UPDATE')"))
+    barrier = Barrier(2)
+
+    def reserve(item):
+        connection, (uid, cid) = item
+        with Session(connection) as db:
+            bind_identity(db, uid)
+            db.connection()
+            barrier.wait(timeout=10)
+            issued = db.scalar(sa.select(sa.func.aegis_request_email_code(cid, secrets.token_hex(32), None)))
+            db.commit()
+            return issued
+
+    # The runtime fixture has a one-connection pool. Use a separate pool for the second writer.
+    second = sa.create_engine(runtime.url)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(reserve, zip((runtime, second), contenders)))
+    finally:
+        second.dispose()
+    assert sum(bool(result) for result in results) == 1
+    with SessionLocal() as db:
+        db.execute(sa.update(AlertCodeRequest).where(
+            AlertCodeRequest.id.in_([r for r in results if r])).values(status="failed"))
+        db.commit()
+
+
 def _login(role):
     # Use a unique login with no administrator memberships. SET
     # ROLE from a superuser connection would not test escalation restrictions.

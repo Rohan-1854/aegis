@@ -1,12 +1,15 @@
 """Alerts API: the in-app alert list and the user's delivery channels."""
+import hmac
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.alerts import senders
@@ -126,28 +129,64 @@ MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR = 3
 MAX_EMAIL_ISSUES_PER_USER_DAY = 10
 
 
+def _quota_keys() -> tuple[bytes, ...]:
+    settings = get_settings()
+    paths = [settings.email_quota_key_file]
+    if settings.email_quota_previous_key_file:
+        paths.append(settings.email_quota_previous_key_file)
+    keys = tuple(bytes.fromhex(Path(path).read_text(encoding="ascii").strip()) for path in paths)
+    if any(len(key) != 32 for key in keys) or len(set(keys)) != len(keys):
+        raise ValueError("Email quota keys must be distinct 32-byte values")
+    return keys
+
+
+def validate_quota_keys() -> None:
+    try:
+        _quota_keys()
+    except OSError:
+        # Keep unrelated endpoints available. Issuance rechecks both files and returns 503.
+        return
+    except ValueError:
+        raise RuntimeError("Invalid or duplicate email quota keys") from None
+
+
+def _address_keys(address: str) -> tuple[str, ...]:
+    try:
+        keys = _quota_keys()
+    except (OSError, ValueError):
+        raise HTTPException(503, "Email verification is temporarily unavailable.") from None
+    return tuple(hmac.digest(key, address.encode(), "sha256").hex() for key in keys)
+
+
 def _queue_email_code(db: Session, user: User, ch: AlertChannel) -> str:
     now = utcnow()
     address = ch.target["email"].strip().lower()
+    digests = _address_keys(address)
     if db.get_bind().dialect.name == "postgresql":
-        request_id = db.scalar(select(func.aegis_request_email_code(ch.id)))
+        previous = digests[1] if len(digests) == 2 else None
+        request_id = db.scalar(select(func.aegis_request_email_code(ch.id, digests[0], previous)))
     else:
+        from app.modules.alerts.models import EmailBudgetPolicy
+        policy = db.get(EmailBudgetPolicy, 1)
+        ceiling = policy.hourly_limit if policy else 100
         # SQLite is a development-only fallback. Production quotas are enforced in the guarded
         # PostgreSQL function, under transaction-scoped locks.
+        global_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.created_at > now - timedelta(hours=1)))
         channel_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
             AlertCodeRequest.channel_id == ch.id,
             AlertCodeRequest.created_at > now - timedelta(hours=1)))
         address_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
-            AlertCodeRequest.address_key == address,
+            AlertCodeRequest.address_key.in_((*digests, address)),
             AlertCodeRequest.created_at > now - timedelta(hours=1)))
         user_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
             AlertCodeRequest.user_id == user.id,
             AlertCodeRequest.created_at > now - timedelta(days=1)))
-        if (channel_count >= MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR
+        if (global_count >= ceiling or channel_count >= MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR
                 or address_count >= MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR
                 or user_count >= MAX_EMAIL_ISSUES_PER_USER_DAY):
             raise HTTPException(429, "Please wait before requesting another verification code.")
-        request = AlertCodeRequest(user_id=user.id, channel_id=ch.id, address_key=address,
+        request = AlertCodeRequest(user_id=user.id, channel_id=ch.id, address_key=digests[0],
                                    status="pending", created_at=now)
         db.add(request)
         db.flush()

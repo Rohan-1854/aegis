@@ -56,6 +56,27 @@ credentials belong in the corresponding files under `infra/secrets/`; the VAPID 
 `infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
 each Compose startup, including when the Postgres data volume already exists.
 
+### Email verification budget
+
+New Compose setups generate an API-only `infra/secrets/email_quota_key` alongside the database credentials.
+For existing installations create that file before upgrading, using 32 random bytes encoded as 64 hex
+characters. Keep it private, readable by the container and consistent across API instances. Standalone
+APIs use `AEGIS_EMAIL_QUOTA_KEY_FILE`. Missing or malformed keys block verification requests.
+The deployment owner can change `email_budget_policy.hourly_limit` on row 1 (default 100)
+in a migration transaction with `SET LOCAL ROLE aegis_owner`. API and worker roles have no table access.
+Initial sends and resends share this rolling global limit. Worker retries reuse their charge.
+
+Drain old API writers before migration 0009 and restart with the new API. The old SQL signature is removed.
+New rows store only the HMAC of the normalized destination. Keep legacy matching until the worker has
+purged all pre-upgrade rows after 24 hours.
+
+For rotation, drain old writers and mount the old file read-only on the API alone. Set
+`AEGIS_EMAIL_QUOTA_PREVIOUS_KEY_FILE` to that mount path using a Compose override. Start all API
+replicas with the new current key and the previous key together. Keep both until the next deployment
+or 24 hours after the last old writer stopped, whichever is later. Only the current key writes new
+rows. Both digests count toward the destination limit. Duplicate or malformed keys prevent startup.
+If either configured file becomes unreadable, issuance returns 503. Do not overlap two rotations.
+
 ### Rate limits
 
 The local API uses an in-memory window only in development without a Redis host.

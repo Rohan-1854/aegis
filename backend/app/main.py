@@ -8,7 +8,7 @@ from app.core.config import get_settings
 from app.core.db import init_db
 from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from app.modules.alerts import worker as alerts_worker
-from app.modules.alerts.routes import router as alerts_router
+from app.modules.alerts.routes import router as alerts_router, validate_quota_keys
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.codeguard.routes import router as codeguard_router
@@ -25,6 +25,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_quota_keys()
     init_db()
     stop = alerts_worker.start()
     yield
