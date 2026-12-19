@@ -14,10 +14,14 @@ def _post(path: str, payload: dict, timeout: float = 10) -> dict:
         with internal_client(s.notifier_url, s.notifier_ca_file, s.notifier_token, timeout,
                              token_header="X-Notifier-Token") as client:
             response = client.post(path, json=payload)
+    except httpx.TimeoutException:
+        raise senders.DeliveryTimeout() from None
     except (httpx.HTTPError, InternalServiceUnavailable) as e:
         raise senders.SendError(f"notifier: {type(e).__name__}") from None
     if response.status_code == 410:
         raise senders.GoneError("destination unavailable")
+    if 400 <= response.status_code < 500 and response.status_code != 429:
+        raise senders.RejectedError()
     if response.status_code != 200:
         raise senders.SendError(f"notifier: http_{response.status_code}")
     try:

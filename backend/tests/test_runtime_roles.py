@@ -88,6 +88,7 @@ def _login(role):
                 SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb
                     AND NOT pg_has_role(current_user,'aegis_owner','MEMBER')
                     AND NOT pg_has_role(current_user,'aegis_gate','MEMBER')
+                    AND NOT pg_has_role(current_user,'aegis_recovery_owner','MEMBER')
                 FROM pg_roles WHERE rolname = current_user
             """).scalar_one()
         yield db
@@ -95,6 +96,131 @@ def _login(role):
         db.dispose()
         with engine.begin() as admin:
             admin.connection.driver_connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
+
+
+def test_telegram_stage_and_activation_are_separate(runtime, worker_login):
+    uid, _ = make_user("telegram")
+    link, digest = secrets.token_hex(32), secrets.token_hex(32)
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        api.scalar(sa.select(sa.func.aegis_begin_telegram(link)))
+        api.commit()
+    with Session(worker_login) as worker:
+        assert worker.scalar(sa.select(sa.func.aegis_stage_telegram(link, 42, digest)))
+        assert not worker.scalar(sa.select(sa.func.aegis_stage_telegram(link, 43, digest)))
+        worker.commit()
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_confirm_telegram(text)','EXECUTE')"))
+        assert not worker.scalar(sa.text(
+            "SELECT has_table_privilege(current_user,'telegram_bindings','SELECT')"))
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        assert not api.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_stage_telegram(text,bigint,text)','EXECUTE')"))
+        assert not api.scalar(sa.text("SELECT count(*) FROM alert_channels WHERE type='telegram'"))
+        assert api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        api.rollback()
+        assert api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        api.commit()
+        assert not api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        assert api.scalar(sa.text("SELECT count(*) FROM alert_channels WHERE type='telegram' AND verified")) == 1
+
+
+def test_concurrent_fanout_and_operator_isolation(runtime):
+    from threading import Barrier
+    from app.modules.alerts.models import AlertChannel, Notification
+    from app.modules.alerts.service import notify
+
+    uid, _ = make_user("fanout")
+    with SessionLocal() as db:
+        seed = notify(db, uid, "test", "high", "seed", "seed")
+        seed.external_charged = 59
+        seed.charged_at = utcnow()
+        db.add(AlertChannel(user_id=uid, type="telegram", label="test", target={"chat_id": 25}, verified=True))
+        db.commit()
+    barrier = Barrier(2)
+
+    def fanout(connection):
+        with Session(connection) as db:
+            bind_identity(db, uid)
+            db.connection()
+            barrier.wait(timeout=10)
+            notify(db, uid, "test", "high", "race", "test")
+
+    second = sa.create_engine(runtime.url)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(fanout, (runtime, second)))
+    finally:
+        second.dispose()
+    with Session(runtime) as db:
+        bind_identity(db, uid)
+        rows = db.scalars(sa.select(Notification).where(Notification.title == "race")).all()
+        assert sorted((n.external_charged, n.external_suppressed) for n in rows) == [(0, 1), (1, 0)]
+        assert not db.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
+        with pytest.raises(sa.exc.DBAPIError):
+            notify(db, uid, "account.recovered", "high", "forged", "test")
+
+
+def test_deadletters_expose_only_category_counts(worker_login):
+    from app.modules.alerts.models import AlertChannel, AlertDelivery
+    from app.modules.alerts.service import notify
+
+    uid, _ = make_user("operator")
+    with SessionLocal() as db:
+        db.add(AlertChannel(user_id=uid, type="telegram", label="hidden", target={"chat_id": 17}, verified=True))
+        db.commit()
+        notice = notify(db, uid, "test", "high", "private title", "private body")
+        row = db.scalars(sa.select(AlertDelivery).where(AlertDelivery.notification_id == notice.id)).one()
+        row.status, row.error, row.failed_at = "failed", "timeout", utcnow()
+        db.commit()
+        db.execute(sa.text("SET LOCAL ROLE aegis_owner"))
+        result = db.execute(sa.text("SELECT * FROM public.aegis_deadletters()"))
+        assert list(result.keys()) == ["day", "channel", "category", "total"]
+        assert any(channel == "telegram" and category == "timeout" and total >= 1
+                   for _, channel, category, total in result)
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
+
+
+def test_recovery_gate_and_session_retirement(runtime, worker_login):
+    from app.core.security import _hash_token
+
+    uid, token = make_user("lost")
+    digest, ceremony, replacement = (secrets.token_hex(32) for _ in range(3))
+    with SessionLocal() as admin:
+        assert not admin.scalar(sa.text(
+            "SELECT rolcanlogin OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='aegis_recovery_owner'"))
+        assert not admin.scalar(sa.text(
+            "SELECT has_table_privilege('aegis_gate','credentials','DELETE') OR "
+            "has_table_privilege('aegis_gate','account_recovery','SELECT') OR "
+            "has_column_privilege('aegis_gate','sessions','revoked','UPDATE') OR "
+            "has_table_privilege('aegis_recovery_owner','telegram_bindings','SELECT')"))
+        sid = admin.scalar(sa.select(WebSession.id).where(WebSession.token_hash == _hash_token(token)))
+        admin.add(Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"old"))
+        admin.commit()
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        assert not api.scalar(sa.text("SELECT has_table_privilege(current_user,'account_recovery','SELECT')"))
+        api.scalar(sa.select(sa.func.aegis_issue_recovery(digest, sid)))
+        api.commit()
+    with Session(runtime) as public:
+        assert public.scalar(sa.select(sa.func.aegis_reserve_recovery(digest, ceremony))) == uid
+        public.commit()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.rollback()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.commit()
+    with SessionLocal() as admin:
+        assert admin.get(WebSession, sid).revoked
+        assert not admin.scalar(sa.select(Credential.id).where(Credential.user_id == uid))
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_reserve_recovery(text,text)','EXECUTE')"))
 
 
 def test_grants_and_no_escalation(runtime):
@@ -107,12 +233,14 @@ def test_grants_and_no_escalation(runtime):
         assert conn.exec_driver_sql("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
                                     "AND relrowsecurity AND relforcerowsecurity").scalar() >= 8
         assert conn.exec_driver_sql("SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace "
-                                    "AND prosecdef AND (proowner <> 'aegis_gate'::regrole OR "
+                                    "AND prosecdef AND (proowner <> CASE WHEN proname IN "
+                                    "('aegis_issue_recovery','aegis_reserve_recovery','aegis_consume_recovery') "
+                                    "THEN 'aegis_recovery_owner'::regrole ELSE 'aegis_gate'::regrole END OR "
                                     "NOT coalesce('search_path=pg_catalog, pg_temp' = ANY(proconfig), false) "
                                     "OR has_function_privilege('aegis_worker', oid, 'EXECUTE') "
                                     "AND proname IN ('aegis_session','aegis_credential','aegis_peer_key'))").scalar() == 0
         for statement in (
-            "SET ROLE aegis_owner", "SET ROLE aegis_gate", "SET ROLE aegis_worker",
+            "SET ROLE aegis_owner", "SET ROLE aegis_gate", "SET ROLE aegis_worker", "SET ROLE aegis_recovery_owner",
             "UPDATE alembic_version SET version_num='x' WHERE false",
             "UPDATE audit_events SET outcome='x' WHERE false", "DELETE FROM audit_events WHERE false",
             "INSERT INTO audit_events DEFAULT VALUES", "SELECT nextval('audit_events_id_seq')",

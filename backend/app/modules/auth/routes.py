@@ -181,7 +181,7 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
     db.add(user)
     db.commit()
     record(db, "auth.register", "success", request, user_id=user.id)
-    create_session(db, response, user, request)
+    create_session(db, response, user, request, credential_row=user.credentials[0].id)
     return {"id": user.id, "username": user.username, "display_name": user.display_name}
 
 
@@ -248,7 +248,7 @@ def login_verify(body: CeremonyFinish, request: Request, response: Response, db:
         raise fail
     db.commit()
     record(db, "auth.login", "success", request, user_id=user.id)
-    create_session(db, response, user, request)
+    create_session(db, response, user, request, credential_row=cred.id)
     return {"id": user.id, "username": user.username, "display_name": user.display_name}
 
 

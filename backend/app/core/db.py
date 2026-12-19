@@ -48,6 +48,15 @@ class User(Base):
     credentials: Mapped[list["Credential"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 
+class AccountRecovery(Base):
+    __tablename__ = "account_recovery"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64), unique=True)
+    reserved_ceremony_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    reserved_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Credential(Base):
     """A registered passkey. Only the public key is stored."""
 
@@ -129,7 +138,7 @@ if _database_password_file:
         password=_database_password
     )
 _connect_args = {"check_same_thread": False} if _database_url.drivername.startswith("sqlite") else {}
-engine = create_engine(_database_url, connect_args=_connect_args, pool_pre_ping=True)
+engine = create_engine(_database_url, connect_args=_connect_args, pool_pre_ping=True, hide_parameters=True)
 
 if _settings.database_url.startswith("sqlite"):
     @event.listens_for(engine, "connect")

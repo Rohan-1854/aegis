@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { notifyAuthChanged } from "@/components/Nav";
+import { AccountRecovery } from "@/components/AccountRecovery";
 import { friendlyPasskeyError, registerWithPasskey, signInWithPasskey } from "@/lib/passkey";
 
 export default function LoginPage() {
@@ -35,7 +36,6 @@ export default function LoginPage() {
         <h1 className="text-2xl font-bold">{mode === "signin" ? "Sign in" : "Create your account"}</h1>
         <p className="mt-2 text-sm text-slate-600">
           Aegis uses <b>passkeys</b> instead of passwords: you unlock with your fingerprint, face or phone screen lock.
-          Nothing to remember, nothing to phish.
         </p>
 
         {mode === "signin" ? (
@@ -75,6 +75,7 @@ export default function LoginPage() {
 
         {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
+        {mode === "signin" && <AccountRecovery />}
         <p className="mt-6 text-center text-sm text-slate-600">
           {mode === "signin" ? "New to Aegis? " : "Already have an account? "}
           <button className="font-medium text-indigo-600 hover:underline" onClick={() => { setMode(mode === "signin" ? "register" : "signin"); setError(null); }}>

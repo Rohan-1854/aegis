@@ -1,9 +1,20 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, new_id, utcnow
+
+
+class TelegramBinding(Base):
+    __tablename__ = "telegram_bindings"
+
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    chat_id: Mapped[int | None] = mapped_column(BigInteger)
+    code_hash: Mapped[str | None] = mapped_column(String(64))
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
 
 
 class Notification(Base):
@@ -22,6 +33,17 @@ class Notification(Base):
     dedupe_key: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    external_charged: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    external_suppressed: Mapped[int] = mapped_column(Integer, server_default="0", default=0)
+    charged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+
+
+class AlertBudgetPolicy(Base):
+    __tablename__ = "alert_budget_policy"
+    __table_args__ = (CheckConstraint("id = 1 AND hourly_limit > 0", name="valid_alert_budget"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    hourly_limit: Mapped[int] = mapped_column(Integer)
 
 
 class AlertChannel(Base):
@@ -53,6 +75,7 @@ class AlertDelivery(Base):
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 

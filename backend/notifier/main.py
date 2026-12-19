@@ -47,20 +47,22 @@ class Delivery(BaseModel):
     endpoint: str | None = Field(default=None, max_length=1024)
     p256dh: str | None = Field(default=None, min_length=80, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
     auth: str | None = Field(default=None, min_length=16, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
-    code: str | None = Field(default=None, min_length=10, max_length=10, pattern=r"^[0-9]{10}$")
+    code: str | None = Field(default=None, min_length=8, max_length=10, pattern=r"^[0-9]{8,10}$")
     urgent: StrictBool = False
 
     @model_validator(mode="after")
     def validate_closed_contract(self):
-        system = self.template in {"verification_code", "telegram_linked", "telegram_expired"}
+        system = self.template in {"verification_code", "telegram_confirm", "telegram_expired"}
         if self.template not in TEMPLATE_IDS and not system:
             raise ValueError("unsupported template")
         if self.channel == "email" and (self.email is None or not EMAIL_RE.fullmatch(self.email)):
             raise ValueError("invalid email destination")
         if self.template == "verification_code":
-            if self.channel != "email" or self.code is None or self.email is None:
+            if self.channel != "email" or not self.code or len(self.code) != 10 or self.email is None:
                 raise ValueError("invalid verification delivery")
-        elif self.template in {"telegram_linked", "telegram_expired"}:
+        elif self.template in {"telegram_confirm", "telegram_expired"}:
+            if self.template == "telegram_confirm" and (not self.code or len(self.code) != 8):
+                raise ValueError("invalid Telegram confirmation")
             if self.channel != "telegram" or self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram response")
         elif self.channel == "email":
@@ -77,7 +79,7 @@ class Delivery(BaseModel):
             raise ValueError("unexpected Telegram destination")
         if self.channel != "push" and any(v is not None for v in (self.endpoint, self.p256dh, self.auth)):
             raise ValueError("unexpected push destination")
-        if self.template != "verification_code" and self.code is not None:
+        if self.template not in {"verification_code", "telegram_confirm"} and self.code is not None:
             raise ValueError("unexpected verification code")
         if self.channel != "push" and self.urgent:
             raise ValueError("unexpected urgency")
@@ -240,9 +242,9 @@ def _deliver(payload: Delivery) -> None:
                     "It expires in 15 minutes. If you didn't ask for this, ignore this email.")
         return
 
-    if payload.template in {"telegram_linked", "telegram_expired"}:
-        text = ("Linked. You'll get Aegis security alerts here. You can change or remove this in Aegis under Alerts."
-                if payload.template == "telegram_linked" else
+    if payload.template in {"telegram_confirm", "telegram_expired"}:
+        text = (f"Enter {payload.code} in Aegis Alerts within 10 minutes. Never share this code."
+                if payload.template == "telegram_confirm" else
                 "This link has expired or was already used. Create a new one in Aegis under Alerts.")
         _telegram_call("sendMessage", {"chat_id": payload.chat_id, "text": text,
                                         "disable_web_page_preview": True})

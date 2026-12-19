@@ -8,6 +8,14 @@ class SendError(Exception):
     pass
 
 
+class RejectedError(SendError):
+    pass
+
+
+class DeliveryTimeout(SendError):
+    pass
+
+
 class GoneError(Exception):
     """The destination no longer exists (push subscription expired, bot blocked)."""
 
