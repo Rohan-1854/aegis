@@ -3,7 +3,7 @@
 Newest first. Each entry matches a commit on GitHub.
 
 ## New: security map of every API endpoint (branch `test/route-inventory`)
-- A new tool reads the running app and lists all 81 API endpoints, showing which need sign-in
+- A new tool reads the running app and lists all 85 API endpoints, showing which need sign-in
   and which are rate-limited (`docs/security/ROUTES.md`).
 - A CI test now blocks three mistakes: an endpoint that's open to everyone without a written
   reason, an open endpoint that changes data without a rate limit, and any new signed-in endpoint
