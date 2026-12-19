@@ -1,0 +1,57 @@
+# Reference ingress (Phase 8.1, docs/design/INGRESS.md). Opt-in override on top of the base file:
+#   docker compose -f infra/docker-compose.yml -f infra/docker-compose.ingress.yml up --build
+# Needs infra/secrets/ingress.crt and ingress.key (readable by uid 101); README has the command.
+#
+# Changes from the base file:
+#   - nginx is the only published service (127.0.0.1:443, TLS) and routes /api/* to the API, the rest to web
+#   - the API listens only on its address on the internal ingress_api network and trusts
+#     X-Forwarded-For only from nginx's fixed address there
+#   - web is no longer published and can no longer reach the API (no "edge" network)
+services:
+  ingress:
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    # Start nginx directly: the image's entrypoint scripts rewrite config, which a read-only root forbids.
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    user: "101:101"
+    ports: ["127.0.0.1:${INGRESS_PORT:-443}:8443"]
+    volumes:
+      - ./ingress/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./secrets/ingress.crt:/run/secrets/ingress.crt:ro
+      - ./secrets/ingress.key:/run/secrets/ingress.key:ro
+    depends_on: [api, web]
+    networks:
+      ingress_public: { ipv4_address: 10.91.0.10 }
+      ingress_api: { ipv4_address: 10.90.0.10 }
+      ingress_web: {}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 64m
+    pids_limit: 32
+
+  api:
+    command: ["uvicorn", "app.main:app", "--host", "10.90.0.20", "--port", "8000",
+              "--proxy-headers", "--forwarded-allow-ips", "10.90.0.10"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://10.90.0.20:8000/api/health', timeout=3)"]
+    environment:
+      AEGIS_ALLOWED_ORIGINS: '["https://localhost"]'
+    networks: !override
+      data: {}
+      scan: {}
+      ingress_api: { ipv4_address: 10.90.0.20 }
+
+  web:
+    ports: !reset []
+    networks: !override
+      ingress_web: {}
+
+networks:
+  ingress_public:
+    ipam: { config: [{ subnet: 10.91.0.0/24 }] }
+  ingress_api:
+    internal: true
+    ipam: { config: [{ subnet: 10.90.0.0/24 }] }
+  ingress_web:
+    internal: true

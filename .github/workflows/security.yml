@@ -187,6 +187,10 @@ jobs:
         run: |
           docker compose version
           docker compose -f infra/docker-compose.yml config --quiet
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.ingress.yml config --quiet
+          # The override must leave nginx as the only published service, and the API off the edge network.
+          docker compose -f infra/docker-compose.yml -f infra/docker-compose.ingress.yml config --format json \
+            | python -c 'import json,sys; s=json.load(sys.stdin)["services"]; pub=[n for n,v in s.items() if v.get("ports")]; assert pub==["ingress"], pub; assert "edge" not in s["api"]["networks"] and "edge" not in s["web"]["networks"], "edge still attached"; print("published:", pub)'
 
   web-build:
     runs-on: ubuntu-latest
@@ -284,6 +288,18 @@ jobs:
 # Every action is pinned to a full commit SHA (tags can be moved or deleted; see
 # docs.github.com/en/actions/reference/security/secure-use). Dependabot proposes updates weekly.
 # TODO: OWASP ZAP baseline against a docker-compose preview.
+
+  ingress:
+    # Reference ingress (Phase 8.1, docs/design/INGRESS.md): the real stack behind nginx, checked
+    # from two client addresses (TLS, HSTS, body limits, forged forwarding headers, rate-limit
+    # buckets, direct-API isolation, slow headers). Throwaway secrets only.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Ingress checks
+        run: sh infra/ingress/ci.sh
 
   sbom:
     # CycloneDX SBOMs for the backend and the web app, kept as a build artifact on main.

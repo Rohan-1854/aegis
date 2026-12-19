@@ -2,6 +2,17 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Reference front entry point (branch `infra/ingress`)
+- An optional setup puts nginx in front of Aegis: it handles HTTPS, sends API requests straight to
+  the API and everything else to the website, and is the only part reachable from outside.
+- The API now learns each visitor's real address only from nginx, so per-visitor rate limits work
+  and a visitor can't fake another address to dodge them.
+- CI starts the whole stack this way and checks it from two separate test clients: HTTPS and HSTS,
+  upload size limits (full-size Vault file pieces still fit), faked address headers, separate
+  rate limits per client, no direct access to the API, and dropping clients that stall.
+- Fixes the agreed design's Vault upload path (`/api/vault/vaults/...`), which the earlier pattern
+  would have missed.
+
 ## Design: signing published images (PR #52)
 - New design for the day Aegis images are first published: each release image is scanned,
   pushed to GitHub's registry by digest, signed with a record of how and where it was built plus
