@@ -190,7 +190,7 @@ GRADES = "ABCDF"
 MAX_VERIFY_FAILURES = 2
 
 
-def _still_owned(db: Session, s: Site) -> bool:
+def _still_owned(db: Session, s: Site, *, worker_role: bool = False) -> bool:
     """Fresh proof of ownership before every deep scan (a stored flag goes stale when a domain
     changes hands). The first failed proof suppresses deep checks; MAX_VERIFY_FAILURES in a row
     clears the verification; a success resets the count. If the check itself can't run (scanner
@@ -203,19 +203,31 @@ def _still_owned(db: Session, s: Site) -> bool:
         record(db, "site.verify_unavailable", "failure", None, user_id=s.user_id, details={"host": s.host})
         return False
     if method is not None:
+        if worker_role:
+            valid = db.scalar(select(func.aegis_proof_ok(s.id, method)))
+            db.commit()
+            db.refresh(s)
+            return bool(valid and s.verified)
         s.verify_failures, s.verified_method = 0, method
         db.commit()
         return True
     # Atomic increment: a manual scan and the weekly rescan may fail at the same moment.
-    failures = db.execute(update(Site).where(Site.id == s.id)
-                          .values(verify_failures=Site.verify_failures + 1).returning(Site.verify_failures)).scalar_one()
-    db.commit()
-    db.refresh(s)
-    if failures < MAX_VERIFY_FAILURES:
+    if worker_role:
+        failures = db.scalar(select(func.aegis_proof_failed(s.id)))
+    else:
+        failures = db.scalar(update(Site).where(Site.id == s.id, Site.verified.is_(True))
+                             .values(verify_failures=Site.verify_failures + 1).returning(Site.verify_failures))
+    if not failures or failures < MAX_VERIFY_FAILURES:
+        db.commit()
+        db.refresh(s)
         return False
     # Only one concurrent caller wins the un-verify (and sends the alert).
-    won = db.execute(update(Site).where(Site.id == s.id, Site.verified.is_(True))
-                     .values(verified=False, verified_method=None, verify_failures=0)).rowcount
+    if worker_role:
+        won = db.scalar(select(func.aegis_unverify(s.id)))
+    else:
+        won = db.execute(update(Site).where(Site.id == s.id, Site.verified.is_(True),
+                                             Site.verify_failures >= MAX_VERIFY_FAILURES)
+                         .values(verified=False, verified_method=None, verify_failures=0)).rowcount
     db.commit()
     db.refresh(s)
     if won:
@@ -230,9 +242,10 @@ def _still_owned(db: Session, s: Site) -> bool:
     return False
 
 
-def perform_scan(db: Session, s: Site) -> SiteScan:
+def perform_scan(db: Session, s: Site, *, scheduled: bool = False) -> SiteScan:
     """Run a scan for a site, store it, prune history, and alert on regressions."""
-    deep = _still_owned(db, s)
+    worker_role = scheduled and db.get_bind().dialect.name == "postgresql"
+    deep = _still_owned(db, s, worker_role=worker_role)
     prev = _latest(db, s.id, deep=deep)  # compare like with like: passive vs deep coverage
     parsed = schema.parse(_scanner("/site-scan", {"host": s.host, "deep": deep}, 90), s.host, deep)
     if parsed is None:  # strict contract: nothing outside it is stored or shown (schema.py)
@@ -240,9 +253,13 @@ def perform_scan(db: Session, s: Site) -> SiteScan:
     scan = SiteScan(site_id=s.id, score=parsed.score, grade=parsed.grade, deep=deep, result=parsed.model_dump(mode="json"))
     db.add(scan)
     db.commit()
-    old = db.scalars(select(SiteScan).where(SiteScan.site_id == s.id).order_by(SiteScan.created_at.desc()).offset(KEEP_SCANS)).all()
-    for o in old:
-        db.delete(o)
+    if worker_role:
+        db.execute(select(func.aegis_prune_reports(s.id)))
+    else:
+        old = db.scalars(select(SiteScan).where(SiteScan.site_id == s.id)
+                         .order_by(SiteScan.created_at.desc(), SiteScan.id.desc()).offset(KEEP_SCANS)).all()
+        for o in old:
+            db.delete(o)
     db.commit()
     if prev:
         _alert_regressions(db, s, prev, scan)

@@ -31,6 +31,16 @@ def fresh_scan_budget(monkeypatch):
 
 
 @pytest.fixture
+def worker_login():
+    from app.core.db import engine
+    if engine.dialect.name == "postgresql":
+        from tests.test_runtime_roles import _login
+        yield from _login("aegis_worker")
+    else:
+        yield engine
+
+
+@pytest.fixture
 def client():
     limiter.reset()
     with TestClient(app) as c:

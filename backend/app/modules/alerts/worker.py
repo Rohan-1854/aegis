@@ -112,7 +112,7 @@ def rescan_sites(db: Session) -> None:
         last = _latest(db, s.id)
         if last and _aware(last.created_at) < utcnow() - RESCAN_EVERY:
             try:
-                perform_scan(db, s)
+                perform_scan(db, s, scheduled=True)
             except HTTPException as e:
                 db.rollback()
                 if e.status_code == 429:  # budget spent: deferred to a later run; last report kept as is

@@ -27,11 +27,6 @@ def runtime():
     yield from _login("aegis_api")
 
 
-@pytest.fixture
-def worker_login():
-    yield from _login("aegis_worker")
-
-
 def _login(role):
     # Use a unique login with no administrator memberships. SET
     # ROLE from a superuser connection would not test escalation restrictions.
@@ -44,6 +39,13 @@ def _login(role):
                 sql.Identifier(name), sql.Literal(password), sql.Identifier(role)))
     db = sa.create_engine(engine.url.set(username=name, password=password), pool_size=1, max_overflow=0)
     try:
+        with db.connect() as conn:
+            assert conn.exec_driver_sql("""
+                SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb
+                    AND NOT pg_has_role(current_user,'aegis_owner','MEMBER')
+                    AND NOT pg_has_role(current_user,'aegis_gate','MEMBER')
+                FROM pg_roles WHERE rolname = current_user
+            """).scalar_one()
         yield db
     finally:
         db.dispose()
@@ -325,6 +327,42 @@ def test_transition_notifies_one_recipient(runtime, worker_login, shared_data, a
             AlertDelivery.notification_id == nid)).all() == [channel_id]
         with pytest.raises(sa.exc.ProgrammingError):
             db.execute(sa.select(EmergencyGrant.wrapped_vk))
+
+
+def test_worker_proof_and_retention(worker_login):
+    from app.modules.sitescan.models import Site, SiteScan
+    from app.modules.sitescan.routes import KEEP_SCANS, MAX_VERIFY_FAILURES
+
+    uid, _ = make_user("site")
+    sid = new_id()
+    with SessionLocal() as seed:
+        seed.add(Site(id=sid, user_id=uid, host="owned.example.org", verify_token=secrets.token_hex(16),
+                      verified=True, verified_method="file"))
+        seed.commit()
+    with Session(worker_login) as db:
+        assert db.scalar(sa.select(sa.func.aegis_proof_failed(sid))) == 1
+        assert not db.scalar(sa.select(sa.func.aegis_unverify(sid)))
+        assert db.scalar(sa.select(sa.func.aegis_proof_ok(sid, "dns")))
+        for i in range(MAX_VERIFY_FAILURES):
+            assert db.scalar(sa.select(sa.func.aegis_proof_failed(sid))) == i + 1
+        assert db.scalar(sa.select(sa.func.aegis_unverify(sid)))
+        assert not db.scalar(sa.select(sa.func.aegis_proof_ok(sid, "file")))
+        db.commit()
+        for stmt in (sa.update(Site).where(Site.id == sid).values(verified=True),
+                     sa.delete(SiteScan).where(SiteScan.site_id == sid),
+                     sa.insert(SiteScan).values(site_id=sid, deep=True, score=100, grade="A", result={})):
+            with pytest.raises(sa.exc.ProgrammingError) as denied:
+                db.execute(stmt)
+            assert denied.value.orig.sqlstate == "42501"
+            db.rollback()
+        ids = sorted(new_id() for _ in range(KEEP_SCANS + 2))
+        now = utcnow()
+        db.add_all(SiteScan(id=i, site_id=sid, score=100, grade="A", deep=False, result={}, created_at=now)
+                   for i in ids)
+        db.commit()
+        db.execute(sa.select(sa.func.aegis_prune_reports(sid)))
+        assert db.scalars(sa.select(SiteScan.id).where(SiteScan.site_id == sid)
+                          .order_by(SiteScan.id)).all() == ids[-KEEP_SCANS:]
 
 
 def test_alert_code_cannot_reference_another_account(runtime, shared_data):
