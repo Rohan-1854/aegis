@@ -3,8 +3,10 @@
 Newest first. Each entry matches a commit on GitHub.
 
 ## Front entry point: load test and stricter checks (branch `test/ingress-saturation`)
-- CI now sends a burst of 512 requests through the front entry point and checks that every one is
-  answered quickly (normally, or with a fast "busy") and that everything works again right after.
+- CI now sends a burst of 512 requests through the front entry point and checks that each one gets
+  either a normal answer or a "busy", that at least some succeed, and that everything works again
+  right after. This shows it copes with a burst; it doesn't measure the real limit, which still
+  needs testing on a real server.
 - The address checks now require the exact normal answer, not just "not rate-limited", and the
   temporary test login is deleted when the run ends.
 

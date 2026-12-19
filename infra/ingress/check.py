@@ -154,8 +154,10 @@ def client_a(token):
 
 
 def client_c():
-    """Saturation and recovery: a burst far above max_conns=32 must get only 200s or fast 502s
-    from nginx (never a hang or another status), and the API must answer normally right after."""
+    """Burst tolerance (not proof of saturation, and no per-response latency bound): a burst well
+    above max_conns=32 in flight must get only 200s or 502s from nginx, with at least one 200 during
+    the burst, and the API must answer normally right after. /api/health is fast, so this burst may
+    never reach the connection cap; capacity on a real host stays an open risk (threat model)."""
     from concurrent.futures import ThreadPoolExecutor
 
     def one(_):
@@ -171,7 +173,8 @@ def client_c():
     counts = {r: results.count(r) for r in set(results)}
     print(f"INFO burst of 512 requests, 128 at a time: {counts} in {took:.1f}s")
     check("burst answered with only 200 or 502", set(results) <= {200, 502}, counts)
-    check("burst finished within 60 s", took < 60, f"{took:.1f}s")
+    check("at least one success during the burst", counts.get(200, 0) >= 1, counts)
+    check("whole burst finished within 60 s", took < 60, f"{took:.1f}s")
     after = [request("GET", "/api/health")[0] for _ in range(5)]
     check("API answers normally after the burst", after == [200] * 5, after)
 
