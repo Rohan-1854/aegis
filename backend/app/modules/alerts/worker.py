@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -66,10 +66,12 @@ def _reap_email_code_requests(db: Session, force_inflight: bool = False) -> None
         db.commit()
         return
     now = utcnow()
+    claimed_expired = true() if force_inflight else AlertCodeRequest.claimed_at <= now - timedelta(seconds=30)
+    sending_expired = true() if force_inflight else AlertCodeRequest.retry_until <= now
     requests = db.scalars(select(AlertCodeRequest).where(
         (AlertCodeRequest.status == "pending") & (AlertCodeRequest.created_at <= now - timedelta(minutes=15))
-        | ((AlertCodeRequest.status == "claimed") & (force_inflight | (AlertCodeRequest.claimed_at <= now - timedelta(seconds=30))))
-        | ((AlertCodeRequest.status == "sending") & (force_inflight | (AlertCodeRequest.retry_until <= now)))))
+        | ((AlertCodeRequest.status == "claimed") & claimed_expired)
+        | ((AlertCodeRequest.status == "sending") & sending_expired)))
     for issue in requests:
         for code in db.scalars(select(AlertCode).where(AlertCode.issue_request_id == issue.id)):
             db.delete(code)
