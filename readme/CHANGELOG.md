@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scanner channel: pinned TLS (branch `scanner/internal-tls`)
+- The app now talks to its scanner over TLS that trusts only Aegis's own internal certificate authority, checks
+  the scanner's name and never follows redirects, so a fake scanner on the internal network can't receive the
+  access token or return made-up scan, scam or breach results. Outside development it refuses to connect
+  without this. A small tool generates the certificates; Docker Compose wiring follows.
+
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
   have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.

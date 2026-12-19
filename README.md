@@ -97,5 +97,9 @@ readme/                      module guides and changelog
 - **Tamper-evident audit log.** Each row hashes the previous one.
 - **Scam Check privacy.** Messages are analysed in memory and never stored. QR images are decoded in the browser and never uploaded.
 - **Isolated scanner.** Only the scanner worker talks to the internet. It has no DB access, and each request is checked for safe IPs and ports and pinned to the checked IP, with every redirect re-checked. It never visits the scam site itself: short links are followed only while they stay on shortener services.
+- **Authenticated scanner channel.** The API and worker reach the scanner only over TLS that trusts our own internal
+  certificate authority, checks the scanner's name and follows no redirects; outside development a plain-HTTP or
+  unpinned setup refuses to connect. `cd backend && python -m tools.make_scanner_tls ../infra/secrets` makes the
+  certificates (the CA's private key is discarded after signing).
 
 See [docs/threat-model/THREAT_MODEL.md](docs/threat-model/THREAT_MODEL.md).
