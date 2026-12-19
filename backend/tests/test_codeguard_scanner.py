@@ -357,4 +357,4 @@ def test_measured_parent_plus_child_peak_fits_the_container():
     assert m["incompressible_at_tarball_cap"]["complete"] is True
     assert m["compressible_at_expanded_cap"]["complete"] in (True, False)  # the cap may trip: that's partial, not a crash
     # scanner mem_limit is 256 MiB (infra/docker-compose.yml); keep 25% headroom for the rest of the scanner
-    assert m["parent_peak_mib"] + m["child_peak_mib"] < 192, m
+    assert m["peak_total_mib"] < 192, m
