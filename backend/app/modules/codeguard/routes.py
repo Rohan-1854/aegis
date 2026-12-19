@@ -48,9 +48,13 @@ def _parse_repo(raw: str) -> str:
     if "://" in value or value.lower().startswith(("github.com/", "www.github.com/")):
         if "://" not in value:
             value = "https://" + value
-        parsed = urlsplit(value)
-        if (parsed.scheme != "https" or (parsed.hostname or "").lower() not in {"github.com", "www.github.com"}
-                or parsed.username or parsed.password or parsed.port is not None or parsed.query or parsed.fragment):
+        try:
+            parsed = urlsplit(value)
+            host, port = parsed.hostname, parsed.port
+        except ValueError:
+            raise ValueError("Only GitHub HTTPS repository URLs are supported.") from None
+        if (parsed.scheme != "https" or (host or "").lower() not in {"github.com", "www.github.com"}
+                or parsed.username or parsed.password or port is not None or parsed.query or parsed.fragment):
             raise ValueError("Only GitHub HTTPS repository URLs are supported.")
         parts = parsed.path.strip("/").split("/")
         if len(parts) < 2:
@@ -89,6 +93,8 @@ def _visible(row: CodeGuardRepo, now=None) -> bool:
 
 def _out(db: Session, row: CodeGuardRepo) -> dict:
     last = _latest(db, row.id) if _visible(row) else None
+    if last and _aware(last.created_at) < utcnow() - REPORT_FRESHNESS:
+        last = None
     effective_state = row.state
     if effective_state == "pending" and _aware(row.challenge_expires_at) <= utcnow():
         effective_state = "expired"
@@ -125,7 +131,7 @@ def _state_conflict() -> HTTPException:
 
 
 def _snapshot(row: CodeGuardRepo) -> tuple:
-    return row.full_name, row.challenge_digest, row.repo_id, row.owner_id, row.state
+    return row.full_name, row.challenge_digest, row.repo_id, row.owner_id, row.state, row.updated_at
 
 
 def _same(row: CodeGuardRepo, snap: tuple) -> bool:
@@ -242,8 +248,10 @@ def reissue_challenge(rid: str, request: Request, user: User = Depends(current_u
     row = _repo(db, rid, user)
     token, digest = _new_challenge()
     now = utcnow()
+    db.execute(update(CodeGuardReport).where(CodeGuardReport.integration_id == row.id).values())
     db.execute(select(CodeGuardReport).where(CodeGuardReport.integration_id == row.id))
-    db.query(CodeGuardReport).filter(CodeGuardReport.integration_id == row.id).delete(synchronize_session=False)
+    for report in db.scalars(select(CodeGuardReport).where(CodeGuardReport.integration_id == row.id)).all():
+        db.delete(report)
     row.challenge_digest = digest
     row.challenge_expires_at = now + CHALLENGE_TTL
     row.repo_id = row.owner_id = None
@@ -277,6 +285,7 @@ def verify_repo(rid: str, request: Request, user: User = Depends(current_user), 
         raise _state_conflict()
     snap = _snapshot(row)
     repo_id = row.repo_id
+    owner_id = row.owner_id
     digest = row.challenge_digest
     full_name = row.full_name
     db.rollback()  # never hold a database transaction open during scanner/network work
@@ -293,7 +302,7 @@ def verify_repo(rid: str, request: Request, user: User = Depends(current_user), 
             _mark_lost(db, rid, user, request, snap)
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Repository verification was lost. Reissue its proof.")
         raise HTTPException(status.HTTP_409_CONFLICT, "We couldn't find the proof file yet. Add it and try again.")
-    if result["full_name"].casefold() != full_name.casefold() or (row.owner_id is not None and result["owner_id"] != row.owner_id):
+    if result["full_name"].casefold() != full_name.casefold() or (owner_id is not None and result["owner_id"] != owner_id):
         if repo_id is not None:
             _mark_lost(db, rid, user, request, snap)
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Repository verification was lost. Reissue its proof.")
@@ -387,7 +396,7 @@ def report_repo(rid: str, user: User = Depends(current_user), db: Session = Depe
     if not _visible(row):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No recent verified report")
     report = _latest(db, row.id)
-    if not report:
+    if not report or _aware(report.created_at) < utcnow() - REPORT_FRESHNESS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No recent verified report")
     return {**report.result, "id": report.id}
 
