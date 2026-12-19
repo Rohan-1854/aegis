@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scanner: time limit for slow websites (branch `scanner/request-deadline`, proposed)
+- A website that sends its reply one byte at a time could keep a scanner connection open for days, because the
+  timeout only applied to each wait. Every request now has a 15-second total limit, and a scan that is stopped
+  early also closes any connection it still has open. Slow address lookups count toward the limit too, and
+  at most 32 can be in progress at once, so a slow DNS server can't pile up work in the scanner.
+
 ## Site Scan: per-website limit across all accounts (branch `sitescan/host-budget-api`)
 - Each website can be scanned at most 6 times an hour and ownership-checked at most 20 times an hour, counted
   across every account and the weekly rescan. The limit is checked before Aegis contacts the site at all.
