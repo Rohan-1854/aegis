@@ -17,6 +17,7 @@ export function Channels() {
   const [email, setEmail] = useState("");
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [tgLink, setTgLink] = useState<string | null>(null);
+  const [tgCode, setTgCode] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -140,8 +141,20 @@ export function Channels() {
             : tgLink ? (
               <p className="mt-3 text-sm">
                 <a href={tgLink} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 hover:underline">Open Telegram and press Start →</a>
-                <button type="button" onClick={() => run(async () => setTgLink(null))} className="ml-2 text-xs text-slate-600 hover:underline">Done, refresh</button>
-                <span className="mt-1 block text-xs text-slate-500">The link works once, for 15 minutes.</span>
+                <span className="my-2 block text-xs text-slate-600">Open the link within 15 minutes. Enter the code from your private chat within 10 minutes of receiving it.</span>
+                <input aria-label="Telegram confirmation code" inputMode="numeric" autoComplete="one-time-code"
+                  placeholder="8-digit code" maxLength={8} value={tgCode}
+                  onChange={(e) => setTgCode(e.target.value.replace(/[^0-9]/g, ""))}
+                  className="w-32 rounded-lg border bg-white px-3 py-2" />
+                <button type="button" disabled={busy || tgCode.length !== 8} onClick={() => run(async () => {
+                  await alertsApi.confirmTelegram(tgCode);
+                  setTgCode("");
+                  setTgLink(null);
+                }, "Telegram connected.")} className="ml-2 rounded-lg bg-slate-900 px-3 py-2 text-white disabled:opacity-50">Confirm</button>
+                <button type="button" disabled={busy} onClick={() => run(async () => {
+                  setTgLink((await alertsApi.telegramLink()).link);
+                  setTgCode("");
+                })} className="mt-2 block text-xs underline">Get a new link</button>
               </p>
             ) : <button disabled={busy || !cfg} onClick={() => run(async () => setTgLink((await alertsApi.telegramLink()).link))}
                 className="mt-3 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Connect</button>}

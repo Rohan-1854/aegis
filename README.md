@@ -77,6 +77,15 @@ or 24 hours after the last old writer stopped, whichever is later. Only the curr
 rows. Both digests count toward the destination limit. Duplicate or malformed keys prevent startup.
 If either configured file becomes unreadable, issuance returns 503. Do not overlap two rotations.
 
+### Telegram confirmation
+
+Before upgrading existing Compose setups, create a separate private file
+`infra/secrets/telegram_binding_key` containing 32 random bytes encoded as 64 hex characters.
+New installations generate it with the other credentials. Only the API and worker share this key
+via `AEGIS_TELEGRAM_BINDING_KEY_FILE`. Deploy migration 0010, API, worker and notifier together.
+Previously issued links must be replaced. Open the new link in a private chat and enter the
+eight-digit code in Alerts within ten minutes. Five incorrect entries invalidate the challenge.
+
 ### Rate limits
 
 The local API uses an in-memory window only in development without a Redis host.
