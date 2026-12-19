@@ -176,21 +176,21 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
 
 
 def send(ch: AlertChannel, n: Notification) -> None:
-    title, body, link = EXTERNAL.get(n.kind, _GENERIC)
-    urgent = n.severity == "high"
-    if ch.type == "push":
-        tag = n.kind if n.kind in EXTERNAL else "security"
-        senders.send_push(ch.target, {"title": title, "body": body, "url": link, "tag": tag}, urgent=urgent)
-        return
-
-    text = f"{'⚠️ ' if urgent else ''}{title}\n\n{body}\n\nOpen Aegis: {senders.full_link(link)}"
-    if ch.type == "email":
-        senders.send_email(ch.target["email"], f"Aegis: {title}", text)
-    elif ch.type == "telegram":
-        senders.send_telegram(int(ch.target["chat_id"]), text)
-    else:
+    if ch.type not in {"email", "telegram", "push"}:
         raise senders.GoneError("unknown channel type")
-
+    payload = {
+        "channel": ch.type,
+        "template": n.kind if n.kind in EXTERNAL else "security",
+        "urgent": n.severity == "high" if ch.type == "push" else False,
+    }
+    if ch.type == "email":
+        payload["email"] = ch.target.get("email")
+    elif ch.type == "telegram":
+        payload["chat_id"] = int(ch.target.get("chat_id", 0))
+    else:
+        keys = ch.target.get("keys") or {}
+        payload.update(endpoint=ch.target.get("endpoint"), p256dh=keys.get("p256dh"), auth=keys.get("auth"))
+    notify_external(payload)
 
 def process_pending(db: Session, limit: int = 50) -> int:
     """Deliver due outbox rows. Safe to run from several processes: rows are claimed atomically."""
