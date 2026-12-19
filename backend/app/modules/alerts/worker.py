@@ -13,7 +13,7 @@ import time
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -87,7 +87,12 @@ def announce_released(db: Session) -> None:
     """When an emergency wait ends, tell both the owner and the contact (once per request)."""
     from app.modules.vault.models import EmergencyGrant
 
-    for g in db.scalars(select(EmergencyGrant).where(EmergencyGrant.status == "requested")):
+    if db.get_bind().dialect.name == "postgresql":
+        due = func.aegis_due_grants().table_valued("id", "owner_id", "contact_user_id", "requested_at", "wait_hours")
+        grants = db.execute(select(due)).all()
+    else:
+        grants = db.scalars(select(EmergencyGrant).where(EmergencyGrant.status == "requested")).all()
+    for g in grants:
         if not g.requested_at or _aware(g.requested_at) + timedelta(hours=g.wait_hours) > utcnow():
             continue
         key = f"{g.id}:{_aware(g.requested_at).isoformat()}"

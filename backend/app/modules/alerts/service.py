@@ -129,6 +129,11 @@ def on_audit(db: Session, event) -> None:
         rule = RULES.get(event.action)
         if not rule:
             return
+        if db.get_bind().dialect.name == "postgresql" and (
+            rule.recipient or event.action in ("vault.emergency_requested", "vault.emergency_opened")
+        ):
+            # Cross-account recipients are derived from transitions in migration 0006.
+            return
         details = event.details or {}
         uid = rule.recipient(db, details, event.user_id) if rule.recipient else event.user_id
         if uid:
@@ -154,9 +159,10 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     n = Notification(user_id=user_id, kind=kind, severity=severity, title=title[:160], body=body, link=link, dedupe_key=key)
     db.add(n)
     db.flush()
-    for ch in db.scalars(select(AlertChannel).where(AlertChannel.user_id == user_id, AlertChannel.verified.is_(True))):
-        if LEVEL[severity] >= LEVEL.get(ch.min_severity, 2):
-            db.add(AlertDelivery(notification_id=n.id, channel_id=ch.id))
+    if db.get_bind().dialect.name != "postgresql":
+        for ch in db.scalars(select(AlertChannel).where(AlertChannel.user_id == user_id, AlertChannel.verified.is_(True))):
+            if LEVEL[severity] >= LEVEL.get(ch.min_severity, 2):
+                db.add(AlertDelivery(notification_id=n.id, channel_id=ch.id))
     db.commit()
     return n
 
@@ -166,6 +172,8 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
 # user or scanner data, so they need separate external copy.
 EXTERNAL = {kind: (r.title, r.body, r.link) for kind, r in RULES.items()}
 EXTERNAL.update({
+    "vault.family_deleted": ("A family vault was deleted",
+                             "The owner deleted a shared vault. Its items are no longer available.", "/vault"),
     "test": ("Test alert", "This is a test from Aegis.", "/alerts"),
     "auth.new_device": ("New sign-in", "Review your recent sign-ins and sign out unfamiliar devices.", "/dashboard"),
     "vault.emergency_released": ("Emergency access released", "Review emergency access now.", "/dashboard"),

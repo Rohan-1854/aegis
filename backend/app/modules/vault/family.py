@@ -70,11 +70,19 @@ def create_family(body: FamilyVault, request: Request, user: User = Depends(curr
 def delete_family(vault_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     v = _owned_family(db, vault_id, user)
     file_ids = list(db.scalars(select(VaultFile.id).where(VaultFile.vault_id == vault_id)))
+    recipients = []
+    if db.get_bind().dialect.name != "postgresql":
+        recipients = db.scalars(select(VaultMember.user_id).where(
+            VaultMember.vault_id == vault_id, VaultMember.user_id != user.id)).all()
     db.delete(v)  # cascades to members, items, files, invites
     db.commit()
     for fid in file_ids:
         storage.delete_file(vault_id, fid)
     record(db, "vault.deleted", "success", request, user_id=user.id, details={"vault": vault_id})
+    if recipients:
+        from app.modules.alerts.service import EXTERNAL, notify
+        for uid in recipients:
+            notify(db, uid, "vault.family_deleted", "medium", *EXTERNAL["vault.family_deleted"], dedupe_key=vault_id)
     return Response(status_code=204)
 
 
