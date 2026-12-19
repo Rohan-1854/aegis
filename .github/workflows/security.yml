@@ -82,7 +82,8 @@ jobs:
                   LEFT JOIN pg_auth_members AS m ON m.member = r.oid
                   LEFT JOIN pg_roles AS parent ON parent.oid = m.roleid
                   WHERE r.rolname IN ('aegis_api_login', 'aegis_worker_login')
-                  GROUP BY r.oid
+                  GROUP BY r.oid, r.rolname, r.rolcanlogin, r.rolsuper,
+                           r.rolcreatedb, r.rolcreaterole, r.rolbypassrls
               """).fetchall()
           expected = {
               "aegis_api_login": (True, False, False, False, False, ["aegis_api"]),
@@ -90,7 +91,9 @@ jobs:
           }
           actual = {name: (login, superuser, createdb, createrole, bypassrls, memberships)
                     for name, login, superuser, createdb, createrole, bypassrls, memberships in roles}
-          assert actual == expected, f"unexpected runtime role attributes or memberships: {actual}"
+          if actual != expected:
+              print(f"::error title=Runtime role verification::{actual!r}")
+              raise SystemExit(1)
           PY
       - name: Verify runtime role passwords
         run: |
