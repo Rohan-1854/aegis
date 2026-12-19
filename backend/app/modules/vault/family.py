@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
-from app.core.tenant import peer_public_key
+from app.core.tenant import peer_profile
 from app.modules.audit.service import record
 from app.modules.vault import storage
 from app.modules.vault.models import UserKeys, Vault, VaultFile, VaultInvite, VaultItem, VaultMember
@@ -142,8 +142,8 @@ def list_invites(vault_id: UUID, user: User = Depends(current_user), db: Session
     _owned_family(db, vault_id, user)
     out = []
     for inv in db.scalars(select(VaultInvite).where(VaultInvite.vault_id == vault_id)):
-        u = db.get(User, inv.accepted_user_id) if inv.accepted_user_id else None
-        k = peer_public_key(db, inv.accepted_user_id) if inv.accepted_user_id else None
+        u = peer_profile(db, inv.accepted_user_id) if inv.accepted_user_id else None
+        k = u.public_key if u else None
         out.append({
             "id": inv.id, "status": inv.status, "enc_secret": inv.enc_secret, "expires_at": inv.expires_at.isoformat(),
             "expired": _aware(inv.expires_at) < utcnow() and inv.status == "pending",

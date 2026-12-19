@@ -109,6 +109,61 @@ def test_pool_reuse_read_write_and_cross_tenant_checks(runtime):
         assert other.scalars(sa.select(Site.user_id)).all() == [b]
 
 
+def test_private_account_and_single_use_challenges(runtime):
+    from fastapi import HTTPException
+
+    from app.core.db import Challenge, User
+    from app.modules.auth.routes import _take_challenge, _username_taken
+
+    uid, _ = make_user("alice")
+    other, _ = make_user("bob")
+    with SessionLocal() as seed:
+        username = seed.get(User, uid).username
+    with Session(runtime, expire_on_commit=False) as db:
+        assert not db.scalars(sa.select(User)).all()
+        assert _username_taken(db, username)
+        for purpose, minutes in (("login", 5), ("register", 5), ("login", -1)):
+            cid = new_id()
+            db.add(Challenge(id=cid, purpose=purpose, challenge=os.urandom(32),
+                             expires_at=utcnow() + timedelta(minutes=minutes)))
+            db.commit()
+            if purpose == "login" and minutes > 0:
+                assert _take_challenge(db, cid, "login").id == cid
+            else:
+                with pytest.raises(HTTPException) as error:
+                    _take_challenge(db, cid, "login")
+                assert error.value.status_code == 400
+            with pytest.raises(HTTPException):
+                _take_challenge(db, cid, purpose)
+            with SessionLocal() as seed:
+                assert seed.get(Challenge, cid) is None
+        bind_identity(db, uid)
+        assert db.get(User, uid).username == username
+        assert db.get(User, other) is None
+        assert not db.scalar(sa.select(sa.func.aegis_peer_key(other)))
+
+
+def test_stale_verified_counter_cannot_win_twice(runtime):
+    from app.modules.auth.routes import _advance_counter
+
+    uid, _ = make_user("counter")
+    cid = new_id()
+    with SessionLocal() as seed:
+        seed.add(Credential(id=cid, user_id=uid, credential_id=os.urandom(32),
+                            public_key=os.urandom(32), sign_count=2))
+        seed.commit()
+    with Session(runtime, expire_on_commit=False) as first, Session(runtime) as second:
+        bind_identity(first, uid)
+        stale = first.get(Credential, cid)
+        first.commit()
+        bind_identity(second, uid)
+        assert _advance_counter(second, second.get(Credential, cid), 3)
+        second.commit()
+        assert not _advance_counter(first, stale, 4)
+        first.refresh(stale)
+        assert stale.sign_count == 3
+
+
 def test_pre_auth_and_session_binding(runtime):
     uid, cookie = make_user("principal")
     raw = secrets.token_bytes(16)
