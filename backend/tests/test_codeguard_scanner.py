@@ -339,3 +339,22 @@ def test_caps_fit_the_scanner_container():
     # infra/docker-compose.yml: scanner mem_limit 256m. Parent keeps one tarball; child is capped.
     assert cg.MAX_TARBALL + cg.CHILD_MEMORY < 256 * 1024 * 1024
     assert cg.MAX_EXPANDED < cg.CHILD_MEMORY
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "fork") or __import__("sys").platform != "linux",
+                    reason="ru_maxrss units and the container are Linux")
+def test_measured_parent_plus_child_peak_fits_the_container():
+    # Fresh interpreter, so this test's own imports don't count (chat.md #98).
+    import subprocess
+    import sys
+    from pathlib import Path
+    backend = Path(__file__).resolve().parents[1]
+    run = subprocess.run([sys.executable, "-m", "tools.measure_codeguard_memory"], cwd=backend,
+                         capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stderr[-2000:]
+    m = json.loads(run.stdout.strip().splitlines()[-1])
+    print("codeguard memory:", m)
+    assert m["incompressible_at_tarball_cap"]["complete"] is True
+    assert m["compressible_at_expanded_cap"]["complete"] in (True, False)  # the cap may trip: that's partial, not a crash
+    # scanner mem_limit is 256 MiB (infra/docker-compose.yml); keep 25% headroom for the rest of the scanner
+    assert m["parent_peak_mib"] + m["child_peak_mib"] < 192, m
