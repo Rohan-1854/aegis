@@ -37,8 +37,11 @@ def lookup(db: Session, model, function, *columns):
     return db.scalars(select(model).from_statement(select(rows))).one_or_none()
 
 
-def peer_public_key(db: Session, uid: str) -> bytes | None:
+def peer_profile(db: Session, uid: str):
+    from app.core.db import User
     from app.modules.vault.models import UserKeys
     if db.get_bind().dialect.name == "postgresql":
-        return db.scalar(select(func.aegis_peer_key(uid)))
-    return db.scalar(select(UserKeys.public_key).where(UserKeys.user_id == uid))
+        peer = func.aegis_peer_profile(uid).table_valued("id", "display_name", "username", "public_key")
+        return db.execute(select(peer)).one_or_none()
+    return db.execute(select(User.id, User.display_name, User.username, UserKeys.public_key)
+                      .join(UserKeys, UserKeys.user_id == User.id).where(User.id == uid)).one_or_none()

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 from webauthn import (
     generate_authentication_options,
@@ -75,26 +75,49 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _take_challenge(db: Session, challenge_id: str, purpose: str) -> Challenge:
+def _take_challenge(db: Session, challenge_id: str, purpose: str):
     """Fetch and delete a challenge in one step: each challenge works only once."""
-    ch = db.get(Challenge, challenge_id)
-    if ch:
-        db.delete(ch)
-        db.commit()
-    if not ch or ch.purpose != purpose or _aware(ch.expires_at) < _now():
+    if db.get_bind().dialect.name == "postgresql":
+        projection = func.aegis_take_challenge(challenge_id, purpose).table_valued(
+            "id", "challenge", "purpose", "pending_username", "pending_display_name",
+            "pending_user_handle", "expires_at")
+        ch = db.execute(select(projection)).one_or_none()
+    else:
+        ch = db.scalar(delete(Challenge).where(Challenge.id == challenge_id).returning(Challenge))
+    db.commit()
+    if not ch or ch.purpose != purpose or _aware(ch.expires_at) <= _now():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Sign-in request expired. Please try again.")
     return ch
 
 
 def _purge_expired(db: Session) -> None:
-    db.execute(delete(Challenge).where(Challenge.expires_at < _now()))
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(select(func.aegis_purge_challenges()))
+    else:
+        db.execute(delete(Challenge).where(Challenge.expires_at <= _now()))
+
+
+def _username_taken(db: Session, username: str) -> bool:
+    if db.get_bind().dialect.name == "postgresql":
+        return bool(db.scalar(select(func.aegis_username_taken(username))))
+    return db.scalar(select(User.id).where(User.username == username)) is not None
+
+
+def _advance_counter(db: Session, cred: Credential, new_count: int) -> bool:
+    stmt = update(Credential).where(Credential.id == cred.id, Credential.user_id == cred.user_id)
+    if new_count or cred.sign_count:
+        if new_count <= cred.sign_count:
+            return False
+        stmt = stmt.where(Credential.sign_count == cred.sign_count).values(sign_count=new_count)
+    result = db.execute(stmt.values(last_used_at=_now()).execution_options(synchronize_session=False))
+    return result.rowcount == 1
 
 
 # ------------------------------------------------------------------ registration
 @router.post("/register/options", dependencies=[Depends(rate_limit("auth", "rate_limit_auth"))])
 def register_options(body: RegisterStart, db: Session = Depends(get_db)):
     _purge_expired(db)
-    if db.scalar(select(User.id).where(User.username == body.username)):
+    if _username_taken(db, body.username):
         raise HTTPException(status.HTTP_409_CONFLICT, "That username is taken.")
     handle = generate_user_handle()
     opts = generate_registration_options(
@@ -137,7 +160,7 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Passkey could not be verified.")
 
     # Username may have been claimed between options and verify.
-    if db.scalar(select(User.id).where(User.username == ch.pending_username)):
+    if _username_taken(db, ch.pending_username):
         raise HTTPException(status.HTTP_409_CONFLICT, "That username is taken.")
 
     user = User(
@@ -211,15 +234,18 @@ def login_verify(body: CeremonyFinish, request: Request, response: Response, db:
         raise fail
 
     # The user handle returned by the authenticator must match the credential owner.
+    bind_identity(db, cred.user_id)
     user = cred.user
+    if not user:
+        raise fail
     handle = body.credential.get("response", {}).get("userHandle")
     if handle and handle != bytes_to_base64url(user.webauthn_user_handle):
         record(db, "auth.login", "failure", request, user_id=user.id, details={"reason": "handle_mismatch"})
         raise fail
 
-    bind_identity(db, user.id)
-    cred.sign_count = verified.new_sign_count
-    cred.last_used_at = _now()
+    if not _advance_counter(db, cred, verified.new_sign_count):
+        db.rollback()
+        raise fail
     db.commit()
     record(db, "auth.login", "success", request, user_id=user.id)
     create_session(db, response, user, request)
