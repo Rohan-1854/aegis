@@ -2,11 +2,18 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## CI: record ReDoS timings (branch `ci/redos-timings`)
+## Code Guard scanner rebuilt to the agreed safety rules (draft, branch `phase5/codeguard-scanner`)
+- Nothing in a repository is read until its owner has proved control of it; every check re-proves it
+  against one exact commit, tied to the repository's permanent ID.
+- Files are read in a separate process with hard time and size limits; an unfinished check gets no grade.
+- Reports never show any part of a leaked secret; no GitHub token is used; dependency lists go to
+  OSV.dev only on opt-in. Code Guard's patterns are now in the ReDoS test suite.
+
+## CI: record ReDoS timings (PR #40, merged)
 - The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be
   checked against real CI timings instead of only the dev machine.
 
-## Threat model: slow websites, database logins, measured scan limits (branch `docs/tm-deadline-roles`)
+## Threat model: slow websites, database logins, measured scan limits (PR #39, merged)
 - New row for the 15-second limit on slow websites (PR #36); the database logins and the worker's encrypted scanner
   connection are marked built (PR #38); the per-website limit now cites measured connection counts.
 
