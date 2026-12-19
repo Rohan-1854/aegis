@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 import re
 import ssl
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Callable
@@ -326,8 +327,22 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     domain = intel.registrable(f"https://{host}/") or host
     cache: dict[tuple[str, str], list[str]] = {}
+    # Once the scan is abandoned (budget spent, site unreachable, timeout), no step of it may start
+    # another connection, and run() returns only after its in-flight steps end: nothing outlives it.
+    stop = threading.Event()
+
+    def guarded(fn):
+        def call(*a, **k):
+            if stop.is_set():
+                raise BlockedRequest("scan abandoned")
+            return fn(*a, **k)
+        return call
+
+    fetch = guarded(safe_request)
 
     def dns(name: str, rtype: str) -> list[str]:
+        if stop.is_set():
+            raise BlockedRequest("scan abandoned")
         key = (name, rtype)
         if key not in cache:
             try:
@@ -339,6 +354,8 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
         return cache[key]
 
     def safe(fn, *a, **k):
+        if stop.is_set():
+            return None
         try:
             return fn(*a, **k)
         except BudgetExceeded:
@@ -346,33 +363,47 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
         except (BlockedRequest, OSError, ValueError):
             return None
 
-    f_tls = _pool.submit(safe, tls_probe, host)
-    f_legacy = _pool.submit(safe, legacy_tls_accepted, host) if deep else None  # owners only, see https_checks
-    f_http = _pool.submit(safe, safe_request, f"http://{host}/", max_redirects=5, max_body=64_000, truncate=True)
-    f_https = _pool.submit(safe, safe_request, f"https://{host}/", max_redirects=5, max_body=64_000, truncate=True)
-    f_email = _pool.submit(email_checks, domain, dns)
-    f_dns = _pool.submit(dns_checks, domain, dns)
-    f_sectxt = _pool.submit(security_txt_check, host)
-    f_exp = _pool.submit(exposure_checks, host) if deep else None
+    futures = []
 
-    tls = f_tls.result(timeout=20)
-    https_res = f_https.result(timeout=20)
-    transient = tls is None or (not tls.ok and not tls.error_is_certificate)
-    if transient:  # a network blip must not be reported as "HTTPS is broken"
-        tls = safe(tls_probe, host) or tls
-        if (tls is None or not tls.ok) and https_res is not None and https_res.status:
-            # The page itself loaded over verified HTTPS, so the certificate is fine.
-            tls = TLSInfo(ok=True, version=tls.version if tls else None, issuer=None)
-    if tls is None:
-        raise ValueError("We couldn't reach that website. Check the address.")
-    legacy = f_legacy.result(timeout=20) if f_legacy else None
-    checks = https_checks(host, tls, f_http.result(timeout=20), legacy, now, deep=deep)
-    if https_res is not None and https_res.status and https_res.headers:
-        checks += header_checks(https_res)
-    checks += f_email.result(timeout=30) + f_dns.result(timeout=20)
-    checks.append(f_sectxt.result(timeout=20))
-    if f_exp:
-        checks += f_exp.result(timeout=60)
+    def submit(fn, *a, **k):
+        f = _pool.submit(fn, *a, **k)
+        futures.append(f)
+        return f
+
+    try:
+        f_tls = submit(safe, tls_probe, host)
+        f_legacy = submit(safe, legacy_tls_accepted, host) if deep else None  # owners only, see https_checks
+        f_http = submit(safe, fetch, f"http://{host}/", max_redirects=5, max_body=64_000, truncate=True)
+        f_https = submit(safe, fetch, f"https://{host}/", max_redirects=5, max_body=64_000, truncate=True)
+        f_email = submit(email_checks, domain, dns)
+        f_dns = submit(dns_checks, domain, dns)
+        f_sectxt = submit(security_txt_check, host, fetch=fetch)
+        f_exp = submit(exposure_checks, host, fetch=fetch) if deep else None
+
+        tls = f_tls.result(timeout=20)
+        https_res = f_https.result(timeout=20)
+        transient = tls is None or (not tls.ok and not tls.error_is_certificate)
+        if transient:  # a network blip must not be reported as "HTTPS is broken"
+            tls = safe(tls_probe, host) or tls
+            if (tls is None or not tls.ok) and https_res is not None and https_res.status:
+                # The page itself loaded over verified HTTPS, so the certificate is fine.
+                tls = TLSInfo(ok=True, version=tls.version if tls else None, issuer=None)
+        if tls is None:
+            raise ValueError("We couldn't reach that website. Check the address.")
+        legacy = f_legacy.result(timeout=20) if f_legacy else None
+        checks = https_checks(host, tls, f_http.result(timeout=20), legacy, now, deep=deep)
+        if https_res is not None and https_res.status and https_res.headers:
+            checks += header_checks(https_res)
+        checks += f_email.result(timeout=30) + f_dns.result(timeout=20)
+        checks.append(f_sectxt.result(timeout=20))
+        if f_exp:
+            checks += f_exp.result(timeout=60)
+    except BaseException:
+        stop.set()
+        for f in futures:
+            f.cancel()  # not started yet: never starts
+        wait(futures, timeout=30)  # started: each ends within one request timeout
+        raise
 
     s, grade = score(checks)
     return {

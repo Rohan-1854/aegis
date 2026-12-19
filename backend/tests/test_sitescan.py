@@ -288,9 +288,9 @@ def _offline_run(monkeypatch, deep):
     monkeypatch.setattr(sitescan, "legacy_tls_accepted", lambda host: legacy_calls.append(host) or True)
     monkeypatch.setattr(sitescan, "safe_request", lambda url, **k: res(final="https://example.org/"))
     monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
-    monkeypatch.setattr(sitescan, "security_txt_check", lambda host: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
+    monkeypatch.setattr(sitescan, "security_txt_check", lambda host, **k: sitescan.Check("security_txt", "exposure", "info", "low", "x", "y"))
     monkeypatch.setattr(sitescan, "exposure_checks",  # real one always reports at least "exposed"
-                        lambda host: [sitescan.Check("exposed", "exposure", "pass", "high", "None exposed", "x")])
+                        lambda host, **k: [sitescan.Check("exposed", "exposure", "pass", "high", "None exposed", "x")])
     return sitescan.run("example.org", deep, NOW), legacy_calls
 
 

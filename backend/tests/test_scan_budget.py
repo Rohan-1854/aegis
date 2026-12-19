@@ -191,3 +191,29 @@ def test_scheduled_rescan_is_deferred_and_visible(client, monkeypatch):
         assert db.query(SiteScan).filter(SiteScan.site_id == sid).count() == 1  # nothing new stored
         assert db.query(AuditEvent).filter(AuditEvent.action == "site.scan_deferred",
                                            AuditEvent.user_id == uid).count() == 1
+
+
+def test_abandoned_scan_leaves_no_work_behind(monkeypatch):
+    """Found while chasing an intermittent failure: when run() gave up, its other steps kept
+    running in the pool and kept connecting (live lookups from a test). Now nothing outlives run()."""
+    import threading
+    import time
+
+    lookups = []
+
+    def no_dns(host, *a, **k):
+        lookups.append(host)
+        time.sleep(0.2)  # a slow lookup still in flight when the scan is abandoned
+        raise socket.gaierror("no DNS in tests")
+
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", no_dns)
+    monkeypatch.setattr(sitescan, "tls_probe", _spent)
+    monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
+    before = threading.active_count()
+    with pytest.raises(BudgetExceeded):
+        sitescan.run("victim.test", deep=True)
+    settled = len(lookups)
+    time.sleep(0.5)
+    assert len(lookups) == settled  # no step started a connection after run() returned
+    assert settled <= 8  # at most one in-flight lookup per pool worker, never the whole scan
+    assert threading.active_count() <= before + 8

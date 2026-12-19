@@ -7,6 +7,8 @@ Newest first. Each entry matches a commit on GitHub.
   counting redirects and probes too, so Aegis users can't be used to flood someone else's site.
 - A scan that hits the limit saves nothing and keeps the last report; you see "Try again later", and a weekly
   rescan is postponed and shown in your activity log. A limited ownership check never un-verifies your site.
+- A scan that stops early (limit reached, site unreachable, timeout) now stops all of its other checks too;
+  before, they kept running and connecting to the site in the background after the scan had given up.
 
 ## Site Scan: strict scanner-result contract (branch `sitescan/result-schema`)
 - The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded
