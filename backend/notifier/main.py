@@ -9,12 +9,14 @@ import ssl
 import threading
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from email.message import EmailMessage
 from email.utils import make_msgid
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from anyio import to_thread
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -110,7 +112,19 @@ class EgressGate:
 
 
 gate = EgressGate()
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+THREAD_TOKENS = 8  # chat.md #93/#94: keep threads well under the container's pids_limit (64)
+
+
+@asynccontextmanager
+async def _lifespan(app):
+    # Sync endpoints run in AnyIO's worker threads (default limit 40,
+    # https://anyio.readthedocs.io/en/stable/threads.html), and each safe_request can add a
+    # watchdog and a DNS helper thread. A small explicit cap keeps the total bounded by design.
+    to_thread.current_default_thread_limiter().total_tokens = THREAD_TOKENS
+    yield
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespan)
 
 
 def _authorized(candidate: str | None) -> bool:
@@ -149,7 +163,9 @@ def _full_link(path: str) -> str:
 @lru_cache(maxsize=1)
 def _vapid() -> Vapid | None:
     s = get_settings()
-    if s.is_production and not s.vapid_private_key.strip():
+    if not s.vapid_private_key.strip():
+        # Never generate a key here: one made on tmpfs would change on restart and stop matching
+        # the public key the API hands to browsers. Use tools/make_vapid.py (chat.md #94 C).
         return None
     return Vapid.load(s.vapid_private_key, s.vapid_subject, s.storage_dir)
 

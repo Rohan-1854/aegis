@@ -154,6 +154,13 @@ services:
     build: ../backend
     command: ["uvicorn", "notifier.main:app", "--host", "0.0.0.0", "--port", "8200",
               "--ssl-keyfile", "/run/secrets/notifier.key", "--ssl-certfile", "/run/secrets/notifier.crt"]
+    # The image's HEALTHCHECK probes the API on :8000. Probe our own /healthz over the real TLS
+    # listener, verifying the certificate against the internal CA and the "notifier" name.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://notifier:8200/healthz', timeout=3, context=ssl.create_default_context(cafile='/run/secrets/scanner-ca.pem'))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_ALERTS_WORKER: "true"
@@ -176,6 +183,7 @@ services:
     volumes:
       - ./secrets/notifier.key:/run/secrets/notifier.key:ro
       - ./secrets/notifier.crt:/run/secrets/notifier.crt:ro
+      - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only (healthcheck)
       - ./secrets/notifier_token:/run/secrets/notifier_token:ro
       - ./secrets/smtp_password:/run/secrets/smtp_password:ro
       - ./secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro

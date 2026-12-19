@@ -1,3 +1,5 @@
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -87,3 +89,40 @@ def test_worker_persists_filtered_telegram_cursor(monkeypatch):
 
     assert handled[0]["update_id"] == 11
     assert state["telegram_offset"] == "13"
+
+
+def test_notifier_caps_its_worker_threads():
+    from anyio import to_thread
+    from fastapi.testclient import TestClient
+
+    from notifier import main as notifier_main
+
+    with TestClient(notifier_main.app) as client:
+        tokens = client.portal.call(lambda: to_thread.current_default_thread_limiter().total_tokens)
+    assert tokens == notifier_main.THREAD_TOKENS == 8
+
+
+def test_notifier_never_generates_a_vapid_key(monkeypatch, tmp_path):
+    from app.core.config import get_settings
+    from notifier import main as notifier_main
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "vapid_private_key", "")
+    monkeypatch.setattr(settings, "storage_dir", str(tmp_path))
+    notifier_main._vapid.cache_clear()
+    try:
+        assert notifier_main._vapid() is None
+        assert list(tmp_path.iterdir()) == []
+    finally:
+        notifier_main._vapid.cache_clear()
+
+
+def test_make_vapid_pairs_keys_and_refuses_overwrite(tmp_path):
+    from app.modules.alerts.webpush import Vapid
+    from tools import make_vapid
+
+    public = make_vapid.main(str(tmp_path))
+    pem = (tmp_path / "vapid_private_key").read_text()
+    assert Vapid.load(pem, "mailto:x", str(tmp_path)).public_b64 == public
+    with pytest.raises(SystemExit):
+        make_vapid.main(str(tmp_path))
