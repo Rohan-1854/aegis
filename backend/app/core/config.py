@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     redis_password: SecretStr = SecretStr("")
     rate_limit_auth: PositiveInt = 10
     rate_limit_scan: PositiveInt = 30
+    # Per-website budget shared by every account and the weekly rescan (Site Scan layer A), so
+    # many accounts can't add up against one third-party site. Policy values, not measurements.
+    site_host_scans_per_hour: PositiveInt = 6
+    site_host_verifies_per_hour: PositiveInt = 20
     rate_limit_breach: PositiveInt = 300  # one lookup per password; a vault check makes many
     rate_limit_window_seconds: PositiveInt = 60
 

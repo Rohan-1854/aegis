@@ -8,6 +8,7 @@ import secrets
 from datetime import timedelta
 
 import httpx
+from redis.exceptions import RedisError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
-from app.core.security import _aware, current_user, rate_limit
+from app.core.security import _aware, current_user, limiter, rate_limit
 from app.modules.audit.service import record
 from app.modules.sitescan import schema
 from app.modules.sitescan.hosts import normalize_host
@@ -147,6 +148,21 @@ def delete_site(sid: str, request: Request, user: User = Depends(current_user), 
 
 VERIFY_METHODS = ("dns", "file")
 UNAVAILABLE = object()
+HOST_WINDOW = 3600
+
+
+def _reserve_host(kind: str, host: str) -> None:
+    """Layer A: charge this website's shared budget before any outbound work (the scanner's own
+    per-connection budget is layer B). Shared by every account and by scheduled rescans; over
+    budget is the same generic BUSY as layer B, and the limiter being down fails closed."""
+    s = get_settings()
+    limit = s.site_host_scans_per_hour if kind == "scan" else s.site_host_verifies_per_hour
+    try:
+        retry = limiter.retry_after(f"scan_host:{kind}:{host}", limit, HOST_WINDOW)
+    except RedisError:
+        raise _unavailable() from None
+    if retry:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, BUSY)
 
 
 def _proof(s: Site) -> str | None | object:
@@ -172,6 +188,7 @@ def verify_site(sid: str, request: Request, user: User = Depends(current_user), 
     s = _site(db, sid, user)
     if s.verified:
         return _site_out(db, s)
+    _reserve_host("verify", s.host)
     method = _proof(s)
     if method is UNAVAILABLE:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Site Scan is not available right now")
@@ -232,6 +249,7 @@ def _still_owned(db: Session, s: Site) -> bool:
 
 def perform_scan(db: Session, s: Site) -> SiteScan:
     """Run a scan for a site, store it, prune history, and alert on regressions."""
+    _reserve_host("scan", s.host)  # before the fresh-proof check: that is outbound work too
     deep = _still_owned(db, s)
     prev = _latest(db, s.id, deep=deep)  # compare like with like: passive vs deep coverage
     parsed = schema.parse(_scanner("/site-scan", {"host": s.host, "deep": deep}, 90), s.host, deep)

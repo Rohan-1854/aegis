@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: per-website limit across all accounts (branch `sitescan/host-budget-api`)
+- Each website can be scanned at most 6 times an hour and ownership-checked at most 20 times an hour, counted
+  across every account and the weekly rescan. The limit is checked before Aegis contacts the site at all.
+- Over the limit you see the same "Try again later" message, which doesn't reveal whether others scan that
+  site; a weekly rescan is postponed and shown in your activity log. If the limit store is down, scans stop.
+
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
   have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.
