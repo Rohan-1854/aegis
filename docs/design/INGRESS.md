@@ -30,6 +30,14 @@ This requires production routing to bypass the current Next.js `/api/*` rewrite.
 - Keep the current local Compose topology separate unless local ingress is deliberately added. README currently says it ignores forwarded headers and shares the web peer bucket (`README.md:67-70`).
 - Preserve account-keyed limiting after authentication; `rate_limit()` records the bucket policy and `_load_session()` enforces it by user (`backend/app/core/security.py:114-130, 177-180`). IP attribution is one layer, not a replacement for account limits.
 
+## Reference Compose deployment (proposed policy)
+
+Add an opt-in Compose override with nginx pinned by digest. Publish only port 443, terminate TLS there and set HSTS on every HTTPS response (initial max-age 86400). Use HTTP only on private upstream networks. Remove web port publication, isolate web from API and bind the API listener only to the ingress-facing interface. Allow only the fixed nginx peer. Preserve the /api prefix, replace X-Forwarded-For with $remote_addr and X-Forwarded-Proto with $scheme, strip Forwarded and X-Real-IP and reject unknown hosts.
+
+Start with a 1 MiB body ceiling, 10 s header timeout, 15 s body read idle timeout and 30 s upstream read idle timeout. Use a shared upstream zone and max_conns=32 per single-server upstream with upstream keepalive off. Test upload compatibility, slow requests, saturation and recovery before closing the flood threat. Capacity and digest are UNVERIFIED. See nginx [request limits](https://nginx.org/en/docs/http/ngx_http_core_module.html), [proxy settings](https://nginx.org/en/docs/http/ngx_http_proxy_module.html) and [upstream limits](https://nginx.org/en/docs/http/ngx_http_upstream_module.html).
+
+Run the override in CI with a test certificate and two distinct client addresses. In test_uvicorn_058_trusted_peer_chain, inject a known multi-hop chain directly from the allow-listed peer in an isolated fixture. Record which address Uvicorn selects and assert the reviewed result (currently UNVERIFIED). Repeat from an untrusted peer and require the socket address. Separately require a single actual sender through nginx for all forged chains below. Check HSTS on success and error.
+
 ## Validation and release gates
 
 Before public deployment, add configuration and integration coverage that demonstrates: direct API access is blocked; API requests from the sole ingress are accepted; other peers cannot influence client attribution; forged, duplicate, empty and multi-hop forwarding headers cannot choose a bucket; distinct clients get distinct IP buckets; IPv6 normalization matches the existing policy; and the web-to-API path does not accidentally bypass ingress. Verify the actual listener/network exposure and proxy-header settings in deployment configuration, not only in unit tests. Do not deploy publicly until the routing, overwrite behavior, fixed peer allowlist and these checks are reviewed.

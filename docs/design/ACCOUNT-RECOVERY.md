@@ -10,11 +10,12 @@ Today Aegis is passkey-only (`backend/app/modules/auth/routes.py:1-8`); users ha
 
 ## Proposed flow for review
 
-1. During signed-in security setup, issue a cryptographically random recovery code with at least 128 bits of entropy. Display it once with a save-and-confirm step. Do not send it by email or store it in browser storage. The authenticated user can replace it; replacement invalidates the prior code.
-2. For recovery, accept the code without disclosing whether an account exists. Apply IP, global, and recovery-attempt throttles before expensive or account-specific work; failures are generic and do not reveal a username or account state. The code digest is single-use and expires only if product policy chooses an expiry; if so, users need an authenticated reissue path.
-3. On a valid code, create a short-lived, one-purpose recovery ceremony and consume the code atomically. Do not create a normal signed-in session yet. Require a fresh WebAuthn registration with user verification to bind a replacement passkey.
-4. Only after successful registration, in one database transaction: add the new credential; invalidate the recovery ceremony and all outstanding recovery codes; revoke every prior session; and retire prior passkeys (pending Claude review of whether any narrower retention policy is safer). Then establish a normal session and show the user the replacement recovery code once.
-5. Record an audit event without the code, its digest, credential material, IP-derived secrets, or other recovery secrets. Notify the user through already verified, available channels after completion; notification failure must not roll back recovery. Since Aegis authentication currently has no account email field, an email notification cannot be assumed to exist or be verified. Do not make an unverified contact channel an identity proof.
+1. Issue one random 128-bit code in signed-in settings. Encode as 26 grouped Crockford base32 characters. Uppercase and strip spaces and hyphens, reject noncanonical encodings and hash decoded bytes with SHA-256. Display once with save and confirmation. Store only the unique digest. No scheduled expiry. Authenticated reissue invalidates the prior code and reservation. Never email or save the code in browser storage.
+2. Apply fail-closed IP and global budgets before lookup and a per-ceremony budget on challenge use (8.1 and 8.6). Return generic failures. Exclude codes, digests and credential material from URLs, logs, telemetry and audit details.
+3. Bind a server-generated ceremony ID to a fresh WebAuthn registration challenge. Reserve the matching unconsumed digest with a conditional update only when unreserved or expired. Set reserved_ceremony_id and reserved_until using database time plus ten minutes. Cancellation leaves the code reusable after expiry. Grant no session.
+4. After verifying the challenge, origin, RP and user verification, atomically consume the digest only if its reservation still matches and is live. In that transaction retire all old passkeys, add the replacement, revoke all sessions, invalidate outstanding ceremonies, rotate the recovery digest and record a minimal audit event. Roll back everything on failure. Only after commit establish a fresh session and display the replacement code once.
+5. Send a generic account-recovered notice after commit to every previously verified external channel (push, Telegram and email). Delivery failure cannot undo recovery. Email here is only an alert. No cancellation window in v1. Accepted risk is full takeover by a code thief even when no notification channel exists.
+6. The success screen must explain that the new passkey lacks a Vault key wrap. Unlock with the separate Vault recovery key and then enrol the new passkey's PRF.
 
 ```mermaid
 sequenceDiagram
@@ -22,24 +23,20 @@ sequenceDiagram
     participant A as API
     participant D as Database
     U->>A: Recovery code
-    A->>D: Throttle and consume once
+    A->>D: Throttle and reserve for ten minutes
     A-->>U: Short-lived registration challenge
     U->>A: New verified passkey
-    A->>D: Atomically replace credentials and revoke sessions
+    A->>D: Consume reservation, replace credentials and revoke sessions
     A-->>U: New session and one-time replacement code
 ```
 
 ## Storage and abuse controls to review
 
-- Store only a digest of the uniformly random code; enforce uniqueness and one-time consumption in PostgreSQL with a transaction/conditional update. A plain hash is proposed because the code has high random entropy; Claude should review digest choice and database lookup exposure.
-- Scope rows to the account under existing RLS. Recovery begins before authenticated identity is bound, so the unauthenticated digest lookup and atomic consume must use a narrowly scoped database function or equivalent reviewed mechanism; do not grant the API role broad table access as a shortcut. Add Alembic migration and PostgreSQL RLS/role tests before implementation.
-- Limit attempts by source address, global budget, and recovery credential identifier/digest without creating a username-enumeration oracle. Limits must fail closed on Redis errors and OOM, consistent with the Phase 8.6 agreement. Prevent concurrent redemption from creating multiple replacement credentials.
-- The recovery code is a bearer authenticator: anyone who obtains it may attempt to take over the account. The save/confirm UI, replacement policy, throttling, audit, session revocation, and notifications are therefore part of the security boundary. No recovery code or submitted value may appear in logs, telemetry, audit details, URLs, or error messages.
-- Decide with Claude whether recovery codes are single-code or a set, the exact entropy/encoding and retry budgets, expiration semantics, notification policy, and whether the final credential replacement/revocation must be atomic under the existing RLS role model. These choices are not settled by this draft.
+Use migrator-owned SECURITY DEFINER functions aegis_reserve_recovery(digest, ceremony) and aegis_consume_recovery(digest, ceremony, ...) for pre-auth access. Return only success and user ID. Derive identity from the matched row. Pin search_path to pg_catalog, the trusted schema and pg_temp last, qualify objects, revoke PUBLIC execution and grant EXECUTE only to aegis_api within the migration transaction. No API table grants. Test actual RLS policies including owner restrictions and verify a stale finish cannot consume a newer reservation or a reissued code. See [PostgreSQL secure function guidance](https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY).
 
 ## Validation and release gates
 
-Tests should cover random-code entropy generation and one-time display; hashed-only persistence; invalid, expired, revoked, malformed, and repeated codes; parallel redemption; generic responses; rate-limit outage and OOM; recovery ceremony expiry and replay; WebAuthn user verification; transactional rollback; all-session and old-code revocation; RLS isolation across accounts; and no secret-bearing audit/log output. Verify with PostgreSQL and SQLite where supported. Recovery must not issue a normal session before the new passkey ceremony succeeds. Document that account recovery does not recover Vault decryption.
+Tests should cover random-code entropy generation and one-time display; hashed-only persistence; invalid, revoked, malformed, and repeated codes; parallel redemption; generic responses; rate-limit outage and OOM; recovery ceremony expiry and replay; WebAuthn user verification; transactional rollback; all-session and old-code revocation; RLS isolation across accounts; and no secret-bearing audit/log output. Verify with PostgreSQL and SQLite where supported. Recovery must not issue a normal session before the new passkey ceremony succeeds. Document that account recovery does not recover Vault decryption.
 
 ## Sources
 
