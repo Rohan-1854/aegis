@@ -1,0 +1,114 @@
+"""ReDoS regression cases for the Scam Check engine and the Site Scan scanner (chat.md, Topic 2 H).
+
+Synthetic inputs only. Each case pumps one repeated fragment up to the API's input cap
+(`scamcheck_max_input`) and ends in a character that makes the match fail, which is where
+backtracking regexes blow up. Cases run in a child process (see test_redos.py) because
+Python's `re` cannot be interrupted from the thread that runs it.
+"""
+from __future__ import annotations
+
+import time
+
+from app.core.config import get_settings
+
+CAP = get_settings().scamcheck_max_input
+
+# Fragments chosen from what the patterns' quantifiers accept (labels, dots, hyphens, tags,
+# whitespace, scheme prefixes, keywords) without the terminator they wait for.
+PUMPS = {
+    "lt": "<", "lt_a": "<a ", "word": "a", "dot_label": "a.", "hyphen_label": "a-", "dots": ".",
+    "spaces": " ", "tabs_nl": "\t\n", "digits": "1", "unicode_label": "\u00e9", "unicode_dot": "\u00e9.",
+    "www": "www.", "scheme": "http://", "hxxp": "hxxp://", "brackets": "[.]", "upi": "upi://pay?",
+    "account": "account ", "href": "href=", "at": "a@", "pay": "pay ", "parcel": "parcel ",
+}
+END = "\x00!"
+EMAIL_HEAD = ("From: Bank <alerts@example.com>\nTo: you@example.org\nSubject: notice\n"
+              "Message-ID: <x@example.com>\nContent-Type: text/html; charset=utf-8\n\n")
+
+
+def pumped(fragment: str, room: int) -> str:
+    unit = len(fragment.encode())
+    return fragment * max(1, (room - len(END.encode())) // unit) + END
+
+
+def cases() -> dict[str, tuple[str, str]]:
+    """name -> (source, text). Every text fits under the API cap."""
+    out: dict[str, tuple[str, str]] = {}
+    for name, frag in PUMPS.items():
+        out[f"paste:{name}"] = ("paste", pumped(frag, CAP))
+        out[f"email_html:{name}"] = ("paste", EMAIL_HEAD + pumped(frag, CAP - len(EMAIL_HEAD.encode())))
+    return out
+
+
+# ------------------------------------------------------------------ scanner (untrusted website and DNS data)
+# Caps come from the code that reads the data: DoH replies are read up to 64,000 bytes
+# (scanner/sitescan.py doh()), a header line up to 65,536 bytes (http.client), and exposure
+# probe bodies up to 32,768 bytes (exposure_checks()).
+DOH_BODY_CAP, HEADER_CAP, PROBE_CAP = 64_000, 65_536, 32_768
+SCANNER_PUMPS = {
+    "quote_bs": '"\\', "quote": '"', "bs": "\\", "space": " ", "word": "a", "digits": "1",
+    "script_src": "script-src ", "max_age": "max-age=", "max_age_sp": "max-age ", "p_eq": "p=", "p_sp": "p ",
+    "all": "+all", "upper_nl": "ABC\n", "upper": "A", "ref": "ref: ", "semicolon": ";",
+}
+SCANNER_TARGETS = ("doh_txt", "headers", "email", "caa", "probes")
+
+
+def scanner_text(target: str, frag: str) -> str:
+    if target == "doh_txt":  # JSON escaping can double every character
+        return pumped(frag, DOH_BODY_CAP // 2 - 100)
+    if target == "headers":
+        return pumped(frag, HEADER_CAP - 100)
+    if target in ("email", "caa"):  # one TXT/CAA value from a DoH reply
+        return pumped(frag, DOH_BODY_CAP // 2 - 100)
+    return pumped(frag, PROBE_CAP)
+
+
+def scanner_cases() -> dict[str, tuple[str, str]]:
+    return {f"scanner_{t}:{n}": (f"scanner:{t}", scanner_text(t, f))
+            for t in SCANNER_TARGETS for n, f in SCANNER_PUMPS.items()}
+
+
+def run_scanner(target: str, text: str) -> None:
+    import json
+
+    from scanner import sitescan
+    from scanner.netguard import FetchResult
+
+    if target == "doh_txt":
+        body = json.dumps({"Answer": [{"type": 16, "data": text}]}).encode()
+        assert len(body) <= DOH_BODY_CAP
+        sitescan.doh("example.org", "TXT", fetch=lambda url, **k: FetchResult(status=200, body=body))
+    elif target == "headers":
+        names = ("content-security-policy", "strict-transport-security", "server", "x-powered-by", "set-cookie",
+                 "referrer-policy", "x-frame-options", "x-content-type-options")
+        sitescan.header_checks(FetchResult(status=200, headers=[(n, text) for n in names]))
+    elif target == "email":
+        def dns(name, rtype):
+            if rtype == "MX":
+                return ["10 mx.example.org."]
+            if name.startswith("_dmarc."):
+                return ["v=DMARC1; " + text]
+            return ["v=spf1 " + text, text]
+        sitescan.email_checks("example.org", dns)
+    elif target == "caa":
+        sitescan.dns_checks("example.org", lambda name, rtype: [text])
+    else:
+        raw = text.encode()
+        for _, _, looks_real in sitescan.PROBES:
+            looks_real(raw)
+
+
+def run(names: list[str], q) -> None:  # executed in the child process
+    from app.modules.scamcheck.engine import collect
+
+    all_cases = {**cases(), **scanner_cases()}
+    for name in names:
+        source, text = all_cases[name]
+        q.put(("start", name, 0.0))
+        t = time.perf_counter()
+        if source.startswith("scanner:"):
+            run_scanner(source.split(":", 1)[1], text)
+        else:
+            collect(text, source)
+        q.put(("done", name, time.perf_counter() - t))
+    q.put(("end", "", 0.0))
