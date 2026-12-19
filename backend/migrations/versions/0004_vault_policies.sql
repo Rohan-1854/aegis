@@ -192,10 +192,28 @@ CREATE POLICY vault_remove ON @schema@.vaults FOR DELETE TO aegis_api
 CREATE POLICY membership_read ON @schema@.vault_members FOR SELECT TO aegis_api
     USING (user_id = @schema@.aegis_identity() OR @schema@.aegis_owns(vault_id, NULL));
 CREATE POLICY membership_create ON @schema@.vault_members FOR INSERT TO aegis_api
-    WITH CHECK ((@schema@.aegis_owns(vault_id, NULL) AND role = 'owner' AND user_id = @schema@.aegis_identity())
-        OR (@schema@.aegis_owns(vault_id, 'family') AND role = 'member' AND EXISTS (
-            SELECT 1 FROM @schema@.vault_invites i WHERE i.vault_id = vault_members.vault_id
-              AND i.accepted_user_id = vault_members.user_id AND i.status = 'accepted')));
+    WITH CHECK (@schema@.aegis_owns(vault_id, NULL) AND role = 'owner' AND user_id = @schema@.aegis_identity());
+
+GRANT SELECT(key_epoch) ON @schema@.vaults TO aegis_gate;
+GRANT DELETE ON @schema@.vault_invites TO aegis_gate;
+GRANT INSERT(vault_id,user_id,role,wrapped_vk,enc_pin,added_at) ON @schema@.vault_members TO aegis_gate;
+GRANT USAGE ON SEQUENCE @schema@.vault_members_id_seq TO aegis_gate;
+CREATE FUNCTION @schema@.aegis_confirm_member(vid text, iid text, recipient text, epoch_no integer,
+    envelope json, pin json) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    PERFORM 1 FROM @schema@.vaults WHERE id = vid AND kind = 'family'
+      AND owner_id = @schema@.aegis_identity() AND key_epoch = epoch_no FOR UPDATE;
+    IF NOT FOUND THEN RETURN false; END IF;
+    DELETE FROM @schema@.vault_invites WHERE id = iid AND vault_id = vid
+      AND created_by = @schema@.aegis_identity() AND status = 'accepted'
+      AND accepted_user_id = recipient AND recipient <> @schema@.aegis_identity();
+    IF NOT FOUND THEN RETURN false; END IF;
+    INSERT INTO @schema@.vault_members(vault_id,user_id,role,wrapped_vk,enc_pin,added_at)
+      VALUES (vid,recipient,'member',envelope,pin,statement_timestamp());
+    RETURN true;
+EXCEPTION WHEN unique_violation THEN RETURN false;
+END $$;
 CREATE POLICY membership_edit ON @schema@.vault_members FOR UPDATE TO aegis_api
     USING (@schema@.aegis_owns(vault_id, 'family'));
 CREATE POLICY membership_remove ON @schema@.vault_members FOR DELETE TO aegis_api
@@ -279,4 +297,7 @@ ALTER FUNCTION @schema@.aegis_confirm_contact(text,json) OWNER TO aegis_gate;
 REVOKE ALL ON FUNCTION @schema@.aegis_deny_contact(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION @schema@.aegis_deny_contact(text) TO aegis_api;
 ALTER FUNCTION @schema@.aegis_deny_contact(text) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_confirm_member(text,text,text,integer,json,json) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_confirm_member(text,text,text,integer,json,json) TO aegis_api;
+ALTER FUNCTION @schema@.aegis_confirm_member(text,text,text,integer,json,json) OWNER TO aegis_gate;
 REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;

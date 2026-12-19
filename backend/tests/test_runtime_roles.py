@@ -223,6 +223,54 @@ def test_family_write_boundaries_and_cascades(runtime, shared_data):
         assert db.scalars(sa.select(VaultItem.id)).all() == [secret]
 
 
+def test_single_family_confirmation(runtime, shared_data):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from app.modules.vault.models import VaultInvite
+
+    owner, _, _, family, *_ = shared_data
+    recipient, _ = make_user("recipient")
+    iid = new_id()
+    with SessionLocal() as seed:
+        seed.add(VaultInvite(id=iid, vault_id=family, created_by=owner, enc_secret={},
+                             status="accepted", accepted_user_id=recipient,
+                             expires_at=utcnow() + timedelta(days=1)))
+        seed.commit()
+    with Session(runtime) as db:
+        bind_identity(db, owner)
+        db.add(VaultMember(vault_id=family, user_id=recipient, role="member", wrapped_vk={}))
+        with pytest.raises(sa.exc.ProgrammingError) as denied:
+            db.flush()
+        assert denied.value.orig.sqlstate == "42501"
+        db.rollback()
+
+    barrier = Barrier(2, timeout=10)
+    independent = sa.create_engine(runtime.url, poolclass=sa.pool.NullPool)
+
+    def confirm(sync):
+        with Session(independent) as db:
+            bind_identity(db, owner)
+            db.connection()
+            if sync:
+                barrier.wait()
+            ok = db.scalar(sa.select(sa.func.aegis_confirm_member(
+                family, iid, recipient, 1, sa.literal({}, type_=sa.JSON), sa.literal({}, type_=sa.JSON))))
+            db.commit()
+            return ok
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(confirm, (True, True))) == [False, True]
+        with Session(runtime) as db:
+            bind_identity(db, recipient)
+            assert db.scalar(sa.select(sa.func.aegis_leave(family)))
+            db.commit()
+        assert confirm(False) is False
+    finally:
+        independent.dispose()
+
+
 @pytest.mark.parametrize("action", ["deny", "revoke"])
 def test_contact_read_only_after_wait_and_revocation(runtime, shared_data, action):
     owner, member, personal, _, secret, _, grant = shared_data
