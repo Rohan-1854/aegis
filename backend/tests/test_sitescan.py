@@ -448,10 +448,15 @@ def test_result_must_match_requested_mode(client, monkeypatch):
 def test_failure_counter_is_atomic(client, monkeypatch):
     """Two callers holding stale copies of the site must both be counted."""
     from app.core.db import SessionLocal
+    from app.core.tenant import bind_identity
     from app.modules.sitescan.models import Site
 
     sid, _ = _verified_site(client, monkeypatch, {"method": None})
+    with SessionLocal() as seed:
+        owner = seed.get(Site, sid).user_id
     with SessionLocal() as a, SessionLocal() as b:
+        bind_identity(a, owner)
+        bind_identity(b, owner)
         sa, sb = a.get(Site, sid), b.get(Site, sid)  # both read verify_failures == 0
         site_routes._still_owned(a, sa)
         site_routes._still_owned(b, sb)
