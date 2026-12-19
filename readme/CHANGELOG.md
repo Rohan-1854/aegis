@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Front entry point: load test and stricter checks (branch `test/ingress-saturation`)
+- CI now sends a burst of 512 requests through the front entry point and checks that every one is
+  answered quickly (normally, or with a fast "busy") and that everything works again right after.
+- The address checks now require the exact normal answer, not just "not rate-limited", and the
+  temporary test login is deleted when the run ends.
+
 ## Reference front entry point (branch `infra/ingress`)
 - An optional setup puts nginx in front of Aegis: it handles HTTPS, sends API requests straight to
   the API and everything else to the website, and is the only part reachable from outside.

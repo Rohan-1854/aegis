@@ -20,14 +20,19 @@ umask 077
   echo "INGRESS_PORT=8443"
 } > ingress-ci.env
 
-cleanup() { $DC logs --no-color --tail 40 provision migrate api web ingress || true; $DC down -v --remove-orphans >/dev/null 2>&1 || true; }
+TOKDIR=""
+cleanup() {
+  [ -n "$TOKDIR" ] && rm -rf "$TOKDIR"
+  $DC logs --no-color --tail 40 provision migrate api web ingress || true
+  $DC down -v --remove-orphans >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 $DC up -d --build ingress
 # Ready when both the API and web answer through nginx (TLS verified against the test certificate).
 for i in $(seq 1 60); do
-  if curl -fsS --cacert secrets/ingress.crt --resolve localhost:8443:127.0.0.1 https://localhost:8443/api/health >/dev/null 2>&1 \
-     && curl -fsS --cacert secrets/ingress.crt --resolve localhost:8443:127.0.0.1 https://localhost:8443/ >/dev/null 2>&1; then
+  if curl -fsS --max-time 5 --cacert secrets/ingress.crt --resolve localhost:8443:127.0.0.1 https://localhost:8443/api/health >/dev/null 2>&1 \
+     && curl -fsS --max-time 5 --cacert secrets/ingress.crt --resolve localhost:8443:127.0.0.1 https://localhost:8443/ >/dev/null 2>&1; then
     echo "stack ready after $((i * 5)) s"; break
   fi
   [ "$i" = 60 ] && { echo "stack not ready after 300 s"; exit 1; }
@@ -56,6 +61,7 @@ run_client() {  # $1 = address on the public network, then check.py arguments
 }
 run_client 10.91.0.50 client-a /tok/token
 run_client 10.91.0.51 client-b
+run_client 10.91.0.52 client-c
 
 # Web can no longer reach the API (neither the old service name nor the API's address).
 $DC exec -T web node -e '
