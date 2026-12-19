@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Alerts: isolated delivery and queued verification
+- Email verification now queues a 10-digit code for the worker to issue and send through the isolated notifier.
+- SMTP, Telegram and Web Push credentials are held by the notifier; Telegram polling now advances past filtered messages.
+
 ## CI: record ReDoS timings (branch `ci/redos-timings`)
 - The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be
   checked against real CI timings instead of only the dev machine.

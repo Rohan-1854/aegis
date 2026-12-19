@@ -83,7 +83,8 @@ backend/app/modules/audit/   hash-chained, append-only audit log
 backend/app/modules/scamcheck/  scam detection engine and API
 backend/app/modules/vault/   zero-knowledge vault API: items, files, families, emergency access, health, score
 backend/app/modules/sitescan/  Site Scan API (sites, ownership verification, scan history)
-backend/app/modules/alerts/  alert rules, outbox, email/Telegram/Web Push senders, background worker
+backend/app/modules/alerts/  alert rules, outbox, email/Telegram/Web Push worker client
+backend/notifier/             isolated provider egress for SMTP, Telegram and Web Push
 backend/scanner/             isolated worker for all outbound requests (SSRF-hardened HTTP, RDAP, short links, HIBP, Site Scan)
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
@@ -100,10 +101,10 @@ readme/                      module guides and changelog
 - **CSRF.** Origin allow-list on every state-changing request.
 - **Tamper-evident audit log.** Each row hashes the previous one.
 - **Scam Check privacy.** Messages are analysed in memory and never stored. QR images are decoded in the browser and never uploaded.
-- **Isolated scanner.** Only the scanner worker talks to the internet. It has no DB access, and each request is checked for safe IPs and ports and pinned to the checked IP, with every redirect re-checked. It never visits the scam site itself: short links are followed only while they stay on shortener services.
+- **Isolated egress.** The scanner and notifier are separate processes with distinct network access. The scanner has no DB access; each request is checked for safe IPs and ports and pinned to the checked IP, with every redirect re-checked. It never visits the scam site itself: short links are followed only while they stay on shortener services. The notifier has no DB or Redis credentials and sends only fixed alert templates to its configured providers.
 - **Authenticated scanner channel.** The API and worker reach the scanner only over TLS that trusts our own internal
   certificate authority, checks the scanner's name and follows no redirects; outside development a plain-HTTP or
   unpinned setup refuses to connect. `cd backend && python -m tools.make_scanner_tls ../infra/secrets` makes the
-  certificates (the CA's private key is discarded after signing).
+  scanner and notifier certificates (the CA's private key is discarded after signing).
 
 See [docs/threat-model/THREAT_MODEL.md](docs/threat-model/THREAT_MODEL.md).
