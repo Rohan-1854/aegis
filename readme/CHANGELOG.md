@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scanner: time limit for slow websites (branch `scanner/request-deadline`, proposed)
+- A website that sends its reply one byte at a time could keep a scanner connection open for days, because the
+  timeout only applied to each wait. Every request now has a 15-second total limit, and a scan that is stopped
+  early also closes any connection it still has open.
+
 ## Dependabot: Node major versions chosen by hand (PR #30, merged)
 - Dependabot no longer proposes new major versions of the `node` image or of `@types/node`; smaller updates
   still come through. Whether security fixes needing a new major are also held back is unverified, so

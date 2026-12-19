@@ -163,6 +163,56 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 
+DEADLINE = 15.0  # whole safe_request call, every hop included (policy value; see _Watchdog)
+
+
+class _Watchdog:
+    """Ends a call that runs past its deadline or whose scan was abandoned. The per-operation
+    `timeout` bounds each wait, not the total: a server sending one byte just inside it keeps a
+    connection open for bytes x timeout (measured on loopback: 20 bytes at 0.5 s gaps under a 1 s
+    timeout took 9.5 s; headers dripped the same way, 10 s). So a thread shuts the socket down
+    once the deadline passes or the scan is abandoned. A read already blocked returns by its own
+    `timeout` at the latest (on Windows it was observed to return at the next received byte), and
+    every later read fails at once, so a call ends within deadline + timeout + TICK."""
+
+    TICK = 0.1
+
+    def __init__(self, deadline: float, cancelled):
+        self.end = time.monotonic() + deadline
+        self.cancelled = cancelled
+        self.reason: str | None = None
+        self.conn = None
+        self._done = threading.Event()
+        self._lock = threading.Lock()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def remaining(self) -> float:
+        return self.end - time.monotonic()
+
+    def watch(self, conn) -> None:
+        with self._lock:
+            self.conn = conn
+
+    def _run(self) -> None:
+        while not self._done.wait(self.TICK):
+            reason = "deadline" if self.remaining() <= 0 else "cancelled" if self.cancelled() else None
+            if reason:
+                with self._lock:
+                    self.reason = reason
+                    sock = getattr(self.conn, "sock", None)
+                    if sock is not None:
+                        try:  # the plain socket's shutdown: no TLS state touched from this thread
+                            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+                        except OSError:
+                            pass
+                return
+
+    def stop(self) -> None:
+        self._done.set()
+        self._thread.join()
+
+
 @dataclass
 class Hop:
     url: str
@@ -223,19 +273,35 @@ def safe_request(
     truncate: bool = False,
     resolver: bool = False,
     cancelled=lambda: False,
+    deadline: float = DEADLINE,
 ) -> FetchResult:
     """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect.
     `cancelled()` is checked before every hop's lookup and connection (cooperative: an open
-    connection is not interrupted, but no new one starts once it returns True)."""
+    connection is not interrupted, but no new one starts once it returns True).
+    `deadline` bounds the whole call (to deadline + timeout); past it, or once `cancelled()` is
+    True, an open connection is shut down (see _Watchdog)."""
+    dog = _Watchdog(deadline, cancelled)
+    try:
+        return _request(url, method, max_redirects, follow_if, max_body, timeout, headers, body,
+                        truncate, resolver, cancelled, dog)
+    finally:
+        dog.stop()
+
+
+def _request(url, method, max_redirects, follow_if, max_body, timeout, headers, body, truncate,
+             resolver, cancelled, dog: _Watchdog) -> FetchResult:
     result = FetchResult()
     current = url
     for hop in range(max_redirects + 1):
         if cancelled():
             raise BlockedRequest("cancelled")
+        if dog.remaining() <= 0:
+            raise BlockedRequest("deadline")
         scheme, host, port, path = validate_url(current)
         ip = resolve_public(host, port, resolver=resolver and hop == 0)  # redirects are ordinary targets
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
-        conn = cls(host, ip, port, timeout)
+        conn = cls(host, ip, port, max(0.01, min(timeout, dog.remaining())))
+        dog.watch(conn)
         try:
             hdrs = {"User-Agent": USER_AGENT, "Accept": "*/*", "Connection": "close", **(headers or {})}
             conn.request(method, path, body=body, headers=hdrs)
@@ -244,10 +310,14 @@ def safe_request(
             location = resp.getheader("Location")
             resp_headers = resp.getheaders()
             content = resp.read(max_body + 1) if method != "HEAD" and not (300 <= status < 400) else b""
-        except (OSError, http.client.HTTPException, ssl.SSLError) as e:
+        except (OSError, http.client.HTTPException, ssl.SSLError, ValueError) as e:
+            if dog.reason:
+                raise BlockedRequest(dog.reason) from e
             raise BlockedRequest(f"request failed: {type(e).__name__}") from e
         finally:
             conn.close()
+        if dog.reason:  # a shut-down read can end as a clean EOF; never treat that as the body
+            raise BlockedRequest(dog.reason)
 
         next_url = urljoin(current, location) if location and 300 <= status < 400 else None
         result.hops.append(Hop(current, status, next_url))
