@@ -180,6 +180,21 @@ def test_partial_scan_does_not_reset_complete_alert_baseline(client, monkeypatch
         assert len(alerts) == 1
 
 
+def test_pruned_complete_baseline_is_snapshotted_before_report_retention(client, monkeypatch):
+    uid, token = make_user("pruned-baseline")
+    as_user(client, token)
+    rid = add_verified(client, monkeypatch)
+    assert scan_with(client, monkeypatch, rid).status_code == 200
+    for _ in range(4):
+        assert scan_with(client, monkeypatch, rid, result=PARTIAL).status_code == 200
+    # This sixth insert prunes the initial complete report, which is still the alert baseline.
+    assert scan_with(client, monkeypatch, rid).status_code == 200
+    with SessionLocal() as db:
+        alerts = db.query(Notification).filter(Notification.user_id == uid,
+                                               Notification.kind == "codeguard.new_finding").all()
+        assert len(alerts) == 1
+
+
 def test_report_retention_is_five(client, monkeypatch):
     _, token = make_user("retention")
     as_user(client, token)

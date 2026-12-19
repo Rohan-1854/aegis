@@ -214,14 +214,17 @@ def _expired(row: CodeGuardRepo) -> bool:
     return row.verification_expires_at is None or _aware(row.verification_expires_at) <= utcnow()
 
 
-def _alert_new_findings(db: Session, row: CodeGuardRepo, previous: dict | None, current: dict) -> None:
+def _failed_check_ids(result: dict | None) -> set[str]:
+    return {c.get("id") for c in (result.get("checks", []) if result else [])
+            if isinstance(c, dict) and c.get("status") == "fail" and isinstance(c.get("id"), str)}
+
+
+def _alert_new_findings(db: Session, row: CodeGuardRepo, previous_fail_ids: set[str], current: dict) -> None:
     if not current.get("complete"):
         return
-    old = {c.get("id") for c in (previous.get("checks", []) if previous else [])
-           if isinstance(c, dict) and c.get("status") == "fail"}
     fresh = [c for c in current.get("checks", [])
              if isinstance(c, dict) and c.get("status") == "fail" and c.get("severity") == "high"
-             and c.get("id") not in old]
+             and c.get("id") not in previous_fail_ids]
     if not fresh:
         return
     from app.modules.alerts.service import notify
@@ -370,8 +373,9 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
     snap = _snapshot(row)
     full_name, digest, repo_id, owner_id = row.full_name, row.challenge_digest, row.repo_id, row.owner_id
     previous_row = _latest_complete(db, row.id)
-    # Snapshot JSON before rollback so deleting old rows cannot expire the alert baseline.
-    previous = dict(previous_row.result) if previous_row else None
+    # Keep only stable IDs; no ORM object or report payload survives rollback/retention cleanup.
+    previous_fail_ids = _failed_check_ids(previous_row.result if previous_row else None)
+    del previous_row
     db.rollback()
     try:
         result = scanner_client.scan(full_name, repo_id, owner_id, digest,
@@ -414,7 +418,7 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
         # Never leave an older report looking current after a live proof with no stored result.
         db.execute(delete(CodeGuardReport).where(CodeGuardReport.integration_id == current.id))
     db.commit()
-    _alert_new_findings(db, current, previous, result)
+    _alert_new_findings(db, current, previous_fail_ids, result)
     record(db, "codeguard.scanned", "success", request, user_id=user.id,
            details={"repo": current.full_name, "complete": result["complete"]})
     return {**result, "id": report.id if report else None, "stored": stored}
