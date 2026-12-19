@@ -88,6 +88,7 @@ export default function CodeGuardPage() {
   }
 
   async function reissue(repo: CodeRepo) {
+    if (!window.confirm("Replace the current proof code? Any earlier code committed to the repository will stop working.")) return;
     setBusy("Creating a new verification proof…"); setError(null);
     try {
       const updated = await codeApi.reissue(repo.id);
@@ -112,7 +113,13 @@ export default function CodeGuardPage() {
       const result = await codeApi.scan(repo.id, osvOptIn);
       setReport(result);
       const list = await codeApi.list(); setRepos(list);
-    } catch (e) { setError(e instanceof Error ? e.message : "The check failed."); }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The check failed.");
+      if (e instanceof ApiError && (e.status === 403 || e.status === 503)) {
+        setReport(null);
+        codeApi.list().then(setRepos).catch(() => {});
+      }
+    }
     finally { setBusy(null); }
   }
 
@@ -153,6 +160,7 @@ export default function CodeGuardPage() {
           <h2 className="text-xl font-semibold"><a href={current.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{current.repo} ↗</a></h2>
           <div className="flex flex-wrap gap-2">
             {current.state === "pending" && <button disabled={!!busy} onClick={() => verify(current)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Verify proof</button>}
+            {current.state === "pending" && proof?.repoId !== current.id && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg border border-indigo-200 px-3 py-2 text-sm text-indigo-700 disabled:opacity-50">Replace lost proof code</button>}
             {(current.state === "lost" || current.state === "expired") && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Create new proof</button>}
             {(current.state === "verified" || current.state === "unavailable") && <button disabled={!!busy} onClick={() => scan(current)} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{current.last ? "Check again" : "Check now"}</button>}
             <button disabled={!!busy} onClick={() => remove(current)} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">Remove</button>
