@@ -57,8 +57,8 @@ def sent(monkeypatch):
             notifier._deliver(notifier.Delivery.model_validate(payload))
         elif payload["channel"] == "telegram":
             template = payload["template"]
-            if template == "telegram_linked":
-                text = "Linked. You'll get Aegis security alerts here. You can change or remove this in Aegis under Alerts."
+            if template == "telegram_confirm":
+                text = payload["code"]
             elif template == "telegram_expired":
                 text = "This link has expired or was already used. Create a new one in Aegis under Alerts."
             else:
@@ -396,7 +396,8 @@ def test_email_issue_dispatcher_retries_startup_recovery(monkeypatch):
     assert attempts == [True, True]
 
 
-def test_telegram_link(client, sent, monkeypatch):
+def test_telegram_link(client, sent, monkeypatch, quota_key):
+    monkeypatch.setattr(get_settings(), "telegram_binding_key_file", str(quota_key))
     uid, tok = make_user("alice")
     as_user(client, tok)
     assert client.post("/api/alerts/channels/telegram", headers=ORIGIN).status_code == 503  # bot not configured
@@ -410,6 +411,20 @@ def test_telegram_link(client, sent, monkeypatch):
         assert client.get("/api/alerts/channels").json() == []  # group chats are ignored
         worker.handle_telegram_update(db, {"message": {"chat": {"id": 42, "type": "private", "first_name": "A"}, "text": f"/start {token}"}})
         worker.handle_telegram_update(db, {"message": {"chat": {"id": 99, "type": "private"}, "text": f"/start {token}"}})  # reused
+    assert client.get("/api/alerts/channels").json() == []
+    code = sent[0][2]
+    assert re.fullmatch("[0-9]{8}", code)
+    url = "/api/alerts/channels/telegram/confirm"
+    _, other = make_user("other")
+    as_user(client, other)
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 400
+    as_user(client, tok)
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 200
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 400
+    with SessionLocal() as db:
+        event = db.scalars(select(AuditEvent).where(AuditEvent.user_id == uid,
+                                                   AuditEvent.action == "alerts.telegram_added")).one()
+        assert event.details is None and event.ip is None and event.user_agent is None
     [ch] = client.get("/api/alerts/channels").json()
     assert ch["type"] == "telegram" and ch["verified"] and ch["address"] is None
     assert "expired" in sent[-1][2]  # the second chat was refused
@@ -418,6 +433,47 @@ def test_telegram_link(client, sent, monkeypatch):
     assert sent[-1][:2] == ("telegram", 42)
     assert "This is a test from Aegis." in sent[-1][2]
     assert "If you can read this" not in sent[-1][2]  # in-app copy only
+
+
+def test_telegram_attempts_expiry_and_prior_notice(client, sent, monkeypatch, quota_key):
+    from datetime import timedelta
+    from app.core.db import utcnow
+    from app.modules.alerts.models import TelegramBinding
+
+    uid, token = make_user("binding")
+    as_user(client, token)
+    monkeypatch.setattr(senders, "telegram_configured", lambda: True)
+    monkeypatch.setattr(get_settings(), "telegram_binding_key_file", str(quota_key))
+    url = "/api/alerts/channels/telegram"
+
+    def challenge():
+        link = client.post(url, headers=ORIGIN).json()["link"]
+        with SessionLocal() as db:
+            worker.handle_telegram_update(db, {"chat_id": 77, "text": "/start " + link.split("?start=")[1]})
+        return sent[-1][2]
+
+    def submit(value):
+        return client.post(url + "/confirm", json={"code": value}, headers=ORIGIN).status_code
+
+    code = challenge()
+    wrong = "00000000" if code != "00000000" else "11111111"
+    for _ in range(5):
+        assert submit(wrong) == 400
+    assert submit(code) == 400
+    code = challenge()
+    with SessionLocal() as db:
+        db.get(TelegramBinding, uid).expires_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+    assert submit(code) == 400
+    with SessionLocal() as db:
+        db.add(AlertChannel(user_id=uid, type="telegram", target={"chat_id": 88},
+                            label="Telegram", verified=True))
+        db.commit()
+    assert submit(challenge()) == 200
+    sent.clear()
+    drain()
+    notices = [item for item in sent if "A Telegram alert channel was added" in item[2]]
+    assert len(notices) == 1 and notices[0][1] == 88 and "77" not in notices[0][2]
 
 
 # ------------------------------------------------------------------ privacy + access

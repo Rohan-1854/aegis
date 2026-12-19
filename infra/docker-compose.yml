@@ -90,6 +90,7 @@ services:
       AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_api_login
       AEGIS_EMAIL_ISSUES_PER_HOUR: ${EMAIL_ISSUES_PER_HOUR:-100}
       AEGIS_EMAIL_QUOTA_KEY_FILE: /run/secrets/email_quota_key
+      AEGIS_TELEGRAM_BINDING_KEY_FILE: /run/secrets/telegram_binding_key
       AEGIS_ALERTS_WORKER: "false"
       AEGIS_ALERTS_EMAIL_ENABLED: ${ALERTS_EMAIL_ENABLED:-false}
       AEGIS_ALERTS_TELEGRAM_ENABLED: ${ALERTS_TELEGRAM_ENABLED:-false}
@@ -106,6 +107,7 @@ services:
       AEGIS_VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     volumes:
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
+      - ./secrets/telegram_binding_key:/run/secrets/telegram_binding_key:ro
       - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
       - type: bind
         source: ./secrets/email_quota_key
@@ -132,6 +134,7 @@ services:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis_worker_login@db:5432/aegis
       AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_worker_login
+      AEGIS_TELEGRAM_BINDING_KEY_FILE: /run/secrets/telegram_binding_key
       AEGIS_ALERTS_WORKER: "true"
       AEGIS_REDIS_HOST: redis
       AEGIS_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}
@@ -153,6 +156,7 @@ services:
     networks: [data, scan, notify]
     volumes:
       - ./secrets/aegis_worker_login:/run/secrets/aegis_worker_login:ro
+      - ./secrets/telegram_binding_key:/run/secrets/telegram_binding_key:ro
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
       - ./secrets/notifier_token:/run/secrets/notifier_token:ro
     read_only: true

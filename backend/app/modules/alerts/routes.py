@@ -13,10 +13,11 @@ from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.alerts import senders
-from app.modules.alerts.models import AlertChannel, AlertCode, AlertCodeRequest, Notification
+from app.modules.alerts.models import (AlertChannel, AlertCode, AlertCodeRequest, AlertDelivery,
+                                       Notification, TelegramBinding)
 from app.modules.alerts.service import LEVEL, notify, valid_email
 from app.modules.alerts.webpush import valid_endpoint
-from app.modules.alerts.worker import code_hash
+from app.modules.alerts.worker import code_hash, telegram_digest
 from app.modules.audit.service import record
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
@@ -40,6 +41,10 @@ class NewEmail(Strict):
 
 class VerifyCode(Strict):
     code: str = Field(pattern=r"^\d{10}$")
+
+
+class TelegramConfirm(Strict):
+    code: str = Field(pattern=r"^[0-9]{8}$", strict=True)
 
 
 class PushKeys(Strict):
@@ -267,10 +272,64 @@ def telegram_link(user: User = Depends(current_user), db: Session = Depends(get_
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Telegram alerts aren't set up on this server yet.")
     _room(db, user)
     token = secrets.token_urlsafe(24)  # Telegram allows [A-Za-z0-9_-], up to 64 chars
-    db.add(AlertCode(user_id=user.id, purpose="telegram", code_hash=code_hash(token), expires_at=utcnow() + CODE_TTL))
+    telegram_digest(token)  # refuse to issue links if the confirmation key is unavailable
+    if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_begin_telegram(code_hash(token))))
+    else:
+        db.merge(TelegramBinding(user_id=user.id, token_hash=code_hash(token), chat_id=None,
+                                 code_hash=None, attempts=0, expires_at=utcnow() + CODE_TTL))
     db.commit()
     return {"link": f"https://t.me/{senders.get_settings().telegram_bot_username}?start={token}",
             "expires_at": (utcnow() + CODE_TTL).isoformat()}
+
+
+def _confirm_local(db: Session, uid: str, digest: str) -> bool:
+    pending = db.get(TelegramBinding, uid)
+    if not pending or not pending.code_hash or _aware(pending.expires_at) <= utcnow():
+        return False
+    if not hmac.compare_digest(pending.code_hash, digest):
+        pending.attempts += 1
+        if pending.attempts >= 5:
+            db.delete(pending)
+        return False
+    channels = db.scalars(select(AlertChannel).where(AlertChannel.user_id == uid)).all()
+    existing = next((c for c in channels if c.type == "telegram"
+                     and c.target.get("chat_id") == pending.chat_id), None)
+    if existing is None and len(channels) >= MAX_CHANNELS:
+        return False
+    notice = Notification(user_id=uid, kind="alerts.telegram_added", severity="high",
+                          title="A Telegram alert channel was added to your account",
+                          body="Review your alert channels in Aegis.", link="/alerts")
+    db.add(notice)
+    db.flush()
+    for ch in channels:
+        if ch.verified:
+            db.add(AlertDelivery(notification_id=notice.id, channel_id=ch.id))
+    if existing:
+        existing.verified, existing.fail_count, existing.last_error = True, 0, None
+    else:
+        db.add(AlertChannel(user_id=uid, type="telegram", label="Telegram",
+                            target={"chat_id": pending.chat_id}, verified=True))
+    db.delete(pending)
+    return True
+
+
+@router.post("/channels/telegram/confirm",
+             dependencies=[Depends(rate_limit("alerts_verify", "rate_limit_auth"))])
+def telegram_confirm(body: TelegramConfirm, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    digest = telegram_digest(body.code)
+
+    def activate():
+        if db.get_bind().dialect.name == "postgresql":
+            ok = db.scalar(select(func.aegis_confirm_telegram(digest)))
+        else:
+            ok = _confirm_local(db, user.id, digest)
+        if not ok:
+            db.commit()  # preserve the failed attempt
+            raise HTTPException(400, "Invalid or expired Telegram confirmation code.")
+
+    record(db, "alerts.telegram_added", "success", user_id=user.id, transition=activate)
+    return {"ok": True}
 
 
 @router.post("/channels/push", status_code=201)

@@ -68,7 +68,8 @@ ROUTES = list(_limited_routes())
 
 def test_route_inventory_is_complete():
     # Revisit the outage policy whenever a protected route is added or removed.
-    assert len(ROUTES) == 27
+    assert len(ROUTES) == 28
+    assert ("POST", "/api/alerts/channels/telegram/confirm") in [tuple(r.values) for r in ROUTES]
 
 
 @pytest.mark.parametrize("method,path", ROUTES)

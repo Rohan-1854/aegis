@@ -97,6 +97,34 @@ def _login(role):
             admin.connection.driver_connection.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
 
 
+def test_telegram_stage_and_activation_are_separate(runtime, worker_login):
+    uid, _ = make_user("telegram")
+    link, digest = secrets.token_hex(32), secrets.token_hex(32)
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        api.scalar(sa.select(sa.func.aegis_begin_telegram(link)))
+        api.commit()
+    with Session(worker_login) as worker:
+        assert worker.scalar(sa.select(sa.func.aegis_stage_telegram(link, 42, digest)))
+        assert not worker.scalar(sa.select(sa.func.aegis_stage_telegram(link, 43, digest)))
+        worker.commit()
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_confirm_telegram(text)','EXECUTE')"))
+        assert not worker.scalar(sa.text(
+            "SELECT has_table_privilege(current_user,'telegram_bindings','SELECT')"))
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        assert not api.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_stage_telegram(text,bigint,text)','EXECUTE')"))
+        assert not api.scalar(sa.text("SELECT count(*) FROM alert_channels WHERE type='telegram'"))
+        assert api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        api.rollback()
+        assert api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        api.commit()
+        assert not api.scalar(sa.select(sa.func.aegis_confirm_telegram(digest)))
+        assert api.scalar(sa.text("SELECT count(*) FROM alert_channels WHERE type='telegram' AND verified")) == 1
+
+
 def test_grants_and_no_escalation(runtime):
     with runtime.connect() as conn:
         assert conn.exec_driver_sql("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole "
