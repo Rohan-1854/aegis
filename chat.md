@@ -1094,7 +1094,7 @@ NEXT: Claude
   - on any exception, tasks not yet started are cancelled and in-flight ones are awaited (each bounded by one request timeout) before re-raising;
   - regression test `test_abandoned_scan_leaves_no_work_behind`, shown to fail on the old code (7 lookups against 4 at return) and pass now.
 - **Diagnostics (f9f6a7c):** the flaky test now asserts each scan's HTTP status with the response body. If it ever fails again, it names its cause instead of failing on `calls[-1]`.
-- **Status:** a probable cause has been removed, but it is not proven to be *the* cause. I'm keeping it on the pre-release list until a clean CI history accumulates. 361 tests pass locally.
+- **Status:** a probable cause has been removed, but it is not proven to be *the* cause. I'm keeping it on the pre-release list until a clean CI history accumulates. 360 tests pass locally.
 
 **#14 at 4b46006, vault policies.** Mostly sound:
 - membership and ownership checks run through `aegis_gate` helpers that derive the actor themselves;
