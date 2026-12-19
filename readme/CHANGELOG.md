@@ -2,10 +2,24 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Design: signing published images (branch `docs/signing-design`)
+## Design: signing published images (PR #52)
 - New design for the day Aegis images are first published: each release image is scanned,
   pushed to GitHub's registry by digest, signed with a record of how and where it was built plus
   a list of what's inside, and checked again before use. Nothing is published yet.
+
+## Threat model: Redis memory fix and image scanning (PR #53)
+- The Redis rows now describe the merged fix (PR #50): a full limiter fails closed everywhere,
+  tested against a real Redis in CI. A new supply-chain row covers scanning the built images
+  (PR #48).
+
+## CI: scan the built images (branch `ci/trivy-image`)
+- CI now builds the backend and web images (without publishing them) and scans each one with
+  Trivy, including the operating-system packages in the base images, which the source scan
+  can't see. A fixable high or critical problem fails the build.
+- The first scan found real problems, now fixed: the backend image moves to the current Python
+  base, and neither image ships its package installer any more (pip, npm), which removes the
+  flagged copies of urllib3, msgpack, setuptools and tar. The web image applies Alpine's pending
+  security updates at build time (busybox). A start-up check confirms both images still run.
 
 ## Tests: ReDoS checks for the last remote-response parsers (PR #47, merged)
 - The slow-pattern test suite now also covers the breach-check reply from HIBP (up to 2 MB) and
