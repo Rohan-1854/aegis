@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import ssl
+import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
@@ -320,6 +321,11 @@ def score(checks: list[Check]) -> tuple[int, str]:
 
 
 _pool = ThreadPoolExecutor(max_workers=8)
+# How long an abandoned scan waits for its in-flight steps. Python cannot cancel a running thread, so a
+# step still inside one connection when this expires is left to its own socket timeouts; the stop flag
+# still refuses it any further connection.
+ABORT_WAIT = 30.0
+log = logging.getLogger(__name__)
 
 
 def run(host: str, deep: bool, now: datetime | None = None) -> dict:
@@ -328,7 +334,9 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
     domain = intel.registrable(f"https://{host}/") or host
     cache: dict[tuple[str, str], list[str]] = {}
     # Once the scan is abandoned (budget spent, site unreachable, timeout), no step of it may start
-    # another connection, and run() returns only after its in-flight steps end: nothing outlives it.
+    # another connection. Steps not yet started never start; run() waits up to ABORT_WAIT for steps
+    # already inside a connection. Guarantee: no new connection after abandonment. Not guaranteed:
+    # that an in-flight connection has closed when run() returns (see ABORT_WAIT).
     stop = threading.Event()
 
     def guarded(fn):
@@ -402,7 +410,9 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
         stop.set()
         for f in futures:
             f.cancel()  # not started yet: never starts
-        wait(futures, timeout=30)  # started: each ends within one request timeout
+        _, unfinished = wait(futures, timeout=ABORT_WAIT)
+        if unfinished:  # still inside one connection; ends on its socket timeout, can't connect again
+            log.warning("abandoned scan left %d step(s) in flight after %.0fs", len(unfinished), ABORT_WAIT)
         raise
 
     s, grade = score(checks)

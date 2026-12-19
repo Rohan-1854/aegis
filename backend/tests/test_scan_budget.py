@@ -217,3 +217,51 @@ def test_abandoned_scan_leaves_no_work_behind(monkeypatch):
     assert len(lookups) == settled  # no step started a connection after run() returned
     assert settled <= 8  # at most one in-flight lookup per pool worker, never the whole scan
     assert threading.active_count() <= before + 8
+
+
+def test_abandoned_scan_deadline_with_step_in_flight(monkeypatch, caplog):
+    """A step still inside a connection when ABORT_WAIT expires: run() returns on the deadline,
+    reports it, and the step is refused any further connection. No real traffic."""
+    import threading
+    import time
+
+    inside, attempts = threading.Event(), []
+
+    def slow_first_then_count(url, **k):
+        if "security.txt" not in url:
+            raise OSError("no network in tests")  # the scan's page fetches: not under test
+        attempts.append(url)
+        if len(attempts) == 1:
+            inside.set()
+            time.sleep(0.6)  # one in-flight connection that outlives the abort wait
+        raise OSError("no network in tests")
+
+    def stuck_sectxt(host, fetch):
+        try:
+            fetch(f"https://{host}/.well-known/security.txt")
+        except OSError:
+            pass
+        return fetch(f"https://{host}/security.txt")  # second connection: must be refused
+
+    def spent(host, *a, **k):
+        inside.wait(2)
+        raise BudgetExceeded("spent")
+
+    monkeypatch.setattr(sitescan, "ABORT_WAIT", 0.1)
+    monkeypatch.setattr(sitescan, "safe_request", slow_first_then_count)
+    monkeypatch.setattr(sitescan, "security_txt_check", stuck_sectxt)
+    monkeypatch.setattr(sitescan, "tls_probe", spent)
+    monkeypatch.setattr(sitescan, "legacy_tls_accepted", lambda h: None)
+    monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
+    monkeypatch.setattr(sitescan, "email_checks", lambda d, dns: [])
+    monkeypatch.setattr(sitescan, "dns_checks", lambda d, dns: [])
+    monkeypatch.setattr(sitescan, "exposure_checks", lambda h, fetch: [])
+    monkeypatch.setattr(sitescan, "_pool", sitescan.ThreadPoolExecutor(max_workers=8))
+    caplog.set_level("WARNING", logger=sitescan.__name__)
+    started = time.monotonic()
+    with pytest.raises(BudgetExceeded):
+        sitescan.run("victim.test", deep=False)
+    assert time.monotonic() - started < 0.5  # returned on the deadline, not after the slow step
+    assert "in flight" in caplog.text
+    time.sleep(0.8)  # let the slow step finish and try again
+    assert len(attempts) == 1  # its second connection was refused by the stop flag
