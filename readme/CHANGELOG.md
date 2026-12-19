@@ -2,6 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Semgrep triage and owner-only legacy TLS test (branch `ci/semgrep-triage`)
+- The old-TLS (1.0/1.1) test now runs only for verified site owners; other scans show it as "not tested"
+  with no score impact (RFC 8996: normal browsers never offer only these versions).
+- Four Semgrep findings marked as accepted, each with its reason in the code: P-256 keys required by
+  RFC 8291/8292 for Web Push, the deliberate legacy cipher list in that owner-only test, and dev-only SQLite
+  schema DDL built from our own models (to be removed with Alembic).
+
 ## CI supply-chain hardening (branch `ci/supply-chain`, PR pending)
 - Every GitHub Action pinned to a full commit SHA; the Semgrep container pinned by digest.
 - Trivy action moved to v0.35.0 (the old `0.28.0` tag was deleted after the March 2026 compromise,
