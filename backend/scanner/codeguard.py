@@ -244,14 +244,17 @@ def proof_present(full: str, sha: str, digest: str, fetch=safe_request) -> bool:
     return False
 
 
-def verify(raw: str, repo_id: int, digest: str, fetch=safe_request) -> dict:
-    """Ownership check bound to the immutable repository id and one commit. Returns
-    {"verified": bool, "sha", "full_name", "owner_id"}; the API stores owner_id at verification
-    and passes it to every scan, so a change of owner (e.g. a transfer) needs a new proof. Reads no source."""
+def verify(raw: str, repo_id: int | None, digest: str, fetch=safe_request) -> dict:
+    """Ownership check bound to one commit. Returns {"verified", "sha", "full_name", "repo_id",
+    "owner_id"}. On first verification the API doesn't know the ids yet and sends repo_id=None;
+    it stores the returned repo_id and owner_id only when verified is True, and every later scan
+    must match both (chat.md #102). When repo_id is given, a different repository fails. Reads
+    no source and no archive."""
     full = parse_repo(raw)
     meta = repo_meta(full, fetch)
-    base = {"verified": False, "sha": None, "full_name": meta["full_name"], "owner_id": meta["owner_id"]}
-    if meta["id"] != repo_id:
+    base = {"verified": False, "sha": None, "full_name": meta["full_name"], "repo_id": meta["id"],
+            "owner_id": meta["owner_id"]}
+    if repo_id is not None and meta["id"] != repo_id:
         return base
     sha = head_sha(full, meta["default_branch"], fetch)
     if not proof_present(full, sha, digest, fetch):
@@ -726,7 +729,19 @@ def report(meta: dict, sha: str, parsed: dict, vulns: dict | None, opted_in: boo
     checks += hygiene_checks(parsed["paths"], meta["archived"], bool(parsed["deps"]))
     s, grade = score(checks)
     return {**base, "complete": True, "score": s, "grade": grade, "files": len(parsed["paths"]),
-            "skipped": parsed["skipped"], "packages": len(parsed["deps"]), "checks": [asdict(c) for c in checks]}
+            "skipped": parsed["skipped"], "packages": len(parsed["deps"]),
+            "checks": [_bounded(asdict(c)) for c in checks[:MAX_REPORT_CHECKS]]}
+
+
+MAX_REPORT_CHECKS = 200
+_FIELD_LIMITS = {"id": 300, "category": 32, "status": 8, "severity": 8, "title": 300, "detail": 2000, "fix": 2000}
+
+
+def _bounded(c: dict) -> dict:
+    """Clip text fields to the API's contract (app/modules/codeguard/scanner_client.py), since paths
+    and action names come from the repository and can be long."""
+    return {k: (v[: _FIELD_LIMITS[k] - 1] + "…" if isinstance(v, str) and len(v) > _FIELD_LIMITS[k] else v)
+            for k, v in c.items()}
 
 
 def run(raw: str, repo_id: int, owner_id: int, digest: str, osv_opt_in: bool = False, fetch=safe_request,

@@ -229,7 +229,7 @@ def test_change_of_owner_needs_a_new_proof():
 
 def test_verify_reports_owner_id_for_the_api_to_store():
     out = cg.verify("octo/demo", REPO_ID, DIGEST, fetch=FakeGitHub())
-    assert out == {"verified": True, "sha": SHA, "full_name": "octo/demo", "owner_id": OWNER_ID}
+    assert out == {"verified": True, "sha": SHA, "full_name": "octo/demo", "repo_id": REPO_ID, "owner_id": OWNER_ID}
 
 
 @pytest.mark.parametrize("status", [403, 429, 500, 503])
@@ -473,3 +473,30 @@ def test_reset_header_is_used_when_there_is_no_retry_after():
         b.take()
     clock.t += 301
     b.take()
+
+
+# ------------------------------------------------------------------ first verification (chat.md #102)
+def test_first_verification_without_ids_returns_them_and_reads_no_source():
+    gh = FakeGitHub()
+    out = cg.verify("octo/demo", None, DIGEST, fetch=gh)
+    assert out == {"verified": True, "sha": SHA, "full_name": "octo/demo", "repo_id": REPO_ID, "owner_id": OWNER_ID}
+    assert not any("/tarball/" in u for u in gh.urls())
+
+
+def test_first_verification_without_proof_is_not_verified():
+    out = cg.verify("octo/demo", None, DIGEST, fetch=FakeGitHub(proof=""))
+    assert out["verified"] is False and out["sha"] is None
+
+
+def test_scan_requires_stored_ids_at_the_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    from scanner import main
+    monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
+    c = TestClient(main.app)
+    h = {"X-Scanner-Token": "test-scanner-token"}
+    r = c.post("/codeguard-scan", headers=h, json={"repo": "octo/demo", "repo_id": None, "owner_id": OWNER_ID,
+                                                   "challenge_digest": DIGEST})
+    assert r.status_code == 422
+    monkeypatch.setattr(main.codeguard, "verify", lambda repo, repo_id, digest: {"repo_id_seen": repo_id})
+    r = c.post("/codeguard-verify", headers=h, json={"repo": "octo/demo", "challenge_digest": DIGEST})
+    assert r.status_code == 200 and r.json() == {"repo_id_seen": None}

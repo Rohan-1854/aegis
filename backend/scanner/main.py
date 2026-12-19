@@ -87,11 +87,12 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
 class CodeGuardVerifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repo: str = Field(max_length=300)
-    repo_id: StrictInt = Field(gt=0)
+    repo_id: StrictInt | None = Field(default=None, gt=0)  # None on first verification (chat.md #102)
     challenge_digest: str = Field(pattern=r"^[0-9a-f]{64}$")  # SHA-256 of the challenge; never the challenge
 
 
 class CodeGuardScanRequest(CodeGuardVerifyRequest):
+    repo_id: StrictInt = Field(gt=0)  # required: scans only run on a verified, stored identity
     owner_id: StrictInt = Field(gt=0)  # stored by the API at verification
     osv_opt_in: StrictBool = False
 
