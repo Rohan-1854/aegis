@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.13" }
       - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: python -m pytest -q
@@ -30,11 +30,65 @@ jobs:
           "$RUNNER_TEMP/pip-audit/bin/pip" install --require-hashes -r ../.github/ci-tools/pip-audit.txt
           "$RUNNER_TEMP/pip-audit/bin/pip-audit" --strict --require-hashes -r requirements.txt -r requirements-dev.txt
 
+  backend-tests-postgres:
+    # Same suite against real Postgres: SQLite can't exercise RLS, roles or grants. Prerequisite
+    # for the Alembic/RLS work (chat.md Topic 2 D). The database is a throwaway service container.
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325  # 17-alpine, 2026-12-18
+        env:
+          POSTGRES_DB: aegis_test
+          POSTGRES_USER: aegis_test
+          POSTGRES_PASSWORD: ci-throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U aegis_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AEGIS_TEST_DATABASE_URL: postgresql+psycopg://aegis_test:ci-throwaway@localhost:5432/aegis_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.13" }
+      - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
+      - name: Migrate and verify schema before starting the API
+        run: |
+          export AEGIS_MIGRATION_URL="$AEGIS_TEST_DATABASE_URL"
+          python -m alembic upgrade head
+          python -m alembic check
+      - name: Backend tests including the shared Redis window
+        run: |
+          export TEST_REDIS_PASSWORD="$(openssl rand -hex 32)"
+          export TEST_REDIS_PORT=6379
+          export REDIS_PASSWORD="$TEST_REDIS_PASSWORD"
+          docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
+            --env REDIS_PASSWORD --memory 192m \
+            --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh
+          docker exec limiter redis-server --version | grep -F "v=7."
+          trap 'docker rm -f limiter' EXIT
+          ready=false
+          for attempt in {1..30}; do
+            if docker exec limiter sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo "Redis did not become ready within 30 attempts" >&2
+            exit 1
+          fi
+          python -m pytest -q
+
+
   web-build:
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: apps/web } }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: "24", cache: npm, cache-dependency-path: apps/web/package-lock.json }
@@ -48,7 +102,7 @@ jobs:
   secrets:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { fetch-depth: 0, persist-credentials: false }
       - name: gitleaks
         uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
@@ -59,18 +113,18 @@ jobs:
     runs-on: ubuntu-latest
     container: semgrep/semgrep@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40  # latest as of 2026-12-18
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
       - run: semgrep scan --config p/default --config p/python --config p/typescript --config p/secrets --error
 
   trivy-fs:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
       - name: Trivy (deps, IaC, Dockerfiles)
         # 0.35.0 is the release GHSA-69fq-xp46-6x23 names as safe; the old 0.x tags were deleted.
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1  # v0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           version: v0.69.3  # Trivy binary named known-safe in the same advisory; pinned, never "latest"
           scan-type: fs
@@ -88,9 +142,9 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with: { python-version: "3.13" }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
         with: { node-version: "24" }
@@ -102,7 +156,7 @@ jobs:
       - name: Web SBOM (npm sbom)
         working-directory: apps/web
         run: npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > ../../sbom-web.cdx.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: sbom
           path: sbom-*.cdx.json

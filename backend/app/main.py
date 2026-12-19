@@ -24,7 +24,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    init_db()  # dev convenience; production uses Alembic migrations
+    init_db()
     stop = alerts_worker.start()
     yield
     if stop:
