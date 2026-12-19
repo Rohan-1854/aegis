@@ -2,7 +2,7 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Site Scan: per-website connection budget (branch `scanner/host-budget`)
+## Site Scan: per-website connection budget (PR #15, merged)
 - The scanner limits how often it connects to any one website (60 per minute) and overall (600 per minute),
   counting redirects and probes too, so Aegis users can't be used to flood someone else's site.
 - A scan that hits the limit saves nothing and keeps the last report; you see "Try again later", and a weekly
@@ -10,6 +10,12 @@ Newest first. Each entry matches a commit on GitHub.
 - A scan that stops early (limit reached, site unreachable, timeout) now makes no new connection to the site;
   before, its other checks kept running and connecting in the background. A connection already open when it
   stops ends on its own short timeout.
+
+## Site Scan: ReDoS coverage for the scanner (PR #13, merged)
+- The ReDoS harness now also feeds worst-case website and DNS data to the scanner: DNS TXT parsing,
+  security headers, SPF/DMARC, CAA and the exposed-file checks, each at the size the scanner actually reads.
+- Fixed one slow pattern it found: joining the parts of a DNS TXT record took 9.4 s on a malformed 32 KB
+  value (quadratic). It is now a single pass with the same output; the slowest case is 0.31 s.
 
 ## Site Scan: strict scanner-result contract (PR #11, merged)
 - The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded

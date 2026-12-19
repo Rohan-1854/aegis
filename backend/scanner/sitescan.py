@@ -46,6 +46,34 @@ class Check:
 
 
 # ------------------------------------------------------------------ DNS over HTTPS
+def txt_strings(v: str) -> str:
+    """Join the quoted strings of a TXT record ('"a" "b"' -> 'ab'), keeping escapes as written.
+
+    One linear pass. It replaces re.findall(r'"((?:[^"\\]|\\.)*)"', v), which is quadratic when
+    a quote is never closed: 9.4 s on a 32 KB value (found by tests/test_redos.py). Same output as
+    that regex on every newline-free string up to 8 characters over the characters that matter
+    (tests/test_redos.py::test_txt_strings_matches_old_regex); DNS presentation format has no raw newlines.
+    """
+    out: list[str] = []
+    cur: list[str] = []
+    inside, i, n = False, 0, len(v)
+    while i < n:
+        ch = v[i]
+        if not inside:
+            if ch == '"':
+                inside, cur = True, []
+        elif ch == "\\" and i + 1 < n:
+            cur.append(v[i:i + 2])
+            i += 1
+        elif ch == '"':
+            out.append("".join(cur))
+            inside = False
+        else:
+            cur.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
     r = fetch(f"https://cloudflare-dns.com/dns-query?name={quote(name)}&type={rtype}",
               headers={"Accept": "application/dns-json"}, max_redirects=0, max_body=64_000, resolver=True)
@@ -58,7 +86,7 @@ def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
         if a.get("type") == want:
             v = str(a.get("data", ""))
             if rtype == "TXT":  # "part1" "part2" -> part1part2
-                v = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', v)) or v.strip('"')
+                v = txt_strings(v) or v.strip('"')
             out.append(v)
     return out
 
