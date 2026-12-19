@@ -12,7 +12,24 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AEGIS_", env_file=".env", env_file_encoding="utf-8",
-                                      secrets_dir="/run/secrets", extra="ignore")
+                                      secrets_dir="/run/secrets", extra="ignore",
+                                      hide_input_in_errors=True)
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, env_settings,
+                                   dotenv_settings, file_secret_settings):
+        """Alert credentials use explicit *_FILE paths, not implicit same-name secret files.
+
+        Filtering these three fields lets validation distinguish inline values from file-backed
+        values, while retaining the secrets directory source for every other setting.
+        """
+        private_alert_fields = {"smtp_password", "telegram_bot_token", "vapid_private_key"}
+
+        def filtered_file_secrets():
+            secrets = file_secret_settings()
+            return {key: value for key, value in secrets.items() if key not in private_alert_fields}
+
+        return init_settings, env_settings, dotenv_settings, filtered_file_secrets
 
     env: str = "development"  # development | production
     database_url: str = "sqlite:///./aegis-dev.db"
@@ -102,7 +119,7 @@ class Settings(BaseSettings):
             if mounted or configured:
                 fields = sorted(set(mounted + configured))
                 raise ValueError(
-                    "API must not receive private alert credential files: " + ", ".join(fields)
+                    "API must not receive private alert credentials or files: " + ", ".join(fields)
                 )
         for field, file_field in private_files:
             secret_path = getattr(self, file_field)

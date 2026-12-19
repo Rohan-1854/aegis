@@ -297,6 +297,34 @@ def test_api_rejects_private_alert_secret_file(tmp_path):
         Settings(alerts_worker=False, smtp_password_file=str(secret))
 
 
+@pytest.mark.parametrize("field", ["smtp_password", "telegram_bot_token", "vapid_private_key"])
+def test_api_rejects_inline_private_alert_credentials(field):
+    value = "sensitive-test-value"
+    with pytest.raises(ValueError) as exc:
+        Settings(alerts_worker=False, **{field: value})
+    assert field in str(exc.value)
+    assert value not in str(exc.value)
+
+
+@pytest.mark.parametrize("field", ["smtp_password", "telegram_bot_token", "vapid_private_key"])
+def test_production_worker_rejects_inline_private_alert_credentials(field):
+    value = "sensitive-test-value"
+    with pytest.raises(ValueError) as exc:
+        Settings(env="production", alerts_worker=True, **{field: value})
+    assert field in str(exc.value)
+    assert value not in str(exc.value)
+
+
+def test_production_worker_loads_explicit_secret_file_with_secrets_dir(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text("file-backed-value\n", encoding="utf-8")
+    settings = Settings(
+        _secrets_dir=str(tmp_path), env="production", alerts_worker=True,
+        smtp_password_file=str(secret),
+    )
+    assert settings.smtp_password == "file-backed-value"
+
+
 def test_production_without_vapid_key_disables_push_without_creating_key(monkeypatch, tmp_path):
     settings = get_settings().model_copy(update={
         "env": "production",
