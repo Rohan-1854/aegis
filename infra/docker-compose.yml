@@ -88,6 +88,8 @@ services:
       AEGIS_ENV: ${AEGIS_ENV:-development}
       AEGIS_DATABASE_URL: postgresql+psycopg://aegis_api_login@db:5432/aegis
       AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_api_login
+      AEGIS_EMAIL_ISSUES_PER_HOUR: ${EMAIL_ISSUES_PER_HOUR:-100}
+      AEGIS_EMAIL_QUOTA_KEY_FILE: /run/secrets/email_quota_key
       AEGIS_ALERTS_WORKER: "false"
       AEGIS_ALERTS_EMAIL_ENABLED: ${ALERTS_EMAIL_ENABLED:-false}
       AEGIS_ALERTS_TELEGRAM_ENABLED: ${ALERTS_TELEGRAM_ENABLED:-false}
@@ -105,6 +107,12 @@ services:
     volumes:
       - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only, no key
       - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
+      - type: bind
+        source: ./secrets/email_quota_key
+        target: /run/secrets/email_quota_key
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }

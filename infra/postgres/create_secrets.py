@@ -7,7 +7,7 @@ from pathlib import Path
 def main():
     directory = Path(__file__).resolve().parents[1] / "secrets"
     directory.mkdir(mode=0o700, exist_ok=False)
-    for name in ("aegis_migrator", "aegis_api_login", "aegis_worker_login"):
+    for name in ("aegis_migrator", "aegis_api_login", "aegis_worker_login", "email_quota_key"):
         path = directory / name
         with path.open("xb") as stream:
             stream.write(secrets.token_hex(32).encode("ascii") + b"\n")

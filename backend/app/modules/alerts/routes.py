@@ -1,12 +1,15 @@
 """Alerts API: the in-app alert list and the user's delivery channels."""
+import hmac
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.db import User, get_db, utcnow
 from app.core.security import _aware, current_user, rate_limit
 from app.modules.alerts import senders
@@ -126,28 +129,42 @@ MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR = 3
 MAX_EMAIL_ISSUES_PER_USER_DAY = 10
 
 
+def _address_key(address: str) -> str:
+    try:
+        key = bytes.fromhex(Path(get_settings().email_quota_key_file).read_text(encoding="ascii").strip())
+        if len(key) != 32:
+            raise ValueError
+    except (OSError, ValueError):
+        raise HTTPException(503, "Email verification is temporarily unavailable.") from None
+    return hmac.digest(key, address.encode(), "sha256").hex()
+
+
 def _queue_email_code(db: Session, user: User, ch: AlertChannel) -> str:
     now = utcnow()
     address = ch.target["email"].strip().lower()
+    digest = _address_key(address)
+    ceiling = get_settings().email_issues_per_hour
     if db.get_bind().dialect.name == "postgresql":
-        request_id = db.scalar(select(func.aegis_request_email_code(ch.id)))
+        request_id = db.scalar(select(func.aegis_request_email_code(ch.id, digest, ceiling)))
     else:
         # SQLite is a development-only fallback. Production quotas are enforced in the guarded
         # PostgreSQL function, under transaction-scoped locks.
+        global_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.created_at > now - timedelta(hours=1)))
         channel_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
             AlertCodeRequest.channel_id == ch.id,
             AlertCodeRequest.created_at > now - timedelta(hours=1)))
         address_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
-            AlertCodeRequest.address_key == address,
+            AlertCodeRequest.address_key.in_((digest, address)),
             AlertCodeRequest.created_at > now - timedelta(hours=1)))
         user_count = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
             AlertCodeRequest.user_id == user.id,
             AlertCodeRequest.created_at > now - timedelta(days=1)))
-        if (channel_count >= MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR
+        if (global_count >= ceiling or channel_count >= MAX_EMAIL_ISSUES_PER_CHANNEL_HOUR
                 or address_count >= MAX_EMAIL_ISSUES_PER_ADDRESS_HOUR
                 or user_count >= MAX_EMAIL_ISSUES_PER_USER_DAY):
             raise HTTPException(429, "Please wait before requesting another verification code.")
-        request = AlertCodeRequest(user_id=user.id, channel_id=ch.id, address_key=address,
+        request = AlertCodeRequest(user_id=user.id, channel_id=ch.id, address_key=digest,
                                    status="pending", created_at=now)
         db.add(request)
         db.flush()

@@ -56,6 +56,19 @@ credentials belong in the corresponding files under `infra/secrets/`; the VAPID 
 `infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
 each Compose startup, including when the Postgres data volume already exists.
 
+### Email verification budget
+
+New Compose setups generate an API-only `infra/secrets/email_quota_key` alongside the database credentials.
+For existing installations create that file before upgrading, using 32 random bytes encoded as 64 hex
+characters. Keep it private, readable by the container and consistent across API instances. Standalone
+APIs use `AEGIS_EMAIL_QUOTA_KEY_FILE`. Missing or malformed keys block verification requests.
+Set `EMAIL_ISSUES_PER_HOUR` for Compose (standalone `AEGIS_EMAIL_ISSUES_PER_HOUR`, default 100).
+Initial sends and resends share this rolling global limit. Worker retries reuse their charge.
+
+Drain old API writers before migration 0009 and restart with the new API. The old SQL signature is removed.
+New rows store only the HMAC of the normalized destination. Keep legacy matching until the worker has
+purged all pre-upgrade rows after 24 hours. Never change the key during an active destination window.
+
 ### Rate limits
 
 The local API uses an in-memory window only in development without a Redis host.

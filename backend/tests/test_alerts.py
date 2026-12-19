@@ -1,5 +1,6 @@
 """Alerts: rules, delivery/outbox, channels (email, Telegram, push), privacy and access control."""
 import re
+import secrets
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,15 @@ class FakeReq:
 
 
 @pytest.fixture
-def outbox():
+def quota_key(tmp_path, monkeypatch):
+    key = tmp_path / "quota"
+    key.write_text(secrets.token_hex(32), encoding="ascii")
+    monkeypatch.setattr(get_settings(), "email_quota_key_file", str(key))
+    return key
+
+
+@pytest.fixture
+def outbox(quota_key):
     d = Path(get_settings().outbox_dir)
     for f in d.glob("*.eml"):
         f.unlink()
@@ -157,6 +166,58 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 
 
 # ------------------------------------------------------------------ email channel
+def test_global_budget_and_missing_key(client, quota_key, monkeypatch):
+    from sqlalchemy import func
+    from app.modules.alerts.models import AlertCodeRequest
+    from app.modules.alerts.routes import _address_key
+
+    url = "/api/alerts/channels/email"
+    with SessionLocal() as db:
+        used = db.scalar(select(func.count()).select_from(AlertCodeRequest))
+    monkeypatch.setattr(get_settings(), "email_issues_per_hour", used + 1)
+    uid, token = make_user("budget")
+    as_user(client, token)
+    address = "Budget@example.org"
+    key = quota_key.read_bytes()
+    quota_key.unlink()
+    assert client.post(url, json={"email": address}, headers=ORIGIN).status_code == 503
+    quota_key.write_bytes(key)
+    assert client.post(url, json={"email": address}, headers=ORIGIN).status_code == 202
+    [channel] = client.get("/api/alerts/channels").json()
+    assert client.post(f"/api/alerts/channels/{channel['id']}/resend", headers=ORIGIN).status_code == 429
+    with SessionLocal() as db:
+        row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid)).one()
+        assert row.address_key == _address_key(address.lower()) and "@" not in row.address_key
+        row.status = "failed"
+        db.commit()
+    _, other = make_user("other")
+    as_user(client, other)
+    assert client.post(url, json={"email": "other@example.org"}, headers=ORIGIN).status_code == 429
+    assert client.get("/api/alerts/channels").json() == []
+
+
+def test_destination_budget_counts_legacy_and_keyed_rows(client, quota_key):
+    from app.modules.alerts.models import AlertCodeRequest
+
+    uid, token = make_user("legacy")
+    as_user(client, token)
+    with SessionLocal() as db:
+        for _ in range(2):
+            db.add(AlertCodeRequest(user_id=uid, channel_id=secrets.token_hex(16),
+                                    address_key="legacy@example.org", status="sent"))
+        db.commit()
+    url = "/api/alerts/channels/email"
+    assert client.post(url, json={"email": "Legacy@example.org"}, headers=ORIGIN).status_code == 202
+    _, other = make_user("another")
+    as_user(client, other)
+    assert client.post(url, json={"email": "legacy@example.org"}, headers=ORIGIN).status_code == 429
+    with SessionLocal() as db:
+        row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid,
+                                                       AlertCodeRequest.status == "pending")).one()
+        row.status = "failed"
+        db.commit()
+
+
 def test_email_verify_and_delivery(client, outbox, sent):
     uid, tok = make_user("alice")
     as_user(client, tok)
