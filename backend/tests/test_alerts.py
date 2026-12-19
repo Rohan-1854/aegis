@@ -142,7 +142,8 @@ def test_email_verify_and_delivery(client, outbox, sent):
     mails = sorted(outbox.glob("*.eml"))
     assert len(mails) == before + 1
     text = mails[-1].read_text(encoding="utf-8")
-    assert "Subject: Aegis: Hello" in text and "http://localhost:3000/vault" in text
+    assert "Subject: Aegis: Security alert" in text and "http://localhost:3000/alerts" in text
+    assert "Hello" not in text and "Body text" not in text
 
 
 def test_code_attempts_are_limited(client, outbox):
@@ -228,6 +229,8 @@ def test_telegram_link(client, sent, monkeypatch):
     client.post("/api/alerts/test", headers=ORIGIN)
     drain()
     assert sent[-1][:2] == ("telegram", 42)
+    assert "This is a test from Aegis." in sent[-1][2]
+    assert "If you can read this" not in sent[-1][2]  # in-app copy only
 
 
 # ------------------------------------------------------------------ privacy + access
@@ -266,16 +269,23 @@ def test_requires_login(client):
 
 # ------------------------------------------------------------------ site + health hooks
 def test_site_regression_alerts(client, monkeypatch):
+    from tests.test_sitescan import fake_result
     _, tok = make_user("alice")
     as_user(client, tok)
     results = iter([
-        {"score": 92, "grade": "A", "checks": []},
-        {"score": 70, "grade": "C", "checks": []},
-        {"score": 60, "grade": "D", "checks": [{"id": "exposed:/.env", "category": "exposure", "status": "fail",
-                                                  "severity": "high", "title": "Exposed: /.env"}]},
+        dict(fails=()),                                        # all pass: A
+        dict(fails=(), warns=("spf", "dmarc")),                # warnings only: grade drops, no new failure
+        dict(fails=(), warns=("spf", "dmarc"), exposed=("/.env",)),  # new exposed file
     ])
-    monkeypatch.setattr(site_routes, "_scanner", lambda path, body, t: {**next(results), "host": body["host"], "deep": True})
+    def fake(path, body, t):
+        if path == "/site-verify":
+            return {"method": "dns"}  # verified owner: deep scans, so exposure findings are allowed
+        assert body["deep"] is True
+        return fake_result(body["host"], True, **next(results))
+
+    monkeypatch.setattr(site_routes, "_scanner", fake)
     sid = client.post("/api/sites", json={"host": "example.org"}, headers=ORIGIN).json()["id"]
+    assert client.post(f"/api/sites/{sid}/verify", headers=ORIGIN).json()["verified"]
     with SessionLocal() as db:
         from app.modules.sitescan.models import Site
         for _ in range(3):

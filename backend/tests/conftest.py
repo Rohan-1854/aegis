@@ -4,7 +4,10 @@ import tempfile
 import pytest
 
 _tmp = tempfile.mkdtemp()
-os.environ["AEGIS_DATABASE_URL"] = f"sqlite:///{_tmp}/test.db"
+os.environ["AEGIS_ENV"] = "development"
+os.environ["AEGIS_REDIS_HOST"] = ""  # never use deployed state for API tests
+# CI also runs the suite against a real Postgres (job backend-tests-postgres) via AEGIS_TEST_DATABASE_URL.
+os.environ["AEGIS_DATABASE_URL"] = os.getenv("AEGIS_TEST_DATABASE_URL") or f"sqlite:///{_tmp}/test.db"
 os.environ["AEGIS_ALLOWED_ORIGINS"] = '["http://localhost:3000"]'
 os.environ["AEGIS_SCANNER_URL"] = ""  # API tests never touch the network
 os.environ["AEGIS_STORAGE_DIR"] = f"{_tmp}/storage"
@@ -17,6 +20,14 @@ from app.core.security import limiter  # noqa: E402
 from app.main import app  # noqa: E402
 
 ORIGIN = {"Origin": "http://localhost:3000"}
+
+
+@pytest.fixture(autouse=True)
+def fresh_scan_budget(monkeypatch):
+    """Each test gets its own scanner connection budget, so no test sees another's spent counts."""
+    from scanner import netguard
+
+    monkeypatch.setattr(netguard, "BUDGET", netguard.ConnectionBudget())
 
 
 @pytest.fixture
