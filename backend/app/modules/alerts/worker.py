@@ -44,43 +44,54 @@ def code_hash(code: str) -> str:
 
 
 # ------------------------------------------------------------------ Telegram linking
+def _telegram_template(chat_id: int, template: str) -> None:
+    from app.modules.alerts.notifier_client import deliver
+    deliver({"channel": "telegram", "template": template, "chat_id": chat_id})
+
+
 def handle_telegram_update(db: Session, upd: dict) -> None:
     msg = upd.get("message") or {}
     chat = msg.get("chat") or {}
-    text = (msg.get("text") or "").strip()
-    if chat.get("type") != "private" or not text.startswith("/start"):
+    chat_id = upd.get("chat_id", chat.get("id"))
+    text = (upd.get("text") if "text" in upd else msg.get("text") or "").strip()
+    if (chat_id is None or isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0
+            or (chat and chat.get("type") != "private") or not text.startswith("/start ")):
         return
-    token = text.removeprefix("/start").strip()
-    code = db.scalar(select(AlertCode).where(AlertCode.purpose == "telegram", AlertCode.code_hash == code_hash(token))) if token else None
+    token = text.removeprefix("/start ").strip()
+    if not token or len(token) > 64 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in token):
+        return
+    code = db.scalar(select(AlertCode).where(AlertCode.purpose == "telegram",
+                                              AlertCode.code_hash == code_hash(token)))
     if not code or _aware(code.expires_at) < utcnow():
-        senders.send_telegram(chat["id"], "This link has expired or was already used. Create a new one in Aegis under Alerts.")
+        _telegram_template(chat_id, "telegram_expired")
         return
-    existing = db.scalar(select(AlertChannel).where(AlertChannel.user_id == code.user_id, AlertChannel.type == "telegram",
-                                                    AlertChannel.target["chat_id"].as_integer() == chat["id"]))
-    name = chat.get("username") and f"@{chat['username']}" or chat.get("first_name") or "Telegram"
+    existing = db.scalar(select(AlertChannel).where(AlertChannel.user_id == code.user_id,
+                                                    AlertChannel.type == "telegram",
+                                                    AlertChannel.target["chat_id"].as_integer() == chat_id))
     if existing:
         existing.verified, existing.fail_count, existing.last_error = True, 0, None
     else:
-        db.add(AlertChannel(user_id=code.user_id, type="telegram", label=f"Telegram ({name})"[:120],
-                            target={"chat_id": chat["id"]}, verified=True, min_severity="medium"))
+        db.add(AlertChannel(user_id=code.user_id, type="telegram", label="Telegram",
+                            target={"chat_id": chat_id}, verified=True, min_severity="medium"))
     db.delete(code)
     db.commit()
-    senders.send_telegram(chat["id"], "✅ Linked. You'll get Aegis security alerts here. You can change or remove this in Aegis under Alerts.")
+    _telegram_template(chat_id, "telegram_linked")
 
 
 def poll_telegram(db: Session) -> None:
-    if not senders.telegram_configured():
+    settings = get_settings()
+    if not settings.alerts_telegram_enabled or not settings.telegram_bot_username:
         return
+    from app.modules.alerts.notifier_client import telegram_updates
     offset = int(_state(db, "telegram_offset", "0"))
-    data = senders.telegram_call("getUpdates", {"offset": offset, "timeout": 0, "allowed_updates": ["message"]})
-    for upd in data.get("result", []):
-        _set_state(db, "telegram_offset", str(upd["update_id"] + 1))
+    for upd in telegram_updates(offset):
         try:
             handle_telegram_update(db, upd)
-        except Exception:
+            _set_state(db, "telegram_offset", str(upd["update_id"] + 1))
+        except Exception as exc:
             db.rollback()
-            log.exception("telegram update failed")
-
+            log.warning("telegram update failed: %s", type(exc).__name__)
+            break
 
 # ------------------------------------------------------------------ time-based events
 def announce_released(db: Session) -> None:
