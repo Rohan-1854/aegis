@@ -49,7 +49,8 @@ Newest first. Each entry matches a commit on GitHub.
 - Vault health (weak, reused, breached, expiring) and the first real Security Score on the dashboard.
 
 ## Phase 2e: Family vaults (`f76f8ad`)
-- Shared vaults for up to 10 people with tamper-proof invite links; full re-key when someone leaves or is removed.
+- Shared vaults for up to 10 people with tamper-proof invite links; full re-key when someone leaves or is removed
+  (new vault key and item keys; existing file contents are re-wrapped, not re-encrypted).
 
 ## Phase 2d: Encrypted files and ID documents (`066f2d8`)
 - Attach files (up to 25 MB, 1 GB per family), encrypted in the browser in chunks; ID document item type.
