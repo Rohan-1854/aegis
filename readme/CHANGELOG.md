@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Site Scan: ReDoS coverage for the scanner (branch `scanner/redos`)
+- The ReDoS harness now also feeds worst-case website and DNS data to the scanner: DNS TXT parsing,
+  security headers, SPF/DMARC, CAA and the exposed-file checks, each at the size the scanner actually reads.
+- Fixed one slow pattern it found: joining the parts of a DNS TXT record took 9.4 s on a malformed 32 KB
+  value (quadratic). It is now a single pass with the same output; the slowest case is 0.31 s.
+
 ## Site Scan: strict scanner-result contract (PR #11, merged)
 - The app accepts only results that exactly match a fixed contract: known check ids and categories, bounded
   text, strict types, grade consistent with score, no duplicate or owner-only findings in passive results.
