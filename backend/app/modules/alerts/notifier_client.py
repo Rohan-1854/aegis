@@ -34,10 +34,12 @@ def deliver(payload: dict) -> None:
         raise senders.SendError("notifier: invalid response")
 
 
-def telegram_updates(offset: int) -> list[dict]:
+def telegram_updates(offset: int) -> tuple[list[dict], int]:
     result = _post("/v1/telegram/updates", {"offset": offset}, timeout=10)
     updates = result.get("updates")
-    if not isinstance(updates, list) or len(updates) > 50:
+    next_offset = result.get("next_offset")
+    if (not isinstance(updates, list) or len(updates) > 50
+            or isinstance(next_offset, bool) or not isinstance(next_offset, int) or next_offset < offset):
         raise senders.SendError("notifier: invalid update response")
     bounded = []
     for update in updates:
@@ -48,4 +50,6 @@ def telegram_updates(offset: int) -> list[dict]:
                 or len(update["text"]) > 128):
             raise senders.SendError("notifier: invalid update response")
         bounded.append(update)
-    return bounded
+    if bounded and next_offset <= max(update["update_id"] for update in bounded):
+        raise senders.SendError("notifier: invalid update response")
+    return bounded, next_offset
