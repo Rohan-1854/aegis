@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Dependabot: Node major versions chosen by hand (branch `deps/dependabot-node-ignore`)
+- Dependabot no longer proposes new major versions of the `node` image or of `@types/node`; smaller updates
+  and security updates still come through. Major Node moves are made deliberately, checked against the
+  official Node.js release table, with the type definitions moved at the same time.
+
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
   have installed two Tailwind versions side by side). Lockfile resolved only from releases at least 7 days old.

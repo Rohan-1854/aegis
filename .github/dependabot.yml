@@ -17,12 +17,24 @@ updates:
     directory: /apps/web
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # @types/node must match the Node runtime major in apps/web/Dockerfile (24). Its major
+    # bumps come with the runtime move, made by hand. update-types affects version updates
+    # only, not security updates (GitHub docs, Dependabot options reference, "allow").
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   # Container images are pinned by digest (tag kept for readability). These entries are meant to move
   # the pins; UNVERIFIED until a Dependabot run on the default branch is observed to do so.
   - package-ecosystem: docker
     directories: [/backend, /apps/web]
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # Node majors are chosen by hand against https://nodejs.org/en/about/previous-releases,
+    # not proposed weekly: 25 is EOL, and 26 (LTS) needs @types/node and a test run with it.
+    # Patch and minor updates of the node image still flow.
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /infra
     schedule: { interval: weekly }
