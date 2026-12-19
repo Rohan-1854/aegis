@@ -33,12 +33,14 @@ services:
   provision:
     image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     entrypoint: ["/bin/sh", "-ec"]
-    # $$ so the container's shell expands these from `environment:` below; a single $ would be
-    # filled in by Compose from the host, where they aren't set (blank user and database).
-    command: >-
-      psql -X -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
-      -f /opt/aegis/bootstrap.sql
-      && /bin/sh /opt/aegis/logins.sh
+    # One list item = one argument, so `sh -ec` gets the whole script (a plain string would be split
+    # into words and sh would run only "psql"). $$ leaves the variables for the container's shell,
+    # which has them from `environment:`; Compose would fill a single $ from the host (blank).
+    command:
+      - >-
+        psql -X -v ON_ERROR_STOP=1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+        -f /opt/aegis/bootstrap.sql
+        && /bin/sh /opt/aegis/logins.sh
     environment:
       PGHOST: db
       POSTGRES_DB: aegis
