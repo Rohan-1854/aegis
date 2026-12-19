@@ -83,4 +83,3 @@ GitHub documents rate-limit responses as 403 or 429. The scanner treats either a
 - Up to 5 reports retained per integration, each at most 1 MiB as compact UTF-8 JSON.
 - The API scanner client accepts at most 8 MiB of identity-encoded response bytes before JSON decoding.
 - Scanner-side archive and parser bounds are documented in `readme/code-guard.md` and the threat model.
-

@@ -417,4 +417,3 @@ def report_repo(rid: str, user: User = Depends(current_user), db: Session = Depe
     if not report or _aware(report.created_at) < utcnow() - REPORT_FRESHNESS:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No recent verified report")
     return {**report.result, "id": report.id}
-
