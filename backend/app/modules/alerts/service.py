@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.db import utcnow
 from app.modules.alerts import senders
 from app.modules.alerts.models import AlertChannel, AlertDelivery, Notification
+from app.modules.alerts.notifier_client import deliver as notify_external
 from app.modules.alerts.templates import ALERT_TEMPLATES as EXTERNAL, GENERIC_TEMPLATE as _GENERIC
 
 log = logging.getLogger("aegis.alerts")
