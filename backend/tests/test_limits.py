@@ -7,7 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi import APIRouter
-from redis.exceptions import ConnectionError, NoPermissionError
+from redis.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    ConnectionError,
+    NoPermissionError,
+    OutOfMemoryError,
+    TimeoutError,
+)
 
 from app import main
 from app.core import security
@@ -169,6 +176,49 @@ def test_connection_refusal(client, monkeypatch):
             assert client.get("/api/vault/keys").status_code == 200
         finally:
             shared.client.close()
+
+
+@pytest.mark.parametrize("error", [OutOfMemoryError, AuthenticationError, AuthorizationError, NoPermissionError])
+def test_vault_keys_fail_closed_on_non_transport_redis_errors(client, monkeypatch, error):
+    def fail(*args):
+        raise error("Redis failure")
+
+    monkeypatch.setattr(security.limiter, "retry_after", fail)
+    assert client.post("/api/scamcheck", headers=ORIGIN, json={"content": "hi"}).status_code == 503
+    _, token = make_user("non-transport")
+    as_user(client, token)
+    assert client.get("/api/vault/keys").status_code == 503
+
+
+@pytest.mark.parametrize("error", [ConnectionError, TimeoutError])
+def test_vault_keys_remain_available_on_transport_errors(client, monkeypatch, error):
+    _, token = make_user("transport")
+    as_user(client, token)
+
+    def down(*args):
+        raise error("Redis unavailable")
+
+    monkeypatch.setattr(security.limiter, "retry_after", down)
+    assert client.get("/api/vault/keys").status_code == 200
+
+
+@pytest.mark.skipif(not os.environ.get("TEST_REDIS_OOM_PORT"), reason="dedicated saturated Redis service required")
+def test_real_redis_oom_fails_closed_for_vault_keys(client, monkeypatch):
+    settings = Settings(redis_host="127.0.0.1", redis_port=int(os.environ["TEST_REDIS_OOM_PORT"]),
+                        redis_password=os.environ["TEST_REDIS_PASSWORD"])
+    saturated = RedisLimiter(settings)
+    monkeypatch.setattr(security, "limiter", saturated)
+    _, token = make_user("real-oom")
+    as_user(client, token)
+    try:
+        assert saturated.client.ping()
+        with pytest.raises(OutOfMemoryError):
+            saturated.retry_after("saturation-preflight", 1, 60)
+        response = client.get("/api/vault/keys")
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Rate limiting temporarily unavailable."
+    finally:
+        saturated.client.close()
 
 
 @pytest.mark.skipif(not os.environ.get("TEST_REDIS_PORT"), reason="dedicated Redis service required")
