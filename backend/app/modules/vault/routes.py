@@ -229,6 +229,9 @@ def _get_file(db: Session, vault_id: str, file_id: str) -> VaultFile:
 
 
 def _used_bytes(db: Session, owner_id: str) -> int:
+    if db.get_bind().dialect.name == "postgresql":
+        # A family member cannot list files in the owner's other vaults.
+        return db.scalar(select(func.aegis_usage(owner_id)))
     return db.scalar(
         select(func.coalesce(func.sum(VaultFile.total_bytes), 0))
         .join(Vault, Vault.id == VaultFile.vault_id).where(Vault.owner_id == owner_id)

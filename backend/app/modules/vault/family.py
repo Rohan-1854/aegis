@@ -82,6 +82,11 @@ def delete_family(vault_id: UUID, request: Request, user: User = Depends(current
 @router.get("/vaults/{vault_id}/members")
 def list_members(vault_id: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     _membership(db, vault_id, user)
+    if db.get_bind().dialect.name == "postgresql":
+        roster = func.aegis_roster(vault_id).table_valued(
+            "user_id", "display_name", "username", "role", "public_key", "enc_pin", "added_at")
+        return [{**dict(row), "public_key": _b64u(row.public_key) if row.public_key else None,
+                 "added_at": row.added_at.isoformat()} for row in db.execute(select(roster)).mappings()]
     rows = db.execute(
         select(VaultMember, User, UserKeys).join(User, User.id == VaultMember.user_id)
         .join(UserKeys, UserKeys.user_id == VaultMember.user_id, isouter=True).where(VaultMember.vault_id == vault_id)
@@ -97,10 +102,15 @@ def leave(vault_id: UUID, request: Request, user: User = Depends(current_user), 
     if m.role == "owner":
         raise HTTPException(status.HTTP_409_CONFLICT, "The owner can't leave. Delete the vault instead.")
     v = db.get(Vault, vault_id)
-    db.delete(m)
-    v.needs_rotation = True  # the owner's next unlock re-keys the vault without this member
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(select(func.aegis_leave(vault_id))):
+            raise HTTPException(409, "Membership has already changed")
+    else:
+        db.delete(m)
+        v.needs_rotation = True
     db.commit()
-    record(db, "vault.member_left", "success", request, user_id=user.id, details={"vault": vault_id})
+    record(db, "vault.member_left", "success", request, user_id=user.id,
+           details={"vault": vault_id, "owner": v.owner_id})
     return Response(status_code=204)
 
 
@@ -178,12 +188,20 @@ def confirm_invite(vault_id: UUID, invite_id: UUID, body: ConfirmMember, request
 
 
 # ------------------------------------------------------------------ invites (invitee side)
+def _invite_preview(db, iid):
+    if db.get_bind().dialect.name != "postgresql":
+        return db.get(VaultInvite, iid)
+    preview = func.aegis_invite(iid).table_valued(
+        "id", "vault_id", "created_by", "expires_at", "status", "accepted_user_id", "display_name")
+    return db.execute(select(preview)).one_or_none()
+
+
 @router.get("/invites/{invite_id}", dependencies=[Depends(rate_limit("vault_invite_view", "rate_limit_auth"))])
 def view_invite(invite_id: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    inv = db.get(VaultInvite, invite_id)
+    inv = _invite_preview(db, invite_id)
     if not inv:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite doesn't exist or was cancelled")
-    inviter = db.get(User, inv.created_by)
+    inviter = inv if db.get_bind().dialect.name == "postgresql" else db.get(User, inv.created_by)
     already = db.scalar(select(VaultMember).where(VaultMember.vault_id == inv.vault_id, VaultMember.user_id == user.id))
     return {
         "id": inv.id, "vault_id": inv.vault_id, "inviter": inviter.display_name if inviter else "Someone",
@@ -194,7 +212,7 @@ def view_invite(invite_id: UUID, user: User = Depends(current_user), db: Session
 
 @router.post("/invites/{invite_id}/accept", dependencies=[Depends(rate_limit("vault_invite_accept", "rate_limit_auth"))])
 def accept_invite(invite_id: UUID, body: AcceptInvite, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    inv = db.get(VaultInvite, invite_id)
+    inv = _invite_preview(db, invite_id)
     if not inv:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite doesn't exist or was cancelled")
     if _aware(inv.expires_at) < utcnow():
@@ -205,9 +223,14 @@ def accept_invite(invite_id: UUID, body: AcceptInvite, request: Request, user: U
         raise HTTPException(status.HTTP_409_CONFLICT, "You're already in this vault")
     if not db.get(UserKeys, user.id):
         raise HTTPException(status.HTTP_409_CONFLICT, "Set up your own vault first")
-    inv.status, inv.accepted_user_id, inv.mac = "accepted", user.id, body.mac
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(select(func.aegis_accept_invite(invite_id, body.mac))):
+            raise HTTPException(409, "This invite is no longer available")
+    else:
+        inv.status, inv.accepted_user_id, inv.mac = "accepted", user.id, body.mac
     db.commit()
-    record(db, "vault.invite_accepted", "success", request, user_id=user.id, details={"vault": inv.vault_id, "invite": inv.id})
+    record(db, "vault.invite_accepted", "success", request, user_id=user.id,
+           details={"vault": inv.vault_id, "invite": inv.id, "owner": inv.created_by})
     return {"ok": True}
 
 

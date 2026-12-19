@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from webauthn import (
     generate_authentication_options,
@@ -37,7 +37,6 @@ from webauthn.helpers.structs import (
 from app.core.config import get_settings
 from app.core.db import Challenge, Credential, User, WebSession, get_db, new_id
 from app.core.tenant import bind_identity, lookup
-from sqlalchemy import func
 from app.core.security import (
     _aware,
     create_session,
