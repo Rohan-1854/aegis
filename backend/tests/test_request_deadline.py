@@ -158,3 +158,32 @@ def test_lookup_errors_still_surface(monkeypatch):
     monkeypatch.setattr(netguard, "validate_url", lambda u: ("http", "drip.test", 80, "/"))
     _, r = _timed(timeout=1.0, deadline=5.0)
     assert isinstance(r, BlockedRequest) and "non-public" in str(r)
+
+
+def test_abandoned_lookups_are_bounded_and_the_bound_fails_closed(monkeypatch):
+    """Abandoned lookups keep a thread until the OS resolver returns; they can't pile up."""
+    monkeypatch.setattr(netguard, "_lookups", threading.BoundedSemaphore(2))
+    release = threading.Event()
+    calls = []
+
+    def stuck(host, port, resolver=False):
+        calls.append(host)
+        release.wait(10)
+        return "127.0.0.1"
+
+    monkeypatch.setattr(netguard, "resolve_public", stuck)
+    monkeypatch.setattr(netguard, "validate_url", lambda u: ("http", "drip.test", 9, "/"))
+    for _ in range(2):  # fill the bound with lookups the callers abandon at their deadline
+        _, r = _timed(timeout=1.0, deadline=0.2)
+        assert str(r) == "deadline"
+    threads = threading.active_count()
+    took, r = _timed(timeout=1.0, deadline=5.0)
+    assert isinstance(r, BlockedRequest) and str(r) == "resolver busy"
+    assert took < 0.2  # refused at once, not queued
+    assert len(calls) == 2 and threading.active_count() <= threads  # no new lookup thread
+    release.set()  # the stuck lookups end; their slots come back
+    for _ in range(50):
+        if netguard._lookups._value == 2:
+            break
+        time.sleep(0.05)
+    assert netguard._lookups._value == 2

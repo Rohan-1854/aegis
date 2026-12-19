@@ -164,6 +164,10 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
 
 DEADLINE = 15.0  # whole safe_request call, every hop included (policy value; see _Watchdog)
+# Lookups in flight at once, abandoned ones included (they run until the OS resolver gives up).
+# Below the scanner container's pids_limit (128, infra/docker-compose.yml), which counts threads.
+MAX_LOOKUPS = 32
+_lookups = threading.BoundedSemaphore(MAX_LOOKUPS)
 
 
 class _Watchdog:
@@ -226,15 +230,23 @@ class _Watchdog:
         waiting at the deadline or on cancellation. The abandoned lookup ends by the OS resolver's
         own timeout; its answer is discarded, so it can never lead to a connection."""
         box: dict = {}
+        if not _lookups.acquire(blocking=False):  # full: refuse rather than add another thread
+            raise BlockedRequest("resolver busy")
 
         def run():
             try:
                 box["ok"] = fn(*args, **kwargs)
             except BaseException as e:  # re-raised in the caller's thread
                 box["err"] = e
+            finally:
+                _lookups.release()  # when the lookup really ends, not when the caller gives up
 
         t = threading.Thread(target=run, daemon=True)
-        t.start()
+        try:
+            t.start()
+        except BaseException:
+            _lookups.release()
+            raise
         while t.is_alive():
             t.join(min(self.TICK, max(0.0, self.remaining())))
             if t.is_alive():
