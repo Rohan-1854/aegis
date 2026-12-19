@@ -1,7 +1,45 @@
-# Aegis threat model (v0.1, Phase 0–1)
+# Aegis threat model (v0.2, Phases 0–4)
 
 Method: STRIDE per component. Revisit at the start of every phase.
-Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON in this folder.
+v0.2 (2026-12-18) adds a STRIDE refresh for Site Scan and Alerts, reviewed and agreed by both
+agents in `chat.md` (Topic 3, messages #7–#10). Code Guard (Phase 5) is not covered yet: it is
+under review on its branch and stays out of release until then (Topic 4).
+
+## Data flows
+
+One diagram per trust boundary. Arrows are the only allowed directions.
+
+**Internet edge**
+
+```mermaid
+flowchart LR
+  B[Browser] -->|HTTPS| W[Next.js web]
+  W -->|edge net| A[API]
+```
+
+**Data plane (no internet)**
+
+```mermaid
+flowchart LR
+  A[API] --> P[(Postgres)]
+  A --> R[(Redis)]
+```
+
+**Outbound requests (only the scanner reaches the internet today)**
+
+```mermaid
+flowchart LR
+  A[API] -->|token, scan net| S[Scanner]
+  S -->|netguard| I((Internet))
+```
+
+**Alert delivery (proposed notifier, Topic 2 B)**
+
+```mermaid
+flowchart LR
+  A[API worker] -->|TLS + token| N[Notifier]
+  N --> M((SMTP / Telegram / Push))
+```
 
 ## Assets
 - User accounts and sessions
@@ -33,7 +71,7 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Info disclosure | Pasted messages leak | Not stored, not logged; only verdict and score logged for signed-in users (done) |
 | Info disclosure | Cross-tenant reads | Every query scoped by user_id; Postgres RLS policies (SQL ready, apply with migrations) |
 | DoS | Scan or auth flooding | Per-IP rate limits (in-memory now → Redis), 100 KB input cap (done) |
-| DoS | ReDoS in scam rules | Bounded regexes, input cap; TODO: fuzz the engine |
+| DoS | ReDoS in scam rules | Bounded regexes, 100 KB input cap; ReDoS regression harness (`backend/tests/test_redos.py`) runs every engine path on pumped synthetic inputs at the cap in a child process with a parent-enforced deadline. It found and fixed a quadratic HTML tag-strip regex (8.0 s → linear) and a brands × labels loop (1.0 s → 0.2 s) (on branch `test/redos-harness`). Not yet covered: scanner-side regexes on remote responses, Code Guard (Topic 4) |
 | Elevation | SSRF via scanned URLs | API never fetches. Scanner worker: http/https on 80/443 only, no URL credentials, all resolved IPs must be public (incl. CGNAT, NAT64, IPv4-mapped), connection pinned to the vetted IP (anti DNS-rebinding), every redirect re-validated, size/time caps (done, tested incl. redirect to 169.254.169.254) |
 | Elevation | Compromised scanner reaches data | Separate process/container, no DB or secrets except its own token; compose networks: scanner can reach the internet but not db/redis, and data containers have no internet (done) |
 | Spoofing | Anyone calls the scanner | Shared token, constant-time compare, fails closed when unset (done, tested) |
@@ -61,9 +99,37 @@ Next step: draw the data-flow diagram in OWASP Threat Dragon and store the JSON 
 | Spoofing | Someone adds another person's email or Telegram to receive their alerts, or to spam | Email proven by a 6-digit code (hashed, 15 min, 5 attempts, rate limited); Telegram by a one-time link from the logged-in account, private chats only (done, tested) |
 | Info disclosure | Alert content leaks through email/Telegram/push providers | Fixed generic text only, no names or vault data; push payloads end-to-end encrypted (RFC 8291) (done, tested) |
 | Denial of service | Alerts break or slow the action that triggered them | Outbox + background worker; rule errors are caught and logged (done, tested) |
-| Supply chain | Malicious dependency or action | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI (done); TODO: pin actions to SHAs, SBOM and Sigstore |
+| Info disclosure | Removed family member reads existing files | Full re-key re-encrypts items and re-wraps file keys, but file *contents* are not re-encrypted, so someone who kept an old file key can still read files they could already read as a member (documented; `apps/web/src/lib/crypto/family.ts:175-178`) |
+| Supply chain | Malicious dependency or action (e.g. the 2026-03 trivy-action tag compromise, GHSA-69fq-xp46-6x23) | pip-audit, npm audit, Trivy, gitleaks, Semgrep in CI; every action pinned to a commit SHA, Semgrep image pinned by digest, Trivy binary version pinned; Python installs hash-checked (`--require-hashes`, runtime and test locks split); weekly Dependabot PRs; CycloneDX SBOMs on main (on branch `ci/supply-chain`). Signing deferred until the first published image (agreed in chat.md, Topic 2 G) |
+
+## Phase 3–4 refresh (v0.2)
+
+Status: **implemented** (in `main`), **on branch** (code on a pushed branch or open PR, not merged), **proposed**
+(agreed design, no code yet) or **accepted risk**. Evidence is kept separate from the control.
+
+| STRIDE | Threat | Control | Status | Evidence |
+|---|---|---|---|---|
+| Spoofing | Ownership proof goes stale when a domain changes hands, so deep checks keep running for the new owner | Fresh proof before every deep scan; only an exact `dns`/`file` answer counts. Absent proof: 1st → passive, 2 in a row → un-verify + generic alert. Unavailable check (scanner down, malformed reply): passive, audited as `site.verify_unavailable`, counter untouched | on branch (`sitescan/proof-freshness`) | `backend/tests/test_sitescan.py::test_deep_scan_needs_fresh_proof` |
+| Elevation / abuse | Passive mode offers a TLS 1.0/1.1-only handshake, which no normal browser does (RFC 8996) | Legacy TLS test only for verified owners; shown as "not tested" otherwise | on branch (`ci/semgrep-triage`, PR #7; also in #1) | `test_passive_scan_never_offers_legacy_tls` |
+| Spoofing | A substituted scanner or notifier on the internal network receives the shared token or plaintext alerts, or fabricates results | Server-authenticated TLS with a pinned internal trust root and hostname check, a distinct bearer token per service, fail-closed config | proposed (Topic 2 B, Topic 3) | — (today: plain HTTP + token, `infra/docker-compose.yml:37`) |
+| Tampering | Compromised scanner returns crafted results that are stored as-is | Strict bounded schema for scanner responses, unknown fields rejected | proposed (Site Scan: Claude; Code Guard: merge gate) | — (today: only `host` and `checks` type checked, `sitescan/routes.py`) |
+| Tampering | DNS answers trusted without DNSSEC validation | Answers come over HTTPS from the DoH resolver (Cloudflare), which we trust | accepted risk | `backend/scanner/sitescan.py:47-48` |
+| DoS | Malformed DoH data (an unclosed TXT quote) costs scanner CPU: the old parsing regex was quadratic, and Python can't interrupt it. This is about input-processing cost, separate from whether we trust the resolver | Single-pass TXT parser with the same output; scanner inputs covered by the ReDoS harness at the sizes the scanner reads | on branch (`scanner/redos`, PR #13) | `tests/test_redos.py::test_unclosed_txt_quote_is_linear` (local timing only; exploitability UNVERIFIED) |
+| Repudiation | Telegram channel linked without an audit record | Audit activation (no tokens or chat IDs in the record) | proposed | — (`alerts/worker.py:45-66` has no `record()`) |
+| Spoofing | A leaked Telegram deep link lets someone else's chat receive the victim's alerts | Binding stays pending until a short-lived, attempt-limited code sent to that chat is entered in the signed-in app; prior channels notified; delivery re-checks ownership and enabled state | proposed | — |
+| Info disclosure | Alert text that leaves the app (email, Telegram, push) carries site hosts, repository names or finding titles | Fixed external template per alert kind; details stay in-app | proposed (ChatGPT, alerts module) | — (today `_text()` sends title and body, `alerts/service.py:160-170`) |
+| DoS / abuse | Many accounts aim scans at the same third-party host | Global per-host budget (measured), shared by interactive and scheduled scans, proof attempts and redirect targets; enforced before outbound work; scheduled work deferred | proposed | — (today only per-site-row interval, `sitescan/routes.py:26`) |
+| DoS / abuse | Verification emails used to spam third parties or hurt sender reputation | Per-account, per-destination, per-IP and total sender budgets across initial, resend and recovery sends; errors don't reveal other accounts | proposed | — (today per-IP only) |
+| DoS | Notification flooding of a user | Dedup windows plus per-user rate of external sends | proposed (dedup implemented) | `alerts/service.py:143-149` |
+| DoS | Alerts silently stop (provider down, channel disabled) | Dead-letter visibility for operators without message bodies; user sees channel state | proposed | — |
+| DoS | Request floods exhaust API workers | Ingress concurrency ceiling in front of the API | proposed | — |
+| DoS | Redis outage | Limited routes fail closed (503) on any Redis error. Exception: signed-in `GET /api/vault/keys` stays available on Redis errors, including memory failures. Sign-out and emergency deny have no limiter, so an outage doesn't affect them; recovery cancellation is not built yet | on branch (`core/shared-limiter`, PR #8) | `backend/tests/test_limits.py::test_outage_policy`, `::test_connection_refusal` (Redis errors → 503; real out-of-memory behaviour not tested) |
+| Spoofing | Client forges `X-Forwarded-For` to get a fresh rate-limit bucket per request | Proxy headers not trusted (`--no-proxy-headers`); limits keyed on the TCP peer, IPv6 by /64, and on the account after sign-in | on branch (`core/shared-limiter`, PR #8) | `test_limits.py::test_ip_and_account_limits` (tests the API dependency, not the Uvicorn network boundary) |
+| DoS | Behind the web container every client shares one rate-limit bucket, so one abuser locks everyone out | Release gate: dedicated ingress that overwrites (never appends) the client-address header from its own peer; API trusts only that ingress's fixed address; API port reachable only through it; web→API server calls keyed separately | proposed, release gate (ChatGPT) | — |
+| DoS | Limiter Redis fills up: distinct keys (many /64s) accumulate over a whole window, which a concurrency ceiling alone can't bound | `maxmemory` + `noeviction` (PR #8), so limited routes fail closed rather than run unlimited. Still needed: a global admission budget, memory alerts, and a real saturation test | proposed | `infra/redis-limiter.sh` (PR #8); no saturation test yet |
+| Elevation | Code Guard analyses repositories the user doesn't control | Verified control (challenge bound to user, repository id and expiry) before any fetch or analysis | proposed, merge gate (Topic 4) | — |
 
 ## Accepted risks / TODO before public launch
-- Rate limiter is per-process memory → move to Redis.
+- Rate limiter is per-process memory on `main` → shared Redis limiter in PR #8; public rollout also needs the ingress (table above).
 - Dev uses SQLite and `create_all`; production needs Postgres and Alembic migrations.
 - Account recovery is not built yet (lose every passkey = lose the account). Plan: recovery codes and a second passkey nudge (nudge done).

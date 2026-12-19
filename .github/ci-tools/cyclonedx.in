@@ -1,0 +1,3 @@
+# Regenerate with:
+#   uv pip compile --universal --python-version 3.13 --generate-hashes cyclonedx.in -o cyclonedx.txt
+cyclonedx-bom==9.0.2

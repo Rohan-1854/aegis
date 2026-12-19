@@ -146,6 +146,8 @@ def impersonated_brand(host: str) -> str | None:
     ext = _extract(host)
     sld = ext.domain
     labels = [l for l in host.split(".") if l]
+    # Computed once (not per brand): a pasted "host" can hold tens of thousands of labels.
+    sub_labels = set(labels[: max(0, len(labels) - len(reg.split(".")))])
     for brand, official in data.BRANDS.items():
         if reg in official:
             return None  # it IS an official domain
@@ -161,8 +163,7 @@ def impersonated_brand(host: str) -> str | None:
             if len(brand) >= 5 and levenshtein(stripped, brand) == 1:
                 return brand  # e.g. paypai, amazn
         # brand used as a subdomain of someone else's domain: paypal.com.evil.xyz
-        sub_labels = labels[: max(0, len(labels) - len(reg.split(".")))]
-        if brand in sub_labels or any(o.split(".")[0] == l for o in official for l in sub_labels):
+        if brand in sub_labels or any(o.split(".")[0] in sub_labels for o in official):
             return brand
     return None
 
@@ -387,7 +388,9 @@ def analyse_email(raw: str) -> tuple[list[Signal], str]:
                 continue
             if ctype == "text/html":
                 hrefs = re.findall(r"""href\s*=\s*["']([^"']+)""", content, re.I)
-                content = re.sub(r"<[^>]+>", " ", content) + "\n" + "\n".join(hrefs)
+                # [^<>] (not [^>]): with "<" excluded each match attempt stops at the next "<",
+                # so a run of unclosed "<" is linear instead of quadratic (found by test_redos).
+                content = re.sub(r"<[^<>]*>", " ", content) + "\n" + "\n".join(hrefs)
             body_parts.append(content)
         fn = part.get_filename()
         if fn and fn.lower().endswith(data.DANGEROUS_EXTENSIONS + (".html", ".htm", ".svg")):

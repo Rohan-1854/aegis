@@ -304,7 +304,9 @@ def legacy_tls_accepted(host: str, timeout: float = 5.0) -> bool | None:
     ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # we only ask "would you talk TLS 1.1?"
     try:
         ctx.minimum_version, ctx.maximum_version = ssl.TLSVersion.TLSv1, ssl.TLSVersion.TLSv1_1
-        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+        # Deliberate: this probe asks whether the server still accepts TLS 1.0/1.1 (RFC 8996), so it must offer
+        # legacy ciphers. Never used for data; run only for verified owners (scanner/sitescan.py run()).
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")  # nosemgrep: python.lang.security.audit.insecure-transport.ssl.no-set-ciphers.no-set-ciphers
     except (ValueError, ssl.SSLError):
         return None
     try:
