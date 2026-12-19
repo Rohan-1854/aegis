@@ -60,7 +60,6 @@ export default function CodeGuardPage() {
 
   useEffect(() => {
     let live = true;
-    setReport(null);
     const repo = repos?.find((x) => x.id === selected);
     if (!repo?.last) return;
     codeApi.report(repo.id).then((r) => { if (live) setReport(r); }).catch(() => {});
@@ -68,7 +67,7 @@ export default function CodeGuardPage() {
   }, [selected, repos]);
 
   const current = repos?.find((x) => x.id === selected) ?? null;
-  const shown = report && current && report.repo.toLowerCase() === current.repo.toLowerCase() ? report : null;
+  const shown = current?.last && report && report.repo.toLowerCase() === current.repo.toLowerCase() ? report : null;
 
   function upsert(repo: CodeRepo) {
     setRepos((list) => list ? (list.some((x) => x.id === repo.id)
