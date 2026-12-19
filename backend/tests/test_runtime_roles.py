@@ -1,6 +1,7 @@
 """Real, unprivileged database principals. The API test fixture separately seeds data."""
 import os
 import secrets
+from datetime import timedelta
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -9,12 +10,13 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from app.core.config import get_settings
-from app.core.db import AuditEvent, Credential, SessionLocal, WebSession, engine
+from app.core.db import AuditEvent, Credential, SessionLocal, WebSession, engine, new_id, utcnow
 from app.core.security import _load_session
 from app.core.tenant import bind_identity, lookup
 from app.modules.audit.service import record
 from app.modules.sitescan.models import Site, SiteScan
-from app.modules.vault.models import UserKeys, VaultHealth
+from app.modules.vault.models import (EmergencyGrant, UserKeys, Vault, VaultFile, VaultHealth,
+                                     VaultItem, VaultMember)
 from tests.test_vault_api import make_user
 
 pytestmark = pytest.mark.skipif(not os.getenv("AEGIS_TEST_DATABASE_URL"), reason="requires disposable Postgres")
@@ -149,3 +151,94 @@ def test_independent_writers_cannot_read_same_uncommitted_tip(runtime):
         holder.scalar(sa.select(sa.func.aegis_audit_tip()))
         assert not pool.submit(contender).result(timeout=5)
     assert contender()
+
+
+def test_forged_audit_subject_denied(runtime):
+    a, _ = make_user("actor")
+    b, _ = make_user("other")
+    with Session(runtime) as db:
+        bind_identity(db, a)
+        with pytest.raises(sa.exc.ProgrammingError, match="Audit subject denied"):
+            record(db, "test.forged", "success", user_id=b)
+
+
+@pytest.fixture
+def shared_data():
+    owner, _ = make_user("owner")
+    member, _ = make_user("member")
+    personal, family, secret, shared, grant = [new_id() for _ in range(5)]
+    with SessionLocal() as seed:
+        seed.add_all([Vault(id=family, owner_id=owner, kind="family"),
+                      Vault(id=personal, owner_id=owner, kind="personal")])
+        seed.flush()
+        for vid, iid in ((personal, secret), (family, shared)):
+            seed.add(VaultMember(vault_id=vid, user_id=owner, role="owner", wrapped_vk={}))
+            seed.add(VaultItem(id=iid, vault_id=vid, data={}, enc_key={}))
+        seed.add(VaultMember(vault_id=family, user_id=member, role="member", wrapped_vk={}))
+        seed.add(EmergencyGrant(id=grant, vault_id=personal, owner_id=owner, status="active",
+                                contact_user_id=member, enc_secret={}, wrapped_vk={"v": 1}, wait_hours=24,
+                                expires_at=utcnow() + timedelta(days=1)))
+        seed.flush()
+        for state in ("uploading", "complete"):
+            seed.add(VaultFile(id=new_id(), vault_id=personal, item_id=secret, status=state,
+                               enc_key={}, enc_meta={}, total_bytes=42, chunk_count=1))
+        seed.commit()
+    return owner, member, personal, family, secret, shared, grant
+
+
+def test_family_write_boundaries_and_cascades(runtime, shared_data):
+    owner, member, personal, family, secret, shared, _ = shared_data
+    with Session(runtime) as db:
+        bind_identity(db, member)
+        assert db.scalars(sa.select(VaultItem.id)).all() == [shared]
+        assert db.scalar(sa.select(sa.func.aegis_usage(owner))) == 84
+        assert db.scalar(sa.select(VaultFile.id)) is None
+        assert db.execute(sa.update(VaultItem).where(VaultItem.id == shared).values(version=2)).rowcount == 1
+        db.commit()
+        for obj in (VaultItem(id=new_id(), vault_id=personal, data={}, enc_key={}),
+                    VaultFile(id=new_id(), vault_id=family, item_id=secret, enc_key={}, enc_meta={},
+                              total_bytes=42, chunk_count=1)):
+            db.add(obj)
+            with pytest.raises(sa.exc.ProgrammingError) as denied:
+                db.flush()
+            assert denied.value.orig.sqlstate == "42501"
+            db.rollback()
+        assert db.execute(sa.delete(Vault).where(Vault.id == family)).rowcount == 0
+        assert db.scalar(sa.select(sa.func.aegis_leave(family)))
+        db.commit()
+        assert db.scalar(sa.select(VaultItem.id)) is None
+    with Session(runtime) as db:
+        bind_identity(db, owner)
+        assert db.get(Vault, family).needs_rotation
+        assert db.execute(sa.delete(Vault).where(Vault.id == family)).rowcount == 1
+        db.commit()
+        assert db.scalars(sa.select(VaultItem.id)).all() == [secret]
+
+
+def test_contact_read_only_after_wait_and_revocation(runtime, shared_data):
+    _, member, personal, _, secret, _, grant = shared_data
+    with Session(runtime) as db:
+        bind_identity(db, member)
+        assert not db.scalar(sa.select(sa.func.aegis_released(personal)))
+        assert db.scalar(sa.select(sa.func.aegis_request_access(grant)))
+        db.commit()
+        projection = sa.func.aegis_contact(grant).table_valued("wrapped_vk")
+        assert db.scalar(sa.select(projection.c.wrapped_vk)) is None
+        assert db.execute(sa.update(EmergencyGrant).where(EmergencyGrant.id == grant)
+                          .values(requested_at=utcnow() - timedelta(days=2))).rowcount == 0
+        assert db.get(VaultItem, secret) is None
+        db.commit()
+        with SessionLocal() as seed:
+            seed.get(EmergencyGrant, grant).requested_at = utcnow() - timedelta(days=2)
+            seed.commit()
+        assert db.scalar(sa.select(projection.c.wrapped_vk)) == {"v": 1}
+        assert db.get(VaultItem, secret)
+        assert db.scalars(sa.select(VaultFile.status)).all() == ["complete"]
+        assert db.execute(sa.delete(VaultItem).where(VaultItem.id == secret)).rowcount == 0
+        assert db.execute(sa.update(VaultItem).where(VaultItem.id == secret).values(version=2)).rowcount == 0
+        db.commit()
+        with SessionLocal() as seed:
+            seed.delete(seed.get(EmergencyGrant, grant))
+            seed.commit()
+        assert db.scalar(sa.select(VaultItem.id).where(VaultItem.id == secret)) is None
+        assert db.scalar(sa.select(projection.c.wrapped_vk)) is None

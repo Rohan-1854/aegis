@@ -47,6 +47,8 @@ def record(
     user_id: str | None = None,
     details: dict | None = None,
 ) -> AuditEvent:
+    # Finish mutations first. Never acquire the global audit lock while holding
+    # business row locks. Only verify_chain recomputes the canonical Python digest.
     with _chain_lock:
         postgres = db.get_bind().dialect.name == "postgresql"
         if postgres:
