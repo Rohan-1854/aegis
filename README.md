@@ -12,7 +12,7 @@ Alerts, Code Guard, AI Guard and Home Net, all behind a single passkey login and
 | 2 | Vault (zero-knowledge): recovery key, passkey unlock, encrypted items, files and ID scans, family vaults, emergency access, breach check, vault health → Security Score ([design](docs/design/VAULT.md)) | **Done** |
 | 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | **Done** |
 | 4 | Alerts: in-app bell, browser/phone push, email and Telegram; new-device sign-ins, emergency access, breached passwords, website regressions; weekly site rescans ([design](docs/design/ALERTS.md)) | **Done** |
-| 5 | Code Guard: security check-up for a public GitHub repository you prove you control (leaked-secret indicators, vulnerable dependencies via optional OSV.dev, GitHub Actions risks, housekeeping) ([guide](readme/code-guard.md)) | **In progress**: scanner merged (PR #41); API and dashboard in review (PR #45) |
+| 5 | Code Guard: security check-up for a public GitHub repository you prove you control (leaked-secret indicators, vulnerable dependencies via optional OSV.dev, GitHub Actions risks, housekeeping) ([guide](readme/code-guard.md)) | **Done** (PR #41, #45) |
 | 6–8 | AI Guard, Home Net, hardening | Planned |
 
 More: [readme/](readme/README.md) has a guide per module and the [changelog](readme/CHANGELOG.md).
