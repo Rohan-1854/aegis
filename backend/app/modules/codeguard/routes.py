@@ -313,8 +313,7 @@ def verify_repo(rid: str, request: Request, user: User = Depends(current_user), 
         result = scanner_client.verify(full_name, digest, repo_id=repo_id)
     except scanner_client.CodeGuardError as exc:
         _scanner_failure(db, rid, user, request, snap, exc)
-    # Serialize report insertion and retention for this integration. Without the row lock,
-    # simultaneous scans could each prune the same oldest row and exceed KEEP_REPORTS.
+    # Recheck state under a row lock after scanner work; a concurrent reissue must win cleanly.
     current = _repo_for_update(db, rid, user)
     if not _same(current, snap):
         db.rollback()
@@ -378,7 +377,9 @@ def scan_repo(rid: str, request: Request, options: ScanOptions | None = None,
                                      osv_opt_in=options.osv_opt_in if options else False)
     except scanner_client.CodeGuardError as exc:
         _scanner_failure(db, rid, user, request, snap, exc)
-    current = _repo(db, rid, user)
+    # Serialize report insertion and retention for this integration. Without the row lock,
+    # simultaneous scans could each prune the same oldest row and exceed KEEP_REPORTS.
+    current = _repo_for_update(db, rid, user)
     if not _same(current, snap) or current.state not in {"verified", "unavailable"}:
         db.rollback()
         raise _state_conflict()
