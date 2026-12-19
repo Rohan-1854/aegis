@@ -13,9 +13,9 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
-from scanner import intel, sitescan
+from scanner import codeguard, intel, sitescan
 from scanner.netguard import BlockedRequest, BudgetExceeded
 
 ENV = os.getenv("AEGIS_ENV", "development")
@@ -80,6 +80,49 @@ def site_verify(body: SiteVerifyRequest, x_scanner_token: str | None = Header(de
         return {"method": sitescan.verify(body.host, body.token)}
     except BudgetExceeded:  # fixed text; the API treats any non-200 as "try later", never as no proof
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+class CodeGuardVerifyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repo: str = Field(max_length=300)
+    repo_id: StrictInt | None = Field(default=None, gt=0)  # None on first verification (chat.md #102)
+    challenge_digest: str = Field(pattern=r"^[0-9a-f]{64}$")  # SHA-256 of the challenge; never the challenge
+
+
+class CodeGuardScanRequest(CodeGuardVerifyRequest):
+    repo_id: StrictInt = Field(gt=0)  # required: scans only run on a verified, stored identity
+    owner_id: StrictInt = Field(gt=0)  # stored by the API at verification
+    osv_opt_in: StrictBool = False
+
+
+@app.post("/codeguard-verify")
+def codeguard_verify(body: CodeGuardVerifyRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return codeguard.verify(body.repo, body.repo_id, body.challenge_digest)
+    except (BudgetExceeded, codeguard.GitHubBudgetSpent):  # shared limits, not this repository: busy, no state change
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except BlockedRequest:  # GitHub unreachable or rate-limited: "try later", never "no proof"
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None
+    except ValueError as e:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
+
+
+@app.post("/codeguard-scan")
+def codeguard_scan(body: CodeGuardScanRequest, x_scanner_token: str | None = Header(default=None)):
+    _auth(x_scanner_token)
+    try:
+        return codeguard.run(body.repo, body.repo_id, body.owner_id, body.challenge_digest, osv_opt_in=body.osv_opt_in)
+    except PermissionError:  # fresh proof failed, or the repository id or owner changed: nothing was read
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "not verified") from None
+    except codeguard.Busy:  # one analysis at a time; nothing was downloaded
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "busy") from None
+    except (BudgetExceeded, codeguard.GitHubBudgetSpent):  # shared limits, not this repository: busy, no state change
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
+    except BlockedRequest:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
 

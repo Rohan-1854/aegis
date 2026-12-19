@@ -66,6 +66,8 @@ def scanner_text(target: str, frag: str) -> str:
 def scanner_cases() -> dict[str, tuple[str, str]]:
     out = {f"scanner_{t}:{n}": (f"scanner:{t}", scanner_text(t, f))
            for t in SCANNER_TARGETS for n, f in SCANNER_PUMPS.items()}
+    out.update({f"codeguard:{n}": ("scanner:codeguard", codeguard_text(f))
+                for n, f in {**SCANNER_PUMPS, **CODEGUARD_PUMPS}.items()})
     # Notifier inputs are short (Delivery.email max_length=254; Telegram text over 128 is dropped
     # before matching), so these cases pump to those caps, not the Scam Check cap.
     out.update({f"notifier_email:{n}": ("scanner:notifier_email", pumped(f, EMAIL_CAP)) for n, f in NOTIFIER_PUMPS.items()})
@@ -78,6 +80,24 @@ NOTIFIER_PUMPS = {
     "dots": ".", "dot_label": "a.", "hyphen_label": "a-", "word": "a", "at": "a@", "at_dot": "@a.", "dotdot": "..",
     "tld": "a.bc", "start": "/start ", "start_at": "/start@", "token": "A_-", "space": " ",
 }
+
+
+# Code Guard reads repository files up to MAX_FILE (1 MiB) each. Lines over MAX_LINE (2,000) are
+# skipped by the line-based checks, so each case fills a whole file with lines just under that,
+# which also feeds the whole-text patterns (lockfiles, go.mod, workflows) a 1 MiB input.
+CODEGUARD_PUMPS = {
+    "toml_pkg": '[[package]]\nname = "', "toml_ws": "[[package]] \t", "go_req": "require a.bc/", "go_ver": "a.bc/d v1",
+    "req": "a==", "req_extra": "a[", "aws": "AKIA", "gh": "ghp_", "slack": "xoxb-", "oai": "sk-proj-", "ant": "sk-ant-api01-",
+    "tg": "12345678:AA", "db_url": "postgres://a:", "generic": "api_key=", "generic_q": 'password = "',
+    "expr": "${{ github.event.", "expr_sp": "${{ ", "uses": "- uses: a@", "run": "- run: ", "perm": "permissions: ",
+    "prt": "pull_request_target ", "runs_on": "runs-on: [",
+}
+
+
+def codeguard_text(frag: str) -> str:
+    from scanner.codeguard import MAX_FILE, MAX_LINE
+    line = pumped(frag, MAX_LINE - 10)
+    return "\n".join([line] * (MAX_FILE // (len(line.encode()) + 1)))
 
 
 def run_scanner(target: str, text: str) -> None:
@@ -104,6 +124,14 @@ def run_scanner(target: str, text: str) -> None:
         sitescan.email_checks("example.org", dns)
     elif target == "caa":
         sitescan.dns_checks("example.org", lambda name, rtype: [text])
+    elif target == "codeguard":
+        from scanner import codeguard
+        raw = text.encode()
+        assert len(raw) <= codeguard.MAX_FILE
+        codeguard.secret_hits("app/settings.py", text)
+        codeguard.parse_dependencies({"poetry.lock": raw, "Cargo.lock": raw, "go.mod": raw, "requirements.txt": raw})
+        codeguard.workflow_checks({".github/workflows/ci.yml": raw})
+        codeguard.hygiene_checks(text.splitlines()[:50], False, True)
     elif target == "notifier_email":
         from notifier.main import EMAIL_RE
         assert len(text) <= EMAIL_CAP

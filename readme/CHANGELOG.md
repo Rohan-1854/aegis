@@ -2,11 +2,18 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Code Guard scanner rebuilt to the agreed safety rules (draft, branch `phase5/codeguard-scanner`)
+- Nothing in a repository is read until its owner has proved control of it; every check re-proves it
+  against one exact commit, tied to the repository's permanent ID.
+- Files are read in a separate process with hard time and size limits; an unfinished check gets no grade.
+- Reports never show any part of a leaked secret; no GitHub token is used; dependency lists go to
+  OSV.dev only on opt-in. Code Guard's patterns are now in the ReDoS test suite.
+
 ## Infra: correct health checks for the scanner and worker (PR #43, merged)
 - The scanner and the alerts worker inherited the API's health check, so Docker always showed them
   as unhealthy. The scanner now asks its own health page over its encrypted connection; the worker, which serves nothing, has none.
 
-## Notifier: bounded threads, stable push key, real health check (PR #42)
+## Notifier: bounded threads, stable push key, real health check (PR #42, merged)
 - The notifier runs at most 8 worker threads, well inside its container's process limit.
 - It no longer makes up a push key when none is configured (that key changed on every restart);
   `python -m tools.make_vapid` creates the key pair once, and push stays off until it exists.
@@ -16,11 +23,11 @@ Newest first. Each entry matches a commit on GitHub.
 - Email verification now queues a 10-digit code for the worker to issue and send through the isolated notifier.
 - SMTP, Telegram and Web Push credentials are held by the notifier; Telegram polling now advances past filtered messages.
 
-## CI: record ReDoS timings (branch `ci/redos-timings`)
+## CI: record ReDoS timings (PR #40, merged)
 - The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be
   checked against real CI timings instead of only the dev machine.
 
-## Threat model: slow websites, database logins, measured scan limits (branch `docs/tm-deadline-roles`)
+## Threat model: slow websites, database logins, measured scan limits (PR #39, merged)
 - New row for the 15-second limit on slow websites (PR #36); the database logins and the worker's encrypted scanner
   connection are marked built (PR #38); the per-website limit now cites measured connection counts.
 
