@@ -91,6 +91,39 @@ def test_worker_persists_filtered_telegram_cursor(monkeypatch):
     assert state["telegram_offset"] == "13"
 
 
+def test_failed_telegram_transition_does_not_pin_cursor(monkeypatch):
+    from unittest.mock import Mock
+
+    db = Mock()
+    settings = get_settings().model_copy(update={
+        "alerts_telegram_enabled": True, "telegram_bot_username": "AegisAlertsBot",
+    })
+    monkeypatch.setattr(worker, "get_settings", lambda: settings)
+    monkeypatch.setattr("app.modules.alerts.notifier_client.telegram_updates",
+                        lambda offset: ([{"update_id": 8}, {"update_id": 9}], 12))
+    handler = Mock(side_effect=[RuntimeError(), None])
+    monkeypatch.setattr(worker, "handle_telegram_update", handler)
+    offsets = ["8"]
+    monkeypatch.setattr(worker, "_state", lambda *args: offsets[-1])
+    monkeypatch.setattr(worker, "_set_state", lambda db, key, value: offsets.append(value))
+    worker.poll_telegram(db)
+    db.rollback.assert_called_once()
+    assert offsets == ["8", "9", "10", "12"]
+
+
+def test_telegram_confirmation_template(monkeypatch, tmp_path):
+    client = _client(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(notifier, "_telegram_call", lambda method, body: calls.append(body))
+    headers = {"X-Notifier-Token": "test-notifier-token"}
+    payload = {"channel": "telegram", "chat_id": 42, "template": "telegram_confirm", "code": "01234567"}
+    assert client.post("/v1/deliver", headers=headers, json=payload).status_code == 200
+    assert "01234567" in calls[0]["text"]
+    for changed in ({"code": "0123456789"}, {"template": "telegram_expired"}, {"code": None}):
+        assert client.post("/v1/deliver", headers=headers, json=payload | changed).status_code == 400
+    assert len(calls) == 1
+
+
 def test_notifier_caps_its_worker_threads():
     from anyio import to_thread
     from fastapi.testclient import TestClient

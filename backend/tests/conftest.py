@@ -31,6 +31,31 @@ def fresh_scan_budget(monkeypatch):
 
 
 @pytest.fixture
+def last_email_slot():
+    from datetime import timedelta
+    from sqlalchemy import func, select
+    from app.core.db import SessionLocal, utcnow
+    from app.modules.alerts.models import AlertCodeRequest, EmailBudgetPolicy
+
+    with SessionLocal() as db:
+        existing = db.get(EmailBudgetPolicy, 1)
+        previous = existing.hourly_limit if existing else None
+        used = db.scalar(select(func.count()).select_from(AlertCodeRequest).where(
+            AlertCodeRequest.created_at > utcnow() - timedelta(hours=1)))
+        db.merge(EmailBudgetPolicy(id=1, hourly_limit=used + 1))
+        db.commit()
+    try:
+        yield
+    finally:
+        with SessionLocal() as db:
+            if previous is None:
+                db.delete(db.get(EmailBudgetPolicy, 1))
+            else:
+                db.get(EmailBudgetPolicy, 1).hourly_limit = previous
+            db.commit()
+
+
+@pytest.fixture
 def worker_login():
     from app.core.db import engine
     if engine.dialect.name == "postgresql":

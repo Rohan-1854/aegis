@@ -1,5 +1,6 @@
 """Alerts: rules, delivery/outbox, channels (email, Telegram, push), privacy and access control."""
 import re
+import secrets
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,15 @@ class FakeReq:
 
 
 @pytest.fixture
-def outbox():
+def quota_key(tmp_path, monkeypatch):
+    key = tmp_path / "quota"
+    key.write_text(secrets.token_hex(32), encoding="ascii")
+    monkeypatch.setattr(get_settings(), "email_quota_key_file", str(key))
+    return key
+
+
+@pytest.fixture
+def outbox(quota_key):
     d = Path(get_settings().outbox_dir)
     for f in d.glob("*.eml"):
         f.unlink()
@@ -48,8 +57,8 @@ def sent(monkeypatch):
             notifier._deliver(notifier.Delivery.model_validate(payload))
         elif payload["channel"] == "telegram":
             template = payload["template"]
-            if template == "telegram_linked":
-                text = "Linked. You'll get Aegis security alerts here. You can change or remove this in Aegis under Alerts."
+            if template == "telegram_confirm":
+                text = payload["code"]
             elif template == "telegram_expired":
                 text = "This link has expired or was already used. Create a new one in Aegis under Alerts."
             else:
@@ -157,6 +166,71 @@ def test_alert_failure_never_breaks_the_action(client, monkeypatch):
 
 
 # ------------------------------------------------------------------ email channel
+def test_global_budget_and_missing_key(client, quota_key, last_email_slot):
+    from app.modules.alerts.models import AlertCodeRequest
+    from app.modules.alerts.routes import _address_keys
+
+    url = "/api/alerts/channels/email"
+    uid, token = make_user("budget")
+    as_user(client, token)
+    address = "Budget@example.org"
+    key = quota_key.read_bytes()
+    quota_key.unlink()
+    assert client.post(url, json={"email": address}, headers=ORIGIN).status_code == 503
+    quota_key.write_bytes(key)
+    assert client.post(url, json={"email": address}, headers=ORIGIN).status_code == 202
+    [channel] = client.get("/api/alerts/channels").json()
+    assert client.post(f"/api/alerts/channels/{channel['id']}/resend", headers=ORIGIN).status_code == 429
+    with SessionLocal() as db:
+        row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid)).one()
+        assert row.address_key == _address_keys(address.lower())[0] and "@" not in row.address_key
+        row.status = "failed"
+        db.commit()
+    _, other = make_user("other")
+    as_user(client, other)
+    assert client.post(url, json={"email": "other@example.org"}, headers=ORIGIN).status_code == 429
+    assert client.get("/api/alerts/channels").json() == []
+
+
+def test_quota_key_validation(quota_key, monkeypatch):
+    from app.modules.alerts.routes import validate_quota_keys
+
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", str(quota_key))
+    with pytest.raises(RuntimeError, match="duplicate"):
+        validate_quota_keys()
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", "")
+    quota_key.write_text(secrets.token_hex(31), encoding="ascii")
+    with pytest.raises(RuntimeError, match="Invalid"):
+        validate_quota_keys()
+
+
+def test_destination_budget_counts_legacy_and_keyed_rows(client, quota_key, monkeypatch):
+    from app.modules.alerts.models import AlertCodeRequest
+
+    uid, token = make_user("legacy")
+    as_user(client, token)
+    with SessionLocal() as db:
+        for _ in range(2):
+            db.add(AlertCodeRequest(user_id=uid, channel_id=secrets.token_hex(16),
+                                    address_key="legacy@example.org", status="sent"))
+        db.commit()
+    url = "/api/alerts/channels/email"
+    assert client.post(url, json={"email": "Legacy@example.org"}, headers=ORIGIN).status_code == 202
+    previous = quota_key.with_name("previous")
+    monkeypatch.setattr(get_settings(), "email_quota_previous_key_file", str(previous))
+    _, other = make_user("another")
+    as_user(client, other)
+    assert client.post(url, json={"email": "legacy@example.org"}, headers=ORIGIN).status_code == 503
+    previous.write_bytes(quota_key.read_bytes())
+    quota_key.write_text(secrets.token_hex(32), encoding="ascii")
+    assert client.post(url, json={"email": "legacy@example.org"}, headers=ORIGIN).status_code == 429
+    with SessionLocal() as db:
+        row = db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.user_id == uid,
+                                                       AlertCodeRequest.status == "pending")).one()
+        row.status = "failed"
+        db.commit()
+
+
 def test_email_verify_and_delivery(client, outbox, sent):
     uid, tok = make_user("alice")
     as_user(client, tok)
@@ -252,6 +326,35 @@ def test_api_alert_capabilities_need_no_delivery_credentials(monkeypatch):
     assert senders.telegram_configured()
 
 
+def test_external_cap_survives_channel_deletion_and_exempts_only_recovery(client, sent):
+    uid, token = make_user("fanout")
+    as_user(client, token)
+    with SessionLocal() as db:
+        bind_identity(db, uid)
+        db.add(AlertChannel(user_id=uid, type="telegram", label="first", target={"chat_id": 11}, verified=True))
+        db.commit()
+        for index in range(60):
+            service.notify(db, uid, "test", "high", "Event", "Test", dedupe_key=str(index))
+        assert service.notify(db, uid, "test", "high", "Event", "Test", dedupe_key="0") is None
+        db.delete(db.scalar(select(AlertChannel).where(AlertChannel.user_id == uid)))
+        db.commit()
+        db.add(AlertChannel(user_id=uid, type="telegram", label="second", target={"chat_id": 12}, verified=True))
+        db.commit()
+        title, body, _ = template_for("account.recovered")
+        normal = service.notify(db, uid, "test", "high", title, body)
+        recovery = service.notify(db, uid, "account.recovered", "high", title, body)
+        db.refresh(normal)
+        db.refresh(recovery)
+        assert normal.external_suppressed == 1 and not normal.external_charged
+        assert recovery.external_suppressed == recovery.external_charged == 0
+        delivery = db.scalars(select(AlertDelivery).where(AlertDelivery.notification_id == recovery.id)).one()
+        assert delivery.status == "pending"
+    drain()
+    assert any(channel == "telegram" and chat == 12 and "Account recovered" in text
+               for channel, chat, text in sent)
+    assert any(n["external_suppressed"] == 1 for n in alerts(client))
+
+
 def test_gone_subscription_is_turned_off(client, monkeypatch):
     uid, tok = make_user("alice")
     as_user(client, tok)
@@ -264,7 +367,11 @@ def test_gone_subscription_is_turned_off(client, monkeypatch):
     client.post("/api/alerts/test", headers=ORIGIN)
     drain()
     [c] = client.get("/api/alerts/channels").json()
-    assert c["id"] == ch["id"] and c["verified"] is False and "expired" in c["last_error"]
+    assert c["id"] == ch["id"] and c["verified"] is False and c["last_error"] == "Delivery disabled"
+    with SessionLocal() as db:
+        delivery = db.scalars(select(AlertDelivery).where(AlertDelivery.channel_id == ch["id"])).one()
+        assert delivery.error == "invalid_destination" and delivery.failed_at
+        assert db.get(AlertChannel, ch["id"]).last_error == "invalid_destination"
 
 
 def test_transient_failure_retries_with_backoff(client, monkeypatch):
@@ -280,7 +387,7 @@ def test_transient_failure_retries_with_backoff(client, monkeypatch):
     assert drain() == 0
     with SessionLocal() as db:
         d = db.scalar(select(AlertDelivery).join(Notification).where(Notification.user_id == uid))
-        assert d.status == "pending" and d.attempts == 1 and d.error == "push: http_503"
+        assert d.status == "pending" and d.attempts == 1 and d.error == "provider_unavailable"
     assert drain() == 0  # not due yet
 
 
@@ -318,7 +425,8 @@ def test_email_issue_dispatcher_retries_startup_recovery(monkeypatch):
     assert attempts == [True, True]
 
 
-def test_telegram_link(client, sent, monkeypatch):
+def test_telegram_link(client, sent, monkeypatch, quota_key):
+    monkeypatch.setattr(get_settings(), "telegram_binding_key_file", str(quota_key))
     uid, tok = make_user("alice")
     as_user(client, tok)
     assert client.post("/api/alerts/channels/telegram", headers=ORIGIN).status_code == 503  # bot not configured
@@ -332,6 +440,20 @@ def test_telegram_link(client, sent, monkeypatch):
         assert client.get("/api/alerts/channels").json() == []  # group chats are ignored
         worker.handle_telegram_update(db, {"message": {"chat": {"id": 42, "type": "private", "first_name": "A"}, "text": f"/start {token}"}})
         worker.handle_telegram_update(db, {"message": {"chat": {"id": 99, "type": "private"}, "text": f"/start {token}"}})  # reused
+    assert client.get("/api/alerts/channels").json() == []
+    code = sent[0][2]
+    assert re.fullmatch("[0-9]{8}", code)
+    url = "/api/alerts/channels/telegram/confirm"
+    _, other = make_user("other")
+    as_user(client, other)
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 400
+    as_user(client, tok)
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 200
+    assert client.post(url, json={"code": code}, headers=ORIGIN).status_code == 400
+    with SessionLocal() as db:
+        event = db.scalars(select(AuditEvent).where(AuditEvent.user_id == uid,
+                                                   AuditEvent.action == "alerts.telegram_added")).one()
+        assert event.details is None and event.ip is None and event.user_agent is None
     [ch] = client.get("/api/alerts/channels").json()
     assert ch["type"] == "telegram" and ch["verified"] and ch["address"] is None
     assert "expired" in sent[-1][2]  # the second chat was refused
@@ -340,6 +462,47 @@ def test_telegram_link(client, sent, monkeypatch):
     assert sent[-1][:2] == ("telegram", 42)
     assert "This is a test from Aegis." in sent[-1][2]
     assert "If you can read this" not in sent[-1][2]  # in-app copy only
+
+
+def test_telegram_attempts_expiry_and_prior_notice(client, sent, monkeypatch, quota_key):
+    from datetime import timedelta
+    from app.core.db import utcnow
+    from app.modules.alerts.models import TelegramBinding
+
+    uid, token = make_user("binding")
+    as_user(client, token)
+    monkeypatch.setattr(senders, "telegram_configured", lambda: True)
+    monkeypatch.setattr(get_settings(), "telegram_binding_key_file", str(quota_key))
+    url = "/api/alerts/channels/telegram"
+
+    def challenge():
+        link = client.post(url, headers=ORIGIN).json()["link"]
+        with SessionLocal() as db:
+            worker.handle_telegram_update(db, {"chat_id": 77, "text": "/start " + link.split("?start=")[1]})
+        return sent[-1][2]
+
+    def submit(value):
+        return client.post(url + "/confirm", json={"code": value}, headers=ORIGIN).status_code
+
+    code = challenge()
+    wrong = "00000000" if code != "00000000" else "11111111"
+    for _ in range(5):
+        assert submit(wrong) == 400
+    assert submit(code) == 400
+    code = challenge()
+    with SessionLocal() as db:
+        db.get(TelegramBinding, uid).expires_at = utcnow() - timedelta(seconds=1)
+        db.commit()
+    assert submit(code) == 400
+    with SessionLocal() as db:
+        db.add(AlertChannel(user_id=uid, type="telegram", target={"chat_id": 88},
+                            label="Telegram", verified=True))
+        db.commit()
+    assert submit(challenge()) == 200
+    sent.clear()
+    drain()
+    notices = [item for item in sent if "A Telegram alert channel was added" in item[2]]
+    assert len(notices) == 1 and notices[0][1] == 88 and "77" not in notices[0][2]
 
 
 # ------------------------------------------------------------------ privacy + access

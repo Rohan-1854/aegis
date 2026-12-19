@@ -56,6 +56,67 @@ credentials belong in the corresponding files under `infra/secrets/`; the VAPID 
 `infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
 each Compose startup, including when the Postgres data volume already exists.
 
+### Account recovery
+
+While signed in, open **Dashboard → Your passkeys → Account recovery code** and confirm with a passkey.
+The API queues a change notice to your verified channels. Save the single-use code
+offline. Anyone with the code can take over your account. Creating another code cancels the old one
+and invalidates any open recovery attempt.
+
+Provision `aegis_recovery_owner` with `infra/postgres/bootstrap.sql` before migration 0012.
+If you lose all passkeys, choose **Lost every passkey?** at sign-in. Enter the account code and
+register a new passkey. If you cancel, wait ten minutes for the reservation to expire before retrying.
+Success revokes prior sessions, retires old sign-in credentials and shows a replacement code once.
+Delivery of the recovery alert depends on previously verified channels and provider availability.
+There is no cancellation period.
+
+Account recovery cannot decrypt the Vault. Use your separate Vault recovery key and re-enable
+passkey unlock with the new passkey. If you lost every Vault unlock method, its contents remain inaccessible.
+
+### Email verification budget
+
+New Compose setups generate an API-only `infra/secrets/email_quota_key` alongside the database credentials.
+For existing installations create that file before upgrading, using 32 random bytes encoded as 64 hex
+characters. Keep it private, readable by the container and consistent across API instances. Standalone
+APIs use `AEGIS_EMAIL_QUOTA_KEY_FILE`. Missing or malformed keys block verification requests.
+The deployment owner can change `email_budget_policy.hourly_limit` on row 1 (default 100)
+in a migration transaction with `SET LOCAL ROLE aegis_owner`. API and worker roles have no table access.
+Initial sends and resends share this rolling global limit. Worker retries reuse their charge.
+
+Drain old API writers before migration 0009 and restart with the new API. The old SQL signature is removed.
+New rows store only the HMAC of the normalized destination. Keep legacy matching until the worker has
+purged all pre-upgrade rows after 24 hours.
+
+For rotation, drain old writers and mount the old file read-only on the API alone. Set
+`AEGIS_EMAIL_QUOTA_PREVIOUS_KEY_FILE` to that mount path using a Compose override. Start all API
+replicas with the new current key and the previous key together. Keep both until the next deployment
+or 24 hours after the last old writer stopped, whichever is later. Only the current key writes new
+rows. Both digests count toward the destination limit. Duplicate or malformed keys prevent startup.
+If either configured file becomes unreadable, issuance returns 503. Do not overlap two rotations.
+
+### Telegram confirmation
+
+Before upgrading existing Compose setups, create a separate private file
+`infra/secrets/telegram_binding_key` containing 32 random bytes encoded as 64 hex characters.
+New installations generate it with the other credentials. Only the API and worker share this key
+via `AEGIS_TELEGRAM_BINDING_KEY_FILE`. Deploy migration 0010, API, worker and notifier together.
+Previously issued links must be replaced. Open the new link in a private chat and enter the
+eight-digit code in Alerts within ten minutes. Five incorrect entries invalidate the challenge.
+
+### External alert budget and operator report
+
+Migration 0011 sets a rolling limit of 60 external copies per account per hour. Change the positive
+`hourly_limit` on row 1 of `alert_budget_policy` using the migration role with `SET LOCAL ROLE aegis_owner`
+in a transaction. Retries reuse the existing row. Suppressed copies appear as counts in the inbox.
+Only the account recovery event bypasses this limit.
+
+From `backend`, run `python -m tools.alert_deadletters` with the same migration connection settings
+as Alembic. With an upgraded Compose stack, run
+`docker compose -f infra/docker-compose.yml run --rm --no-deps migrate python -m tools.alert_deadletters`.
+The CSV groups retained terminal failures by UTC day, channel and failure category.
+It excludes failures before this migration with unknown completion dates. Deleting a channel removes
+its outbox history, so the report is a snapshot of retained failures.
+
 ### Rate limits
 
 The local API uses an in-memory window only in development without a Redis host.
@@ -103,6 +164,7 @@ backend/scanner/             isolated worker for all outbound requests (SSRF-har
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
+docs/security/ROUTES.md      generated security map of every API endpoint
 docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard, image signing)
 readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit

@@ -16,14 +16,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, true
+from sqlalchemy import func, select, true, update
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import SessionLocal, utcnow
 from app.core.security import _aware
 from app.modules.alerts import senders, service
-from app.modules.alerts.models import AlertChannel, AlertCode, AlertCodeRequest, AlertState
+from app.modules.alerts.models import AlertChannel, AlertCode, AlertCodeRequest, AlertState, TelegramBinding
 from app.modules.audit.service import record
 
 log = logging.getLogger("aegis.alerts.worker")
@@ -160,7 +160,7 @@ def _fail_email_code(db: Session, request_id: str, channel_id: str | None = None
     if channel_id:
         ch = db.get(AlertChannel, channel_id)
         if ch:
-            ch.last_error = "Email provider rejected this address"
+            ch.last_error = "provider_rejected"
     db.commit()
 
 
@@ -215,43 +215,50 @@ def dispatch_email_issues(db: Session, pending: dict[str, PendingEmailCode], now
 
 
 # ------------------------------------------------------------------ Telegram linking
-def _telegram_template(chat_id: int, template: str) -> None:
-    from app.modules.alerts.notifier_client import deliver
-    deliver({"channel": "telegram", "template": template, "chat_id": chat_id})
+def telegram_digest(code: str) -> str:
+    import hmac
+    from pathlib import Path
+
+    try:
+        key = bytes.fromhex(Path(get_settings().telegram_binding_key_file).read_text(encoding="ascii").strip())
+        if len(key) != 32:
+            raise ValueError
+    except (OSError, ValueError):
+        raise HTTPException(503, "Telegram confirmation unavailable") from None
+    return hmac.digest(key, code.encode(), "sha256").hex()
 
 
 def handle_telegram_update(db: Session, upd: dict) -> None:
-    msg = upd.get("message") or {}
-    chat = msg.get("chat") or {}
-    chat_id = upd.get("chat_id", chat.get("id"))
-    text = (upd.get("text") if "text" in upd else msg.get("text") or "").strip()
-    if (chat_id is None or isinstance(chat_id, bool) or not isinstance(chat_id, int) or chat_id <= 0
-            or (chat and chat.get("type") != "private") or not text.startswith("/start ")):
+    from app.modules.alerts.notifier_client import deliver
+
+    # Flattened updates have already passed the private-chat filter in notifier.main.
+    if "message" in upd:
+        msg = upd["message"]
+        chat = msg.get("chat") or {}
+        if chat.get("type") != "private":
+            return
+        chat_id, text = chat.get("id"), msg.get("text")
+    else:
+        chat_id, text = upd.get("chat_id"), upd.get("text")
+    if type(chat_id) is not int or chat_id <= 0 or not isinstance(text, str) or not text.startswith("/start "):
         return
     token = text.removeprefix("/start ").strip()
     if not token or len(token) > 64 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in token):
         return
+    code = f"{secrets.randbelow(100_000_000):08d}"
+    digest = telegram_digest(code)
     if db.get_bind().dialect.name == "postgresql":
-        linked = bool(db.scalar(select(func.aegis_link_telegram(code_hash(token), chat_id))))
-        db.commit()
-        _telegram_template(chat_id, "telegram_linked" if linked else "telegram_expired")
-        return
-    code = db.scalar(select(AlertCode).where(AlertCode.purpose == "telegram",
-                                              AlertCode.code_hash == code_hash(token)))
-    if not code or _aware(code.expires_at) < utcnow():
-        _telegram_template(chat_id, "telegram_expired")
-        return
-    existing = db.scalar(select(AlertChannel).where(AlertChannel.user_id == code.user_id,
-                                                    AlertChannel.type == "telegram",
-                                                    AlertChannel.target["chat_id"].as_integer() == chat_id))
-    if existing:
-        existing.verified, existing.fail_count, existing.last_error = True, 0, None
+        staged = db.scalar(select(func.aegis_stage_telegram(code_hash(token), chat_id, digest)))
     else:
-        db.add(AlertChannel(user_id=code.user_id, type="telegram", label="Telegram",
-                            target={"chat_id": chat_id}, verified=True, min_severity="medium"))
-    db.delete(code)
+        staged = db.execute(update(TelegramBinding).where(
+            TelegramBinding.token_hash == code_hash(token), TelegramBinding.expires_at > utcnow()
+        ).values(token_hash=None, chat_id=chat_id, code_hash=digest,
+                 expires_at=utcnow() + timedelta(minutes=10))).rowcount == 1
     db.commit()
-    _telegram_template(chat_id, "telegram_linked")
+    payload = {"channel": "telegram", "chat_id": chat_id, "template": "telegram_expired"}
+    if staged:
+        payload.update(template="telegram_confirm", code=code)
+    deliver(payload)
 
 
 def poll_telegram(db: Session) -> None:
@@ -261,17 +268,14 @@ def poll_telegram(db: Session) -> None:
     from app.modules.alerts.notifier_client import telegram_updates
     offset = int(_state(db, "telegram_offset", "0"))
     updates, next_offset = telegram_updates(offset)
-    failed = False
     for upd in updates:
         try:
             handle_telegram_update(db, upd)
-            _set_state(db, "telegram_offset", str(upd["update_id"] + 1))
         except Exception as exc:
             db.rollback()
             log.warning("telegram update failed: %s", type(exc).__name__)
-            failed = True
-            break
-    if not failed and next_offset > int(_state(db, "telegram_offset", "0")):
+        _set_state(db, "telegram_offset", str(upd["update_id"] + 1))
+    if next_offset > int(_state(db, "telegram_offset", "0")):
         # Also acknowledge non-/start updates filtered by the notifier, so a junk message
         # cannot pin the poll cursor ahead of later link commands.
         _set_state(db, "telegram_offset", str(next_offset))
@@ -320,9 +324,12 @@ def rescan_sites(db: Session) -> None:
 
 def purge(db: Session) -> None:
     if db.get_bind().dialect.name == "postgresql":
+        db.scalar(select(func.aegis_purge_telegram()))
         db.scalar(select(func.aegis_reap_email_codes(False)))
         db.commit()
         return
+    for pending in db.scalars(select(TelegramBinding).where(TelegramBinding.expires_at <= utcnow())):
+        db.delete(pending)
     for c in db.scalars(select(AlertCode).where(AlertCode.expires_at < utcnow())):
         db.delete(c)
     for issue in db.scalars(select(AlertCodeRequest).where(AlertCodeRequest.created_at < utcnow() - timedelta(hours=24))):

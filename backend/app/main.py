@@ -8,9 +8,10 @@ from app.core.config import get_settings
 from app.core.db import init_db
 from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from app.modules.alerts import worker as alerts_worker
-from app.modules.alerts.routes import router as alerts_router
+from app.modules.alerts.routes import router as alerts_router, validate_quota_keys
 from app.modules.audit.routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
+from app.modules.auth.recovery import router as recovery_router
 from app.modules.codeguard.routes import router as codeguard_router
 from app.modules.scamcheck.routes import router as scamcheck_router
 from app.modules.sitescan.routes import router as sites_router
@@ -25,6 +26,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    validate_quota_keys()
     init_db()
     stop = alerts_worker.start()
     yield
@@ -56,6 +58,7 @@ if settings.is_production:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=[settings.rp_id, f"api.{settings.rp_id}"])
 
 app.include_router(auth_router)
+app.include_router(recovery_router)
 app.include_router(scamcheck_router)
 app.include_router(audit_router)
 app.include_router(vault_router)

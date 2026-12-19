@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections.abc import Callable
 
 from fastapi import Request
 from sqlalchemy import JSON, bindparam, func, select
@@ -46,6 +47,8 @@ def record(
     request: Request | None = None,
     user_id: str | None = None,
     details: dict | None = None,
+    *,
+    transition: Callable[[], str | None] | None = None,
 ) -> AuditEvent:
     # Finish mutations first. Never acquire the global audit lock while holding
     # business row locks. Only verify_chain recomputes the canonical Python digest.
@@ -56,6 +59,12 @@ def record(
             prev = db.scalar(select(func.aegis_audit_tip())) or GENESIS
         else:
             prev = db.scalar(select(AuditEvent.row_hash).order_by(AuditEvent.id.desc()).limit(1)) or GENESIS
+        # Atomic transitions acquire business locks only after the audit lock.
+        # A rejected transition raises before the success event is constructed.
+        if transition is not None:
+            principal = transition()
+            if principal is not None:
+                user_id = principal
         event = AuditEvent(
             user_id=user_id,
             action=action,

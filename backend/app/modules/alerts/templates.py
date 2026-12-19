@@ -5,6 +5,11 @@ provide arbitrary message text, a title, or a destination URL to the notifier.
 """
 
 ALERT_TEMPLATES: dict[str, tuple[str, str, str]] = {
+    "account.recovered": ("Account recovered", "Review your account security in Aegis.", "/dashboard"),
+    "account.recovery_changed": ("Your account recovery code was changed",
+                                 "Review your account security in Aegis.", "/dashboard"),
+    "alerts.telegram_added": ("A Telegram alert channel was added to your account",
+                              "Review your alert channels in Aegis.", "/alerts"),
     "vault.emergency_requested": (
         "Emergency access to your Vault was requested",
         "One of your emergency contacts asked to open your Vault. If you do nothing, they get read-only access "
