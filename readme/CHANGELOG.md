@@ -2,7 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Code Guard scanner rebuilt to the agreed safety rules (draft, branch `phase5/codeguard-scanner`)
+## Threat model: Code Guard (branch `docs/tm-codeguard`)
+- New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
+  of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
+  the shared GitHub request limit, and why hitting it never hides anyone's reports.
+- The older rows now point at the merged code (PR #41) instead of "proposed".
+
+## Code Guard scanner rebuilt to the agreed safety rules (PR #41, merged)
 - Nothing in a repository is read until its owner has proved control of it; every check re-proves it
   against one exact commit, tied to the repository's permanent ID.
 - Files are read in a separate process with hard time and size limits; an unfinished check gets no grade.
