@@ -68,7 +68,7 @@ ROUTES = list(_limited_routes())
 
 def test_route_inventory_is_complete():
     # Revisit the outage policy whenever a protected route is added or removed.
-    assert len(ROUTES) == 28
+    assert len(ROUTES) == 32
     assert ("POST", "/api/alerts/channels/telegram/confirm") in [tuple(r.values) for r in ROUTES]
 
 
@@ -79,7 +79,8 @@ def test_route_charges_validated_account(client, monkeypatch, method, path):
     charges = []
 
     public = path in {"/api/auth/register/options", "/api/auth/register/verify",
-                      "/api/auth/login/options", "/api/auth/login/verify"}
+                      "/api/auth/login/options", "/api/auth/login/verify",
+                      "/api/auth/recovery/options", "/api/auth/recovery/verify"}
 
     def charge(key, limit, window):
         charges.append(key)

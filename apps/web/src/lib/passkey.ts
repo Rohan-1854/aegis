@@ -22,6 +22,14 @@ export async function registerWithPasskey(username: string, displayName: string)
     method: "POST",
     body: JSON.stringify({ username, display_name: displayName }),
   });
+  const credential = await createPasskey(options);
+  return api<Pick<Me, "id" | "username" | "display_name">>("/api/auth/register/verify", {
+    method: "POST",
+    body: JSON.stringify({ challenge_id, credential }),
+  });
+}
+
+async function createPasskey(options: Options["options"]) {
   const credential = await startRegistration({
     optionsJSON: options,
     // Asking for PRF at creation enables it on security keys (hmac-secret).
@@ -31,9 +39,26 @@ export async function registerWithPasskey(username: string, displayName: string)
     })) as CreateOverride,
   });
   delete (credential.clientExtensionResults as Record<string, unknown>).prf;
-  return api<Pick<Me, "id" | "username" | "display_name">>("/api/auth/register/verify", {
+  return credential;
+}
+
+export async function issueRecoveryCode() {
+  const { challenge_id, options } = await api<Options>("/api/auth/recovery/issue/options", { method: "POST" });
+  const credential = await startAuthentication({ optionsJSON: options });
+  delete (credential.clientExtensionResults as Record<string, unknown>).prf;
+  return api<{ code: string }>("/api/auth/recovery/issue", {
+    method: "POST", body: JSON.stringify({ challenge_id, credential }),
+  });
+}
+
+export async function recoverAccount(code: string) {
+  const { challenge_id, options } = await api<Options>("/api/auth/recovery/options", {
+    method: "POST", body: JSON.stringify({ code }),
+  });
+  const credential = await createPasskey(options);
+  return api<{ code: string }>("/api/auth/recovery/verify", {
     method: "POST",
-    body: JSON.stringify({ challenge_id, credential }),
+    body: JSON.stringify({ code, challenge_id, credential }),
   });
 }
 

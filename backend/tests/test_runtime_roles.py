@@ -88,6 +88,7 @@ def _login(role):
                 SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole AND NOT rolcreatedb
                     AND NOT pg_has_role(current_user,'aegis_owner','MEMBER')
                     AND NOT pg_has_role(current_user,'aegis_gate','MEMBER')
+                    AND NOT pg_has_role(current_user,'aegis_recovery_owner','MEMBER')
                 FROM pg_roles WHERE rolname = current_user
             """).scalar_one()
         yield db
@@ -184,6 +185,44 @@ def test_deadletters_expose_only_category_counts(worker_login):
             "SELECT has_function_privilege(current_user,'aegis_deadletters()','EXECUTE')"))
 
 
+def test_recovery_gate_and_session_retirement(runtime, worker_login):
+    from app.core.security import _hash_token
+
+    uid, token = make_user("lost")
+    digest, ceremony, replacement = (secrets.token_hex(32) for _ in range(3))
+    with SessionLocal() as admin:
+        assert not admin.scalar(sa.text(
+            "SELECT rolcanlogin OR rolsuper OR rolbypassrls FROM pg_roles WHERE rolname='aegis_recovery_owner'"))
+        assert not admin.scalar(sa.text(
+            "SELECT has_table_privilege('aegis_gate','credentials','DELETE') OR "
+            "has_table_privilege('aegis_gate','account_recovery','SELECT') OR "
+            "has_column_privilege('aegis_gate','sessions','revoked','UPDATE') OR "
+            "has_table_privilege('aegis_recovery_owner','telegram_bindings','SELECT')"))
+        sid = admin.scalar(sa.select(WebSession.id).where(WebSession.token_hash == _hash_token(token)))
+        admin.add(Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"old"))
+        admin.commit()
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        assert not api.scalar(sa.text("SELECT has_table_privilege(current_user,'account_recovery','SELECT')"))
+        api.scalar(sa.select(sa.func.aegis_issue_recovery(digest, sid)))
+        api.commit()
+    with Session(runtime) as public:
+        assert public.scalar(sa.select(sa.func.aegis_reserve_recovery(digest, ceremony))) == uid
+        public.commit()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.rollback()
+        assert public.scalar(sa.select(sa.func.aegis_consume_recovery(
+            digest, ceremony, replacement, secrets.token_bytes(32)))) == uid
+        public.commit()
+    with SessionLocal() as admin:
+        assert admin.get(WebSession, sid).revoked
+        assert not admin.scalar(sa.select(Credential.id).where(Credential.user_id == uid))
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_reserve_recovery(text,text)','EXECUTE')"))
+
+
 def test_grants_and_no_escalation(runtime):
     with runtime.connect() as conn:
         assert conn.exec_driver_sql("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole "
@@ -194,12 +233,14 @@ def test_grants_and_no_escalation(runtime):
         assert conn.exec_driver_sql("SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace "
                                     "AND relrowsecurity AND relforcerowsecurity").scalar() >= 8
         assert conn.exec_driver_sql("SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace "
-                                    "AND prosecdef AND (proowner <> 'aegis_gate'::regrole OR "
+                                    "AND prosecdef AND (proowner <> CASE WHEN proname IN "
+                                    "('aegis_issue_recovery','aegis_reserve_recovery','aegis_consume_recovery') "
+                                    "THEN 'aegis_recovery_owner'::regrole ELSE 'aegis_gate'::regrole END OR "
                                     "NOT coalesce('search_path=pg_catalog, pg_temp' = ANY(proconfig), false) "
                                     "OR has_function_privilege('aegis_worker', oid, 'EXECUTE') "
                                     "AND proname IN ('aegis_session','aegis_credential','aegis_peer_key'))").scalar() == 0
         for statement in (
-            "SET ROLE aegis_owner", "SET ROLE aegis_gate", "SET ROLE aegis_worker",
+            "SET ROLE aegis_owner", "SET ROLE aegis_gate", "SET ROLE aegis_worker", "SET ROLE aegis_recovery_owner",
             "UPDATE alembic_version SET version_num='x' WHERE false",
             "UPDATE audit_events SET outcome='x' WHERE false", "DELETE FROM audit_events WHERE false",
             "INSERT INTO audit_events DEFAULT VALUES", "SELECT nextval('audit_events_id_seq')",

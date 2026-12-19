@@ -56,6 +56,23 @@ credentials belong in the corresponding files under `infra/secrets/`; the VAPID 
 `infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
 each Compose startup, including when the Postgres data volume already exists.
 
+### Account recovery
+
+While signed in, open **Dashboard → Your passkeys → Account recovery code** and confirm with a passkey.
+The API queues a change notice to your verified channels. Save the single-use code
+offline. Anyone with the code can take over your account. Creating another code cancels the old one
+and invalidates any open recovery attempt.
+
+Provision `aegis_recovery_owner` with `infra/postgres/bootstrap.sql` before migration 0012.
+If you lose all passkeys, choose **Lost every passkey?** at sign-in. Enter the account code and
+register a new passkey. If you cancel, wait ten minutes for the reservation to expire before retrying.
+Success revokes prior sessions, retires old sign-in credentials and shows a replacement code once.
+Delivery of the recovery alert depends on previously verified channels and provider availability.
+There is no cancellation period.
+
+Account recovery cannot decrypt the Vault. Use your separate Vault recovery key and re-enable
+passkey unlock with the new passkey. If you lost every Vault unlock method, its contents remain inaccessible.
+
 ### Email verification budget
 
 New Compose setups generate an API-only `infra/secrets/email_quota_key` alongside the database credentials.
