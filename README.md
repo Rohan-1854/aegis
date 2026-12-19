@@ -91,7 +91,7 @@ backend/scanner/             isolated worker for all outbound requests (SSRF-har
 apps/web/                    Next.js frontend (proxies /api to the backend)
 infra/                       docker-compose, Postgres hardening SQL
 docs/threat-model/           STRIDE threat model
-docs/design/                 design docs (Vault, Site Scan, Alerts)
+docs/design/                 design docs (Vault, Site Scan, Alerts, Code Guard)
 readme/                      module guides and changelog
 .github/workflows/           tests + gitleaks, Semgrep, Trivy, pip-audit, npm audit
 ```

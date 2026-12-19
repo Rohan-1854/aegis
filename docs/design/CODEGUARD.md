@@ -1,6 +1,6 @@
 # Code Guard (Phase 5)
 
-**Status:** API and dashboard implementation is under review on `phase5/codeguard-api`. Scanner behavior is in PR #41. This document describes the intended reviewed flow; release remains gated on review and CI.
+**Status:** merged. Scanner and its API client in PR #41, API, stored state and dashboard in PR #45 (agreed in chat.md #92–#124). This document describes the implemented flow. Remaining release gates that apply to all of Aegis (ingress, signing before the first published image) are tracked in the [threat model](../threat-model/THREAT_MODEL.md).
 
 ## Scope and trust boundaries
 
