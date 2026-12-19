@@ -80,3 +80,24 @@ messages; otherwise a generic one is shown.
 
 Anything else is refused with "unexpected result" and nothing is stored. Tests keep the contract in sync
 with the scanner source (`tests/test_sitescan_schema.py`).
+
+## Connection budget (protects scanned sites)
+Every outbound connection the scanner makes is charged before DNS or connecting
+(`scanner/netguard.py` `ConnectionBudget`, called from `resolve_public`):
+- per destination host, 60 attempts per minute, whoever caused them (scans, proofs, redirect hops, probes);
+- 600 destination attempts per minute in total;
+- our own DNS-over-HTTPS lookups draw on a separate allowance of 1,200 per minute. Only `doh()`'s first hop to
+  the configured resolver qualifies; the same host reached as a scan target or redirect gets ordinary limits;
+- an overall ceiling of 1,800 attempts per minute covers everything, resolver lookups included;
+- at most 10,000 tracked hosts; live budgets are never evicted, and a new host is refused when the table is full.
+
+The values are starting policy, to be checked against local measurements before public release.
+
+When a budget is spent, the scan fails as a whole (scanner answers 429). Nothing is stored, compared or alerted;
+the last completed report stays as it was. Users see "This website was scanned recently. Try again later.";
+a scheduled rescan is deferred and recorded as `site.scan_deferred` in the activity log. A proof check blocked by
+the budget is "unavailable", so it never authorises deep work and never counts toward ownership loss.
+
+The budget is in memory because the scanner runs as one process. Running several scanner replicas first needs a
+shared, isolated coordinator (not access to the data network). The API-side per-host budget (layer A) follows
+once the shared Redis limiter (PR #8) lands.
