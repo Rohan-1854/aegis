@@ -333,20 +333,16 @@ def run(host: str, deep: bool, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     domain = intel.registrable(f"https://{host}/") or host
     cache: dict[tuple[str, str], list[str]] = {}
-    # Once the scan is abandoned (budget spent, site unreachable, timeout), no step of it may start
-    # another connection. Steps not yet started never start; run() waits up to ABORT_WAIT for steps
-    # already inside a connection. Guarantee: no new connection after abandonment. Not guaranteed:
-    # that an in-flight connection has closed when run() returns (see ABORT_WAIT).
+    # Cancellation is cooperative, at check points: once the scan is abandoned (budget spent, site
+    # unreachable, timeout) steps not yet started never start, and every check point (each fetch
+    # redirect hop, DNS query, TLS probe) refuses a new connection. A connection already open is not
+    # interrupted; run() waits up to ABORT_WAIT for those, then returns (see ABORT_WAIT).
     stop = threading.Event()
 
-    def guarded(fn):
-        def call(*a, **k):
-            if stop.is_set():
-                raise BlockedRequest("scan abandoned")
-            return fn(*a, **k)
-        return call
-
-    fetch = guarded(safe_request)
+    def fetch(*a, **k):  # checked again before every redirect hop, not only on entry
+        if stop.is_set():
+            raise BlockedRequest("scan abandoned")
+        return safe_request(*a, cancelled=stop.is_set, **k)
 
     def dns(name: str, rtype: str) -> list[str]:
         if stop.is_set():

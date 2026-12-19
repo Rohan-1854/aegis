@@ -3,6 +3,7 @@
 Owned fixtures only: fake clock, fake DNS and fake fetchers; no live requests."""
 import json
 import socket
+import threading
 
 import httpx
 import pytest
@@ -265,3 +266,70 @@ def test_abandoned_scan_deadline_with_step_in_flight(monkeypatch, caplog):
     assert "in flight" in caplog.text
     time.sleep(0.8)  # let the slow step finish and try again
     assert len(attempts) == 1  # its second connection was refused by the stop flag
+
+
+class _RedirectConn:
+    """Fake pinned connection: every request answers 302 to another host. No sockets."""
+    opened = []
+
+    def __init__(self, host, ip, port, timeout):
+        _RedirectConn.opened.append(host)
+        self.on_response = None
+
+    def request(self, *a, **k):
+        pass
+
+    def getresponse(self):
+        if self.on_response:
+            self.on_response()
+        conn = self
+
+        class R:
+            status = 302
+            def getheader(self, name):
+                return f"https://hop{len(conn.opened)}.test/"
+            def getheaders(self):
+                return []
+            def read(self, n):
+                return b""
+        return R()
+
+    def close(self):
+        pass
+
+
+def test_redirect_after_cancellation_starts_no_connection(monkeypatch):
+    """Per ChatGPT #46: the stop flag is checked before every redirect hop, not only on entry."""
+    stop = threading.Event()
+    _RedirectConn.opened = []
+    monkeypatch.setattr(netguard, "resolve_public", lambda host, port, resolver=False: "93.184.215.14")
+    monkeypatch.setattr(netguard, "_PinnedHTTPS", _RedirectConn)
+    orig_init = _RedirectConn.__init__
+
+    def init(self, *a):
+        orig_init(self, *a)
+        self.on_response = stop.set  # the scan is abandoned while the first hop is in flight
+    monkeypatch.setattr(_RedirectConn, "__init__", init)
+    with pytest.raises(netguard.BlockedRequest, match="cancelled"):
+        netguard.safe_request("https://start.test/", max_redirects=5, cancelled=stop.is_set)
+    assert _RedirectConn.opened == ["start.test"]  # the redirect target was never contacted
+
+
+def test_scan_fetch_passes_its_stop_flag(monkeypatch):
+    seen, fetched = {}, threading.Event()
+
+    def spy(url, **k):
+        seen.update(k)
+        fetched.set()
+        raise OSError("no network in tests")
+
+    def spent_after_a_fetch(host, *a, **k):
+        fetched.wait(2)  # deterministic: abandon only once a fetch has started
+        raise BudgetExceeded("spent")
+
+    monkeypatch.setattr(sitescan, "safe_request", spy)
+    monkeypatch.setattr(sitescan, "tls_probe", spent_after_a_fetch)
+    monkeypatch.setattr(sitescan, "doh", lambda name, rtype: [])
+    with pytest.raises(BudgetExceeded):
+        sitescan.run("victim.test", deep=False)
+    assert callable(seen.get("cancelled")) and seen["cancelled"]() is True  # flag set on abandonment

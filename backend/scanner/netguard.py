@@ -222,11 +222,16 @@ def safe_request(
     body: bytes | None = None,
     truncate: bool = False,
     resolver: bool = False,
+    cancelled=lambda: False,
 ) -> FetchResult:
-    """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect."""
+    """Fetch url safely. `follow_if(next_url)` decides whether to follow each redirect.
+    `cancelled()` is checked before every hop's lookup and connection (cooperative: an open
+    connection is not interrupted, but no new one starts once it returns True)."""
     result = FetchResult()
     current = url
     for hop in range(max_redirects + 1):
+        if cancelled():
+            raise BlockedRequest("cancelled")
         scheme, host, port, path = validate_url(current)
         ip = resolve_public(host, port, resolver=resolver and hop == 0)  # redirects are ordinary targets
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
