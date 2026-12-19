@@ -21,6 +21,11 @@ OWNER_ID = 77
 AWS = "AKIA" + "QWERTYUIOPASDFGH"  # synthetic, pattern-shaped only
 
 
+@pytest.fixture(autouse=True)
+def fresh_github_budget(monkeypatch):
+    monkeypatch.setattr(cg, "GITHUB_BUDGET", cg.GitHubBudget())
+
+
 def tarball(files: dict[str, bytes], sha: str = SHA, top: str | None = None) -> bytes:
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w") as tar:
@@ -358,3 +363,78 @@ def test_measured_parent_plus_child_peak_fits_the_container():
     assert m["compressible_at_expanded_cap"]["complete"] in (True, False)  # the cap may trip: that's partial, not a crash
     # scanner mem_limit is 256 MiB (infra/docker-compose.yml); keep 25% headroom for the rest of the scanner
     assert m["peak_total_mib"] < 192, m
+
+
+# ------------------------------------------------------------------ GitHub request budget (chat.md #98)
+class Clock:
+    def __init__(self):
+        self.t = 1_000_000.0
+
+    def __call__(self):
+        return self.t
+
+
+def test_budget_charges_before_sending_and_stops_at_the_cap(monkeypatch):
+    monkeypatch.setattr(cg, "GITHUB_BUDGET", cg.GitHubBudget(per_hour=4))
+    gh = FakeGitHub()
+    cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)  # 3 requests
+    assert len(gh.calls) == 3
+    with pytest.raises(cg.GitHubBudgetSpent):
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=gh)  # 4th allowed, 5th refused unsent
+    assert len(gh.calls) == 4
+
+
+def test_budget_window_slides():
+    clock = Clock()
+    b = cg.GitHubBudget(per_hour=2, now=clock)
+    b.take(); b.take()
+    with pytest.raises(cg.GitHubBudgetSpent):
+        b.take()
+    clock.t += 3600
+    b.take()
+
+
+def test_remaining_zero_holds_until_reset():
+    clock = Clock()
+    b = cg.GitHubBudget(now=clock)
+    b.observe(FetchResult(status=200, headers=[("x-ratelimit-remaining", "0"), ("x-ratelimit-reset", str(clock.t + 600))]))
+    with pytest.raises(cg.GitHubBudgetSpent):
+        b.take()
+    clock.t += 601
+    b.take()
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_rate_limited_response_honours_retry_after_and_is_not_retried(status, monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(cg, "GITHUB_BUDGET", cg.GitHubBudget(now=clock))
+    calls = []
+
+    def limited(url, method="GET", **kw):
+        calls.append(url)
+        return FetchResult(status=status, headers=[("retry-after", "120")])
+    with pytest.raises(cg.BlockedRequest):
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=limited)
+    assert len(calls) == 1  # no retry loop
+    with pytest.raises(cg.GitHubBudgetSpent):
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=limited)
+    assert len(calls) == 1  # held: nothing sent
+    clock.t += 121
+    with pytest.raises(cg.BlockedRequest):
+        cg.verify("octo/demo", REPO_ID, DIGEST, fetch=limited)
+    assert len(calls) == 2
+
+
+def test_hold_is_capped_at_one_hour():
+    clock = Clock()
+    b = cg.GitHubBudget(now=clock)
+    b.observe(FetchResult(status=429, headers=[("retry-after", "999999")]))
+    clock.t += 3601
+    b.take()
+
+
+def test_osv_requests_are_not_charged_to_github(monkeypatch):
+    monkeypatch.setattr(cg, "GITHUB_BUDGET", cg.GitHubBudget(per_hour=4))
+    gh = FakeGitHub(files={"requirements.txt": b"requests==2.0.0\n"})
+    cg.run("octo/demo", REPO_ID, OWNER_ID, DIGEST, osv_opt_in=True, fetch=gh, analyse=inline)  # 4 GitHub + OSV
+    assert any("osv.dev" in u for u in gh.urls())

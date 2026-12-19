@@ -32,6 +32,8 @@ import multiprocessing as mp
 import re
 import tarfile
 import threading
+import time
+from collections import deque
 import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -87,6 +89,68 @@ class Busy(BlockedRequest):
 
 
 _GATE = threading.BoundedSemaphore(1)  # one archive in memory and one parser child per process
+
+
+class GitHubBudget:
+    """Scanner-wide cap on api.github.com requests (chat.md #97/#98).
+
+    GitHub allows 60 unauthenticated REST requests an hour per originating IP and says its
+    `x-ratelimit-*` headers are authoritative
+    (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api). We charge
+    each request BEFORE sending it against a policy cap of 50 an hour, and stop earlier when
+    GitHub says so: `x-ratelimit-remaining: 0` holds until `x-ratelimit-reset`; a 403/429 holds
+    until `retry-after` (or the reset time, or a full window if neither is given). Nothing here
+    retries. The cap is per process: run one scanner instance, or move this to a shared limiter
+    before scaling out, because per-process caps add up across replicas."""
+
+    def __init__(self, per_hour: int = 50, now=time.time):
+        self.per_hour, self._now = per_hour, now
+        self._sent: deque[float] = deque()
+        self._hold_until = 0.0
+        self._lock = threading.Lock()
+
+    def take(self) -> None:
+        with self._lock:
+            now = self._now()
+            if now < self._hold_until:
+                raise GitHubBudgetSpent("github rate limit hold")
+            while self._sent and now - self._sent[0] >= 3600:
+                self._sent.popleft()
+            if len(self._sent) >= self.per_hour:
+                raise GitHubBudgetSpent("github request budget spent")
+            self._sent.append(now)
+
+    def observe(self, r) -> None:
+        def num(name):
+            try:
+                return float(r.header(name)) if r.header(name) is not None else None
+            except ValueError:
+                return None
+        now = self._now()
+        hold = 0.0
+        remaining, reset, retry_after = num("x-ratelimit-remaining"), num("x-ratelimit-reset"), num("retry-after")
+        if remaining is not None and remaining <= 0:
+            hold = reset if reset is not None else now + 3600
+        if r.status in (403, 429) and (retry_after is not None or reset is not None or remaining == 0):
+            hold = max(hold, now + retry_after if retry_after is not None else (reset or now + 3600))
+        if hold:
+            with self._lock:
+                self._hold_until = max(self._hold_until, min(hold, now + 3600))
+
+
+class GitHubBudgetSpent(BlockedRequest):
+    """No GitHub request was sent: the budget or a GitHub hold says wait (scanner answers 503)."""
+
+
+GITHUB_BUDGET = GitHubBudget()
+
+
+def _gh(fetch, url: str, **kw):
+    """Every api.github.com request goes through here: charged first, headers observed after."""
+    GITHUB_BUDGET.take()
+    r = fetch(url, **kw)
+    GITHUB_BUDGET.observe(r)
+    return r
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 PROOF_LINE = re.compile(r"aegis-verify=([A-Za-z0-9_-]{20,64})")
 
@@ -113,7 +177,7 @@ def parse_repo(raw: str) -> str:
 # ------------------------------------------------------------------ R1: identity, snapshot, proof
 def repo_meta(full: str, fetch=safe_request) -> dict:
     """Metadata of a public repository, type-checked. No Authorization header is ever sent (R7)."""
-    r = fetch(f"{API}/repos/{full}", headers=GH_HEADERS, max_redirects=0, max_body=200_000, timeout=10)
+    r = _gh(fetch, f"{API}/repos/{full}", headers=GH_HEADERS, max_redirects=0, max_body=200_000, timeout=10)
     if r.status in (301, 404):
         raise ValueError("We couldn't find that public repository.")
     if r.status in (403, 429):
@@ -143,7 +207,7 @@ def head_sha(full: str, branch: str, fetch=safe_request) -> str:
     """Resolve the default branch to one commit. `application/vnd.github.sha` returns only the
     commit's object ID; branches are given as `heads/<name>`
     (https://docs.github.com/en/rest/commits/commits#get-a-commit)."""
-    r = fetch(f"{API}/repos/{full}/commits/heads/{quote(branch, safe='/')}",
+    r = _gh(fetch, f"{API}/repos/{full}/commits/heads/{quote(branch, safe='/')}",
               headers={**GH_HEADERS, "Accept": "application/vnd.github.sha"},
               max_redirects=0, max_body=128, timeout=10)
     sha = (r.body or b"").decode("ascii", "replace").strip()
@@ -161,7 +225,7 @@ def proof_present(full: str, sha: str, digest: str, fetch=safe_request) -> bool:
     Whether `ref` accepts a full SHA is not stated in the docs (UNVERIFIED)."""
     if not DIGEST_RE.fullmatch(digest):
         raise ValueError("bad challenge digest")
-    r = fetch(f"{API}/repos/{full}/contents/{PROOF_PATH}?ref={sha}",
+    r = _gh(fetch, f"{API}/repos/{full}/contents/{PROOF_PATH}?ref={sha}",
               headers={**GH_HEADERS, "Accept": "application/vnd.github.raw+json"},
               max_redirects=0, max_body=PROOF_MAX, timeout=10)
     if r.status == 404:
@@ -198,7 +262,7 @@ def fetch_snapshot(full: str, sha: str, fetch=safe_request) -> bytes:
         p = urlsplit(url)
         return p.scheme == "https" and (p.hostname or "").lower() == CODELOAD and p.port in (None, 443)
 
-    t = fetch(f"{API}/repos/{full}/tarball/{sha}", headers=GH_HEADERS, max_redirects=1, follow_if=only_codeload,
+    t = _gh(fetch, f"{API}/repos/{full}/tarball/{sha}", headers=GH_HEADERS, max_redirects=1, follow_if=only_codeload,
               max_body=MAX_TARBALL, timeout=30, deadline=60.0)
     if t.status != 200:
         raise BlockedRequest(f"tarball http_{t.status}")
