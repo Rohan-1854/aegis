@@ -1,5 +1,5 @@
 # Local full stack: docker compose -f infra/docker-compose.yml up --build
-# Secrets come from infra/.env (copy infra/.env.example); never commit it.
+# Non-database secrets are local files under infra/secrets; never commit them.
 #
 # Network layout (the point of this file):
 #   data     internal-only: db, redis, api           -> no internet
@@ -19,10 +19,40 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/bootstrap.sql:/docker-entrypoint-initdb.d/010-roles.sql:ro
+      - ./postgres/logins.sh:/docker-entrypoint-initdb.d/020-logins.sh:ro
+      - ./secrets/aegis_migrator:/run/secrets/aegis_migrator:ro
+      - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
+      - ./secrets/aegis_worker_login:/run/secrets/aegis_worker_login:ro
     networks: [data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U aegis"]
       interval: 5s
+
+  provision:
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    entrypoint: ["/bin/sh", "-ec"]
+    command: >-
+      psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+      -f /opt/aegis/bootstrap.sql
+      && /bin/sh /opt/aegis/logins.sh
+    environment:
+      PGHOST: db
+      POSTGRES_DB: aegis
+      POSTGRES_USER: aegis
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
+    volumes:
+      - ./postgres/bootstrap.sql:/opt/aegis/bootstrap.sql:ro
+      - ./postgres/logins.sh:/opt/aegis/logins.sh:ro
+      - ./secrets/aegis_migrator:/run/secrets/aegis_migrator:ro
+      - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
+      - ./secrets/aegis_worker_login:/run/secrets/aegis_worker_login:ro
+    depends_on:
+      db: { condition: service_healthy }
+    networks: [data]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
 
   redis:
     image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
@@ -38,9 +68,12 @@ services:
     command: ["sh", "-ec", "python -m alembic upgrade head && python -m alembic check"]
     healthcheck: { disable: true }
     environment:
-      AEGIS_MIGRATION_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis
+      AEGIS_MIGRATION_URL: postgresql+psycopg://aegis_migrator@db:5432/aegis
+      AEGIS_MIGRATION_PASSWORD_FILE: /run/secrets/aegis_migrator
+    volumes:
+      - ./secrets/aegis_migrator:/run/secrets/aegis_migrator:ro
     depends_on:
-      db: { condition: service_healthy }
+      provision: { condition: service_completed_successfully }
     networks: [data]
     read_only: true
     tmpfs: [/tmp]
@@ -51,22 +84,64 @@ services:
     build: ../backend
     environment:
       AEGIS_ENV: ${AEGIS_ENV:-development}
-      AEGIS_DATABASE_URL: postgresql+psycopg://aegis:${POSTGRES_PASSWORD}@db:5432/aegis
+      AEGIS_DATABASE_URL: postgresql+psycopg://aegis_api_login@db:5432/aegis
+      AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_api_login
+      AEGIS_ALERTS_WORKER: "false"
+      AEGIS_ALERTS_EMAIL_ENABLED: ${ALERTS_EMAIL_ENABLED:-false}
+      AEGIS_ALERTS_TELEGRAM_ENABLED: ${ALERTS_TELEGRAM_ENABLED:-false}
+      AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
       AEGIS_REDIS_HOST: redis
       AEGIS_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}
       AEGIS_ALLOWED_ORIGINS: '["http://localhost:3000"]'
       AEGIS_RP_ID: localhost
       AEGIS_SCANNER_URL: http://scanner:8100
       AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
+      AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      AEGIS_VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+    volumes:
+      - ./secrets/aegis_api_login:/run/secrets/aegis_api_login:ro
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
     networks: [data, scan, edge]
     read_only: true
     tmpfs: [/tmp]
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
 
+  worker:
+    build: ../backend
+    command: ["python", "-m", "app.modules.alerts.worker"]
+    environment:
+      AEGIS_ENV: ${AEGIS_ENV:-development}
+      AEGIS_DATABASE_URL: postgresql+psycopg://aegis_worker_login@db:5432/aegis
+      AEGIS_DATABASE_PASSWORD_FILE: /run/secrets/aegis_worker_login
+      AEGIS_ALERTS_WORKER: "true"
+      AEGIS_REDIS_HOST: redis
+      AEGIS_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in infra/.env}
+      AEGIS_SCANNER_URL: http://scanner:8100
+      AEGIS_SCANNER_TOKEN: ${SCANNER_TOKEN:?set SCANNER_TOKEN in infra/.env}
+      AEGIS_TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      AEGIS_SMTP_HOST: ${SMTP_HOST:-}
+      AEGIS_SMTP_USER: ${SMTP_USER:-}
+      AEGIS_SMTP_PASSWORD_FILE: /run/secrets/smtp_password
+      AEGIS_TELEGRAM_BOT_TOKEN_FILE: /run/secrets/telegram_bot_token
+      AEGIS_VAPID_PRIVATE_KEY_FILE: /run/secrets/vapid_private_key
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_started }
+    networks: [data, scan]
+    volumes:
+      - ./secrets/aegis_worker_login:/run/secrets/aegis_worker_login:ro
+      - ./secrets/smtp_password:/run/secrets/smtp_password:ro
+      - ./secrets/telegram_bot_token:/run/secrets/telegram_bot_token:ro
+      - ./secrets/vapid_private_key:/run/secrets/vapid_private_key:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
   scanner:
     build: ../backend
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100"]

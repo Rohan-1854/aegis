@@ -1,5 +1,6 @@
 -- API requests can see only their own inbox and channels. Delivery rows
 -- are created by a trigger and never accept a caller-supplied destination.
+ALTER TABLE @schema@.notifications ADD CONSTRAINT notification_severity CHECK (severity IN ('low','medium','high'));
 ALTER TABLE @schema@.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE @schema@.notifications FORCE ROW LEVEL SECURITY;
 ALTER TABLE @schema@.alert_channels ENABLE ROW LEVEL SECURITY;
@@ -95,9 +96,9 @@ BEGIN
         ('vault.member_removed', 'medium', 'You were removed from a family vault', 'The vault''s owner removed you. Items in that vault are no longer available to you.', '/vault', 10),
         ('vault.family_deleted', 'medium', 'A family vault was deleted', 'The owner deleted a shared vault. Its items are no longer available.', '/vault', 10)
     ) AS t(kind,severity,title,body,link,minutes)
-    WHERE t.kind = event_kind AND NOT EXISTS (
+    WHERE t.kind = event_kind AND (event_kind = 'vault.emergency_requested' OR NOT EXISTS (
         SELECT FROM @schema@.notifications n WHERE n.user_id = recipient AND n.dedupe_key = dedupe
-          AND n.created_at >= statement_timestamp() - t.minutes * interval '1 minute');
+          AND n.created_at >= statement_timestamp() - t.minutes * interval '1 minute'));
 END $$;
 REVOKE ALL ON FUNCTION @schema@.aegis_transition_notice(text,text,text) FROM PUBLIC;
 ALTER FUNCTION @schema@.aegis_transition_notice(text,text,text) OWNER TO aegis_gate;

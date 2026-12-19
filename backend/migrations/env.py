@@ -20,10 +20,20 @@ connection = context.config.attributes.get("connection")
 if connection is not None:  # tests use an isolated transaction
     migrate(connection)
 else:
-    engine = create_engine(os.environ["AEGIS_MIGRATION_URL"], poolclass=pool.NullPool)
+    from sqlalchemy.engine import make_url
+
+    migration_url = make_url(os.environ["AEGIS_MIGRATION_URL"])
+    password_file = os.environ.get("AEGIS_MIGRATION_PASSWORD_FILE")
+    if password_file:
+        migration_password = Path(password_file).read_text(encoding="ascii").strip()
+        if not migration_password:
+            raise RuntimeError("AEGIS_MIGRATION_PASSWORD_FILE must contain a non-empty password")
+        migration_url = migration_url.set(password=migration_password)
+    engine = create_engine(migration_url, poolclass=pool.NullPool)
     if engine.dialect.name != "postgresql":
         raise RuntimeError("Use PostgreSQL for deployed migrations")
     with engine.begin() as conn:
+        conn.exec_driver_sql("SET LOCAL ROLE aegis_owner")
         # Reserve the same transaction-scoped lock for every Aegis revision.
         # Concurrent deployment jobs must fail before inspecting the version.
         if not conn.scalar(select(func.pg_try_advisory_xact_lock(0x41454749, 1))):

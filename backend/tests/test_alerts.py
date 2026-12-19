@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.tenant import bind_identity
 from app.core.db import AuditEvent, SessionLocal
 from app.modules.alerts import senders, service, worker
@@ -78,6 +78,16 @@ def test_new_device_sign_in(client):
     assert client.get("/api/alerts/unread").json() == {"count": 1, "high": 1}
     client.post("/api/alerts/read", json={}, headers=ORIGIN)
     assert client.get("/api/alerts/unread").json()["count"] == 0
+
+
+def test_new_emergency_request_after_denial_always_alerts(em):
+    c, gid = em["c"], em["gid"]
+    for count in (1, 2):
+        as_user(c, em["b"])
+        assert c.post(f"/api/vault/emergency/{gid}/request", headers=ORIGIN).is_success
+        as_user(c, em["a"])
+        assert [a["kind"] for a in alerts(c)].count("vault.emergency_requested") == count
+        assert c.post(f"/api/vault/emergency/{gid}/deny", headers=ORIGIN).is_success
 
 
 def test_emergency_alerts_reach_the_right_people(em, sent):  # noqa: F811
@@ -177,7 +187,31 @@ def test_push_channel(client, sent):
     assert again["id"] == ch["id"]  # same browser: no duplicate
     client.post("/api/alerts/test", headers=ORIGIN)
     assert drain() == 1 and sent[-1][0] == "push" and sent[-1][2]["url"] == "/alerts"
-    assert client.get("/api/alerts/config").json()["push_key"]
+    assert client.get("/api/alerts/config").json()["push_key"] is None
+
+
+def test_public_vapid_key_is_reported_without_loading_private_key(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "vapid_private_key": "",
+        "vapid_public_key": "public-key-only",
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    from app.modules.alerts.routes import config as alerts_config
+    assert alerts_config()["push_key"] == "public-key-only"
+
+
+def test_api_alert_capabilities_need_no_delivery_credentials(monkeypatch):
+    settings = get_settings().model_copy(update={
+        "alerts_worker": False,
+        "alerts_email_enabled": True,
+        "alerts_telegram_enabled": True,
+        "telegram_bot_username": "aegis_alerts_bot",
+        "smtp_password": "",
+        "telegram_bot_token": "",
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    assert senders.email_configured()
+    assert senders.telegram_configured()
 
 
 def test_gone_subscription_is_turned_off(client, monkeypatch):
@@ -247,6 +281,35 @@ def test_external_messages_are_generic(em, sent):  # noqa: F811
     payload = sent[-1][2]
     assert "Emergency access" in payload["title"]
     assert "bob" not in str(payload).lower()  # no names leave Aegis
+
+
+def test_optional_alert_secret_files_strip_whitespace(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text(" \t\r\n", encoding="utf-8")
+    settings = Settings(alerts_worker=True, smtp_password_file=str(secret))
+    assert settings.smtp_password == ""
+
+
+def test_api_rejects_private_alert_secret_file(tmp_path):
+    secret = tmp_path / "smtp_password"
+    secret.write_text("private-value\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="smtp_password_file"):
+        Settings(alerts_worker=False, smtp_password_file=str(secret))
+
+
+def test_production_without_vapid_key_disables_push_without_creating_key(monkeypatch, tmp_path):
+    settings = get_settings().model_copy(update={
+        "env": "production",
+        "vapid_private_key": "",
+        "storage_dir": str(tmp_path),
+    })
+    monkeypatch.setattr(senders, "get_settings", lambda: settings)
+    senders.vapid.cache_clear()
+    try:
+        assert senders.vapid() is None
+        assert not (tmp_path / "vapid_private.pem").exists()
+    finally:
+        senders.vapid.cache_clear()
 
 
 def test_channels_and_alerts_are_private(client):

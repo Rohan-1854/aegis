@@ -48,8 +48,12 @@ Tests: `cd backend; .venv\Scripts\python -m pytest -q` and `cd apps\web; npm tes
 Vault end-to-end test against the running stack (dev DB only):
 `python backend\scripts\e2e_session.py <token-file>`, then set `E2E_BASE_URL=http://localhost:3000` and `E2E_SESSION` from that file and run `npm test` in apps\web.
 
-Full stack in Docker (Postgres + Redis): copy `infra/.env.example` to `infra/.env`, fill it, then
-`docker compose -f infra/docker-compose.yml up --build`.
+Full stack in Docker (Postgres + Redis): copy `infra/.env.example` to `infra/.env`, fill it, generate
+local role-password files with `python infra/postgres/create_secrets.py`, then run
+`docker compose -f infra/docker-compose.yml up --build`. Optional SMTP, Telegram and VAPID
+credentials belong in the corresponding files under `infra/secrets/`; the VAPID public key goes in
+`infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
+each Compose startup, including when the Postgres data volume already exists.
 
 ### Rate limits
 

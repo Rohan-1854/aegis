@@ -137,8 +137,10 @@ def on_audit(db: Session, event) -> None:
         details = event.details or {}
         uid = rule.recipient(db, details, event.user_id) if rule.recipient else event.user_id
         if uid:
+            subject = str(details.get("grant") or details.get("vault") or "")
             notify(db, uid, event.action, rule.severity, rule.title, rule.body, rule.link,
-                   dedupe_key=str(details.get("grant") or details.get("vault") or ""), dedupe_minutes=rule.dedupe_minutes)
+                   dedupe_key=None if event.action == "vault.emergency_requested" else subject,
+                   dedupe_minutes=rule.dedupe_minutes)
     except Exception:  # alerts must never break the action that triggered them
         db.rollback()
         log.exception("alert rule failed for %s", event.action)
