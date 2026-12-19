@@ -21,7 +21,7 @@ BEGIN
             SELECT 1 FROM @schema@.vault_emergency e
             WHERE e.id = (payload ->> 'grant') AND e.owner_id = uid AND e.contact_user_id = actor
               AND e.status = 'requested' AND (act = 'vault.emergency_requested'
-                  OR e.requested_at + e.wait_hours * interval '1 hour' <= statement_timestamp()))), false)
+                  OR e.requested_at + e.wait_hours * interval '1 hour' <= now()))), false)
     THEN
         RAISE EXCEPTION 'Audit subject denied' USING ERRCODE = '42501';
     END IF;
@@ -44,7 +44,7 @@ GRANT SELECT(vault_id, total_bytes) ON @schema@.vault_files TO aegis_gate;
 GRANT SELECT(id, username, display_name) ON @schema@.users TO aegis_gate;
 GRANT SELECT(id, vault_id, expires_at), UPDATE(status, accepted_user_id, mac) ON @schema@.vault_invites TO aegis_gate;
 GRANT SELECT(id, vault_id, status, expires_at, wait_hours, requested_at, wrapped_vk),
-    UPDATE(status, contact_user_id, mac, requested_at) ON @schema@.vault_emergency TO aegis_gate;
+    UPDATE(status, contact_user_id, mac, requested_at, wrapped_vk) ON @schema@.vault_emergency TO aegis_gate;
 
 ALTER TABLE @schema@.vaults ENABLE ROW LEVEL SECURITY;
 ALTER TABLE @schema@.vaults FORCE ROW LEVEL SECURITY;
@@ -82,7 +82,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
         ON v.id = g.vault_id AND v.kind = 'personal' AND v.owner_id = g.owner_id
         WHERE g.vault_id = vid AND g.contact_user_id = @schema@.aegis_identity()
           AND g.status = 'requested' AND g.wait_hours BETWEEN 24 AND 168
-          AND g.requested_at + g.wait_hours * interval '1 hour' <= statement_timestamp())
+          AND g.requested_at + g.wait_hours * interval '1 hour' <= now())
 $$;
 CREATE FUNCTION @schema@.aegis_roster(vid text)
 RETURNS TABLE(user_id varchar, display_name varchar, username varchar, role varchar,
@@ -143,7 +143,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
     FROM @schema@.vault_emergency g JOIN @schema@.users u ON u.id = g.owner_id
     CROSS JOIN LATERAL (SELECT g.contact_user_id = @schema@.aegis_identity() AS own) a
     CROSS JOIN LATERAL (SELECT own AND g.status = 'requested' AND g.wait_hours BETWEEN 24 AND 168
-        AND g.requested_at + g.wait_hours * interval '1 hour' <= statement_timestamp()
+        AND g.requested_at + g.wait_hours * interval '1 hour' <= now()
         AND @schema@.aegis_released(g.vault_id) AS released) b
     WHERE @schema@.aegis_identity() IS NOT NULL AND
         ((gid IS NULL AND own) OR (gid = g.id AND (own OR g.status = 'invited' OR g.owner_id = @schema@.aegis_identity())))
@@ -170,7 +170,7 @@ GRANT USAGE ON SEQUENCE @schema@.vault_members_id_seq TO aegis_api;
 GRANT SELECT, INSERT, DELETE, UPDATE(version, data, enc_key, updated_at) ON @schema@.vault_items TO aegis_api;
 GRANT SELECT, INSERT, DELETE, UPDATE(status, enc_key) ON @schema@.vault_files TO aegis_api;
 GRANT SELECT, INSERT, DELETE ON @schema@.vault_invites TO aegis_api;
-GRANT SELECT, INSERT, DELETE, UPDATE(wrapped_vk, status, requested_at) ON @schema@.vault_emergency TO aegis_api;
+GRANT SELECT, INSERT, DELETE ON @schema@.vault_emergency TO aegis_api;
 
 CREATE POLICY vault_read ON @schema@.vaults FOR SELECT TO aegis_api
     USING (owner_id = @schema@.aegis_identity() OR @schema@.aegis_member(id));
@@ -203,11 +203,22 @@ CREATE POLICY emergency_read ON @schema@.vault_emergency FOR SELECT TO aegis_api
     USING (owner_id = @schema@.aegis_identity());
 CREATE POLICY emergency_remove ON @schema@.vault_emergency FOR DELETE TO aegis_api
     USING (owner_id = @schema@.aegis_identity());
-CREATE POLICY emergency_owner ON @schema@.vault_emergency FOR UPDATE TO aegis_api
-    USING (owner_id = @schema@.aegis_identity() AND @schema@.aegis_owns(vault_id, 'personal'))
-    WITH CHECK (owner_id = @schema@.aegis_identity() AND @schema@.aegis_owns(vault_id, 'personal')
-        AND wait_hours BETWEEN 24 AND 168 AND requested_at IS NULL AND
-        status = 'active' AND contact_user_id IS NOT NULL AND wrapped_vk IS NOT NULL);
+
+CREATE FUNCTION @schema@.aegis_confirm_contact(gid text, envelope json) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    UPDATE @schema@.vault_emergency SET status = 'active', wrapped_vk = envelope
+    WHERE id = gid AND owner_id = @schema@.aegis_identity() AND status = 'accepted'
+      AND @schema@.aegis_owns(vault_id, 'personal') AND contact_user_id IS NOT NULL
+      AND requested_at IS NULL AND json_typeof(envelope) = 'object'
+    RETURNING true
+$$;
+CREATE FUNCTION @schema@.aegis_deny_contact(gid text) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+    UPDATE @schema@.vault_emergency SET status = 'active', requested_at = NULL
+    WHERE id = gid AND owner_id = @schema@.aegis_identity() AND status = 'requested'
+      AND @schema@.aegis_owns(vault_id, 'personal')
+    RETURNING true
+$$;
 
 CREATE POLICY item_member ON @schema@.vault_items TO aegis_api
     USING (@schema@.aegis_member(vault_id)) WITH CHECK (@schema@.aegis_member(vault_id));
@@ -253,4 +264,10 @@ ALTER FUNCTION @schema@.aegis_accept_contact(text,text) OWNER TO aegis_gate;
 REVOKE ALL ON FUNCTION @schema@.aegis_request_access(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION @schema@.aegis_request_access(text) TO aegis_api;
 ALTER FUNCTION @schema@.aegis_request_access(text) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_confirm_contact(text,json) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_confirm_contact(text,json) TO aegis_api;
+ALTER FUNCTION @schema@.aegis_confirm_contact(text,json) OWNER TO aegis_gate;
+REVOKE ALL ON FUNCTION @schema@.aegis_deny_contact(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION @schema@.aegis_deny_contact(text) TO aegis_api;
+ALTER FUNCTION @schema@.aegis_deny_contact(text) OWNER TO aegis_gate;
 REVOKE CREATE ON SCHEMA @schema@ FROM aegis_gate;
