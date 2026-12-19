@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Tests: ReDoS checks for the last remote-response parsers (branch `test/redos-remote`)
+- The slow-pattern test suite now also covers the breach-check reply from HIBP (up to 2 MB) and
+  the Code Guard proof file, so every pattern the scanner applies to downloaded data is timed.
+  Slowest new case: 0.12 s on this machine (limit 2 s).
+
 ## Threat model: Code Guard (branch `docs/tm-codeguard`)
 - New Code Guard section: ownership proof tied to one commit and GitHub's permanent ids, nothing
   of the challenge given to the scanner, no secret values in reports, limits on hostile archives,
