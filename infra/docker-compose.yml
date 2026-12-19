@@ -153,11 +153,10 @@ services:
     build: ../backend
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
               "--ssl-keyfile", "/run/secrets/scanner.key", "--ssl-certfile", "/run/secrets/scanner.crt"]
-    # Liveness only: is the TLS listener accepting connections? (The image's HEALTHCHECK probes
-    # the API on :8000, which the scanner doesn't serve.) A TCP connect needs no CA file and
-    # never turns certificate checking off.
+    # The image's HEALTHCHECK probes the API on :8000. Probe our own /health over the real TLS
+    # listener, verifying the certificate against the internal CA and the "scanner" name.
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8100), 3).close()"]
+      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://scanner:8100/health', timeout=3, context=ssl.create_default_context(cafile='/run/secrets/scanner-ca.pem'))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -168,6 +167,7 @@ services:
     volumes:  # the server key is mounted into the scanner only
       - ./secrets/scanner.key:/run/secrets/scanner.key:ro
       - ./secrets/scanner.crt:/run/secrets/scanner.crt:ro
+      - ./secrets/scanner-ca.pem:/run/secrets/scanner-ca.pem:ro  # CA certificate only (healthcheck)
     networks: [scan, egress]
     read_only: true
     tmpfs: [/tmp]

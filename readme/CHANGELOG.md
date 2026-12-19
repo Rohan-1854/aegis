@@ -4,7 +4,7 @@ Newest first. Each entry matches a commit on GitHub.
 
 ## Infra: correct health checks for the scanner and worker (branch `infra/healthchecks`)
 - The scanner and the alerts worker inherited the API's health check, so Docker always showed them
-  as unhealthy. The scanner now checks its own port; the worker, which serves nothing, has none.
+  as unhealthy. The scanner now asks its own health page over its encrypted connection; the worker, which serves nothing, has none.
 
 ## CI: record ReDoS timings (branch `ci/redos-timings`)
 - The backend test job now prints the 15 slowest ReDoS cases, so the 2-second per-case limit can be
