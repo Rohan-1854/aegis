@@ -57,7 +57,7 @@ stateDiagram-v2
 
 ## Reports and visibility
 
-Reports are account-scoped rows linked to their integration and account by a composite foreign key. PostgreSQL enables and forces RLS on both Code Guard tables. Report reads are local-only; they call no scanner. A report is returned only when the integration is verified, its fixed verification expiry is in the future, the last live proof is no more than eight days old, and the report itself is no more than eight days old. Unavailable, lost, expired, or stale integrations expose no report. The API retains at most 20 reports per integration; deleting an integration cascades to its reports.
+Reports are account-scoped rows linked to their integration and account by a composite foreign key. PostgreSQL enables and forces RLS on both Code Guard tables. Report reads are local-only; they call no scanner. A report is returned only when the integration is verified, its fixed verification expiry is in the future, the last live proof is no more than eight days old, and the report itself is no more than eight days old. Unavailable, lost, expired, or stale integrations expose no report. The API retains at most five reports per integration, each no larger than 1 MiB of compact UTF-8 JSON; at the 10-repository account limit that caps serialized report JSON at 50 MiB per account, excluding database overhead. A result over 1 MiB is returned in the current scan response but not stored, and older reports for that integration are deleted so they cannot reappear as current. The UI warns that this oversized result is available once. Deleting an integration cascades to its reports.
 
 The scanner client rejects findings outside its exact schema and size bounds. Reports contain no secret value, prefix, or length. Complete reports may be graded; partial reports have no score, grade, or checks and must not affect comparisons or alerts. New high-risk findings and proof loss produce generic alerts; repository paths and scanner text stay in the authenticated in-app report.
 
@@ -80,7 +80,7 @@ GitHub documents rate-limit responses as 403 or 429. The scanner treats either a
 ## Current implementation bounds
 
 - Up to 10 integrations per account.
-- Up to 20 reports retained per integration.
+- Up to 5 reports retained per integration, each at most 1 MiB as compact UTF-8 JSON.
 - The API scanner client accepts at most 8 MiB of identity-encoded response bytes before JSON decoding.
 - Scanner-side archive and parser bounds are documented in `readme/code-guard.md` and the threat model.
 

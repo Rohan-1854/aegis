@@ -1,7 +1,8 @@
 import copy
 from datetime import timedelta
 
-from app.core.db import Notification, SessionLocal, utcnow
+from app.core.db import SessionLocal, utcnow
+from app.modules.alerts.models import Notification
 from app.modules.codeguard import routes as code_routes
 from app.modules.codeguard.models import CodeGuardRepo, CodeGuardReport
 from tests.test_vault_api import as_user, make_user

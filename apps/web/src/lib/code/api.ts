@@ -14,7 +14,8 @@ export interface CodeCheck {
 }
 
 export interface CodeReport {
-  id: string;
+  id: string | null;
+  stored?: boolean;
   repo: string;
   repo_id: number;
   commit: string;
