@@ -1,0 +1,3 @@
+# Tools CI installs into their own virtualenvs, never the app env. Regenerate with:
+#   uv pip compile --universal --python-version 3.13 --generate-hashes pip-audit.in -o pip-audit.txt
+pip-audit==2.10.1

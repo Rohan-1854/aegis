@@ -24,7 +24,7 @@ Three terminals:
 # 1. API  (http://127.0.0.1:8000, docs at /docs)
 cd backend
 py -3.14 -m venv .venv          # first time only
-.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install --require-hashes -r requirements.txt -r requirements-dev.txt
 .venv\Scripts\python -m uvicorn app.main:app --reload --port 8000
 
 # 2. Scanner worker (online checks; optional, Scam Check works offline without it)
@@ -50,6 +50,25 @@ Vault end-to-end test against the running stack (dev DB only):
 
 Full stack in Docker (Postgres + Redis): copy `infra/.env.example` to `infra/.env`, fill it, then
 `docker compose -f infra/docker-compose.yml up --build`.
+
+### Rate limits
+
+The local API uses an in-memory window only in development without a Redis host.
+For shared limits set `AEGIS_REDIS_HOST`, `AEGIS_REDIS_PORT` (default 6379) and
+`AEGIS_REDIS_PASSWORD` on the API. Compose supplies these and creates the restricted
+`limiter` user on a dedicated internal Redis service. Use a high-entropy password.
+Rotating it changes the hashed bucket names and starts new windows.
+
+The API container ignores forwarded headers by default. In the local Compose stack
+requests through the web proxy therefore share its network bucket. Before public
+deployment, configure a trusted ingress that replaces incoming forwarding headers
+with the real peer address and trust only that ingress in Uvicorn. Never trust all peers.
+
+Protected routes return 429 with `Retry-After` when the window is full and 503
+if Redis is unavailable. Reading Vault keys still requires authentication during
+an outage. Routes without a limiter stay available. Redis uses a 96 MiB limit
+with no eviction and append-only persistence. Monitor memory and persistence
+errors. Loss of the Redis volume resets the counters.
 
 ## Layout
 
