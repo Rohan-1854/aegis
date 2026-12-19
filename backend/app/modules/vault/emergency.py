@@ -173,7 +173,7 @@ def revoke(gid: UUID, request: Request, reason: str = "revoked", user: User = De
 @router.get("/invite/{gid}", dependencies=[Depends(rate_limit("emergency_view", "rate_limit_auth"))])
 def view_invite(gid: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     g = _contact_view(db, gid)
-    if not g:
+    if not g or (g.status != "invited" and user.id not in (g.owner_id, g.contact_user_id)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite doesn't exist or was cancelled")
     owner = g if db.get_bind().dialect.name == "postgresql" else db.get(User, g.owner_id)
     return {"id": g.id, "owner": owner.display_name if owner else "Someone", "wait_hours": g.wait_hours,
@@ -186,10 +186,10 @@ def accept(gid: UUID, body: AcceptInvite, request: Request, user: User = Depends
     g = _contact_view(db, gid)
     if not g:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite doesn't exist or was cancelled")
-    if _aware(g.expires_at) < utcnow():
-        raise HTTPException(status.HTTP_410_GONE, "This invite has expired. Ask for a new one.")
     if g.status != "invited":
         raise HTTPException(status.HTTP_409_CONFLICT, "This invite was already used")
+    if _aware(g.expires_at) < utcnow():
+        raise HTTPException(status.HTTP_410_GONE, "This invite has expired. Ask for a new one.")
     if g.owner_id == user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "You can't be your own emergency contact")
     if not db.get(UserKeys, user.id):

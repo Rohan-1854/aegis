@@ -77,8 +77,11 @@ def test_invite_flow(client):
     assert client.get(f"/api/vault/vaults/{vid}/invites").json() == []
     members = client.get(f"/api/vault/vaults/{vid}/members").json()
     assert {(m["user_id"], m["role"]) for m in members} == {(a_id, "owner"), (b_id, "member")}
+    assert all(m["enc_pin"] for m in members)
 
     as_user(client, b)
+    pins = {m["user_id"]: m["enc_pin"] for m in client.get(f"/api/vault/vaults/{vid}/members").json()}
+    assert pins[a_id] is None and pins[b_id]
     v = [x for x in client.get("/api/vault/vaults").json() if x["id"] == vid][0]
     assert v["role"] == "member" and v["member_count"] == 2 and v["owner_name"] == "alice"
 
