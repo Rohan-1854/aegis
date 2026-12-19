@@ -212,6 +212,8 @@ def test_real_redis_oom_fails_closed_for_vault_keys(client, monkeypatch):
     as_user(client, token)
     try:
         assert saturated.client.ping()
+        with pytest.raises(OutOfMemoryError):
+            saturated.retry_after("saturation-preflight", 1, 60)
         response = client.get("/api/vault/keys")
         assert response.status_code == 503
         assert response.json()["detail"] == "Rate limiting temporarily unavailable."

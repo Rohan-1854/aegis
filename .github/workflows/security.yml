@@ -146,7 +146,7 @@ jobs:
           docker run --detach --name limiter-oom --publish 127.0.0.1:6380:6379 \
             --env REDIS_PASSWORD --memory 64m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
-            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh 1mb
+            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh 1
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter-oom sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
