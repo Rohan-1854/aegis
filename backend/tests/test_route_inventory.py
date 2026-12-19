@@ -4,11 +4,16 @@ A new endpoint fails CI here unless it is protected or someone writes down why i
 - every route needs sign-in, unless it is in PUBLIC with a reason;
 - every public route that changes state must be rate-limited;
 - signed-in routes that change state and have no rate limit are a known gap (UNLIMITED_WRITES,
-  chat.md #144). The list may only shrink: a new unlimited write route fails the build.
+  chat.md #144). Both lists must match the app exactly, so no exception outlives its route;
+- the committed map in docs/security/ROUTES.md must match the generated one.
 """
+from pathlib import Path
+
+import pytest
+
 from app.core.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from app.main import app
-from tools.route_inventory import inventory
+from tools.route_inventory import _routes, inventory, markdown
 
 # (method, path) -> why it is reachable without signing in.
 PUBLIC = {
@@ -59,6 +64,7 @@ def test_inventory_sees_the_whole_app():
 def test_every_public_route_is_listed_with_a_reason():
     public = {k for r in ROUTES if not r.signed_in for k in _keys(r)}
     assert public - PUBLIC.keys() == set(), "new route reachable without sign-in: add auth, or list it in PUBLIC with a reason"
+    assert PUBLIC.keys() - public == set(), "stale PUBLIC entry: the route is gone or now needs sign-in"
 
 
 def test_public_writes_are_rate_limited():
@@ -69,11 +75,21 @@ def test_public_writes_are_rate_limited():
 def test_no_new_unlimited_writes():
     unlimited = {k for r in ROUTES if r.signed_in and r.writes and not r.limits for k in _keys(r)}
     assert unlimited - UNLIMITED_WRITES == set(), "new state-changing route without a rate limit"
+    assert UNLIMITED_WRITES - unlimited == set(), "stale UNLIMITED_WRITES entry: the route is gone or now limited; remove it"
 
 
-def test_unlimited_list_only_shrinks():
-    limited = {k for r in ROUTES if r.limits for k in _keys(r)}
-    assert UNLIMITED_WRITES & limited == set(), "route now rate-limited: remove it from UNLIMITED_WRITES"
+def test_generated_map_is_current():
+    doc = Path(__file__).resolve().parents[2] / "docs" / "security" / "ROUTES.md"
+    text = doc.read_text(encoding="utf-8")
+    assert text[text.index("| Method |"):] == markdown(ROUTES), \
+        "docs/security/ROUTES.md is stale: regenerate the table with `python -m tools.route_inventory`"
+
+
+def test_unknown_route_types_are_refused():
+    from starlette.routing import Mount
+    from starlette.applications import Starlette
+    with pytest.raises(RuntimeError, match="unrecognised route"):
+        list(_routes([Mount("/static", app=Starlette())], lambda ctx: None))
 
 
 def test_global_request_guards_are_installed():

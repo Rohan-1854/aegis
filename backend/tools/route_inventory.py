@@ -8,10 +8,12 @@ drift from what actually runs. tests/test_route_inventory.py turns it into a CI 
 from dataclasses import dataclass, field
 
 from fastapi.routing import APIRoute
+from starlette.routing import Route
 
 from app.core import security
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+DOC_ROUTES = {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 
 @dataclass
@@ -45,6 +47,11 @@ def _routes(routes, context_check):
         elif hasattr(route, "original_router"):    # FastAPI >= 0.168 keeps included routers nested
             context_check(route.include_context)
             yield from _routes(route.original_router.routes, context_check)
+        elif type(route) is Route and route.path in DOC_ROUTES:
+            continue                                 # FastAPI's own OpenAPI/docs pages, no app logic
+        else:
+            # A Mount (sub-app, static files) or any other route type would hide its endpoints.
+            raise RuntimeError(f"unrecognised route {route!r}: teach tools/route_inventory.py about it")
 
 
 def _no_include_extras(ctx) -> None:
