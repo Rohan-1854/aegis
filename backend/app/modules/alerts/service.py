@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.db import utcnow
 from app.modules.alerts import senders
 from app.modules.alerts.models import AlertChannel, AlertDelivery, Notification
+from app.modules.alerts.templates import ALERT_TEMPLATES as EXTERNAL, GENERIC_TEMPLATE as _GENERIC
 
 log = logging.getLogger("aegis.alerts")
 
@@ -169,24 +170,8 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     return n
 
 
-# Only reviewed constants may leave the app, including for previously queued rows.
-# Audit rules already contain fixed copy and routes. Other notifications can carry
-# user or scanner data, so they need separate external copy.
-EXTERNAL = {kind: (r.title, r.body, r.link) for kind, r in RULES.items()}
-EXTERNAL.update({
-    "vault.family_deleted": ("A family vault was deleted",
-                             "The owner deleted a shared vault. Its items are no longer available.", "/vault"),
-    "test": ("Test alert", "This is a test from Aegis.", "/alerts"),
-    "auth.new_device": ("New sign-in", "Review your recent sign-ins and sign out unfamiliar devices.", "/dashboard"),
-    "vault.emergency_released": ("Emergency access released", "Review emergency access now.", "/dashboard"),
-    "vault.emergency_available": ("Emergency access is ready", "Open Aegis to review access.", "/vault"),
-    "vault.breached": ("Password breach alert", "Review the affected password in your Vault.", "/vault"),
-    "site.exposed": ("Website exposure detected", "Review the urgent finding in Site Scan.", "/sites"),
-    "site.new_problem": ("New website security issue", "Review the finding in Site Scan.", "/sites"),
-    "site.grade_drop": ("Website grade dropped", "Review the latest report in Site Scan.", "/sites"),
-    "site.unverified": ("Website verification lost", "Verify ownership again in Site Scan.", "/sites"),
-})
-_GENERIC = ("Security alert", "Open Aegis to review this alert.", "/alerts")
+# Only reviewed constants may leave the app, including for previously queued rows. They live in
+# a DB-free module so the egress-only notifier can render the same allowlist.
 
 
 def send(ch: AlertChannel, n: Notification) -> None:
