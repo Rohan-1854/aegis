@@ -196,16 +196,21 @@ def test_pruned_complete_baseline_is_snapshotted_before_report_retention(client,
 
 
 def test_fifth_partial_report_prunes_old_complete_and_returns_success(client, monkeypatch):
-    _, token = make_user("partial-retention")
+    uid, token = make_user("partial-retention")
     as_user(client, token)
     rid = add_verified(client, monkeypatch)
     assert scan_with(client, monkeypatch, rid).status_code == 200
     for _ in range(5):
         # The fifth partial result prunes the earlier complete report at the storage cap.
         assert scan_with(client, monkeypatch, rid, result=PARTIAL).status_code == 200
+    # There is no complete baseline now; the repeated finding is subject to the 24-hour alert dedupe.
+    assert scan_with(client, monkeypatch, rid).status_code == 200
     with SessionLocal() as db:
         reports = db.query(CodeGuardReport).filter_by(integration_id=rid).all()
         assert len(reports) == 5 and all(not report.complete for report in reports)
+        alerts = db.query(Notification).filter(Notification.user_id == uid,
+                                               Notification.kind == "codeguard.new_finding").all()
+        assert len(alerts) == 1
 
 
 def test_report_retention_is_five(client, monkeypatch):
