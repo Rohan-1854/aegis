@@ -8,7 +8,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import JSON, func, literal, select
 from sqlalchemy.orm import Session
 
 from app.core.db import User, get_db, utcnow
@@ -130,7 +130,12 @@ def confirm(gid: UUID, body: ConfirmGrant, request: Request, user: User = Depend
     g = _owned(db, gid, user)
     if g.status != "accepted":
         raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to confirm")
-    g.wrapped_vk, g.status = body.wrapped_vk.model_dump(), "active"
+    envelope = body.wrapped_vk.model_dump()
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(select(func.aegis_confirm_contact(gid, literal(envelope, type_=JSON)))):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Nothing to confirm")
+    else:
+        g.wrapped_vk, g.status = envelope, "active"
     db.commit()
     record(db, "vault.emergency_active", "success", request, user_id=user.id, details={"grant": g.id, "contact": g.contact_user_id})
     return {"ok": True}
@@ -142,7 +147,11 @@ def deny(gid: UUID, request: Request, user: User = Depends(current_user), db: Se
     if g.status != "requested":
         raise HTTPException(status.HTTP_409_CONFLICT, "There's no request to deny")
     was_released = _released(g)
-    g.status, g.requested_at = "active", None
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(select(func.aegis_deny_contact(gid))):
+            raise HTTPException(status.HTTP_409_CONFLICT, "There's no request to deny")
+    else:
+        g.status, g.requested_at = "active", None
     db.commit()
     record(db, "vault.emergency_denied", "success", request, user_id=user.id,
            details={"grant": g.id, "after_release": was_released})
