@@ -66,6 +66,10 @@ def scanner_text(target: str, frag: str) -> str:
 def scanner_cases() -> dict[str, tuple[str, str]]:
     out = {f"scanner_{t}:{n}": (f"scanner:{t}", scanner_text(t, f))
            for t in SCANNER_TARGETS for n, f in SCANNER_PUMPS.items()}
+    # Remaining remote-response parsers (THREAT_MODEL.md, ReDoS row): the HIBP range reply, read up to
+    # HIBP_BODY_CAP bytes, and the Code Guard proof file, read up to PROOF_MAX bytes.
+    out.update({f"hibp:{n}": ("scanner:hibp", pumped(f, HIBP_BODY_CAP - 100)) for n, f in {**SCANNER_PUMPS, **HIBP_PUMPS}.items()})
+    out.update({f"proof:{n}": ("scanner:proof", proof_text(f)) for n, f in {**SCANNER_PUMPS, **PROOF_PUMPS}.items()})
     out.update({f"codeguard:{n}": ("scanner:codeguard", codeguard_text(f))
                 for n, f in {**SCANNER_PUMPS, **CODEGUARD_PUMPS}.items()})
     # Notifier inputs are short (Delivery.email max_length=254; Telegram text over 128 is dropped
@@ -92,6 +96,17 @@ CODEGUARD_PUMPS = {
     "expr": "${{ github.event.", "expr_sp": "${{ ", "uses": "- uses: a@", "run": "- run: ", "perm": "permissions: ",
     "prt": "pull_request_target ", "runs_on": "runs-on: [",
 }
+
+
+HIBP_BODY_CAP = 2_000_000  # scanner/intel.py pwned_range: max_body
+HIBP_PUMPS = {"hex": "0123456789ABCDEF", "hex_colon": "0" * 35 + ":", "digits": "9", "hex_line": "0" * 35 + ":1\n",
+              "near_line": "0" * 34 + ":1\n", "colon": ":"}
+PROOF_PUMPS = {"prefix": "aegis-verify=", "token": "A_-", "near": "aegis-verify=" + "a" * 19 + "\n", "eq": "="}
+
+
+def proof_text(frag: str) -> str:
+    from scanner.codeguard import PROOF_MAX
+    return pumped(frag, PROOF_MAX - 10)
 
 
 def codeguard_text(frag: str) -> str:
@@ -132,6 +147,20 @@ def run_scanner(target: str, text: str) -> None:
         codeguard.parse_dependencies({"poetry.lock": raw, "Cargo.lock": raw, "go.mod": raw, "requirements.txt": raw})
         codeguard.workflow_checks({".github/workflows/ci.yml": raw})
         codeguard.hygiene_checks(text.splitlines()[:50], False, True)
+    elif target == "hibp":
+        from scanner import intel
+        body = text.encode("ascii", "replace")
+        assert len(body) <= HIBP_BODY_CAP
+        try:
+            intel.pwned_range("ABCDE", fetch=lambda url, **k: FetchResult(status=200, body=body))
+        except intel.BlockedRequest:
+            pass  # rejected as malformed: the timing is what's measured
+    elif target == "proof":
+        from scanner import codeguard
+        body = text.encode()
+        assert len(body) <= codeguard.PROOF_MAX
+        codeguard.proof_present("octo/demo", "0" * 40, "0" * 64,
+                                fetch=lambda url, **k: FetchResult(status=200, body=body))
     elif target == "notifier_email":
         from notifier.main import EMAIL_RE
         assert len(text) <= EMAIL_CAP
