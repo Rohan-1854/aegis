@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -248,10 +248,7 @@ def reissue_challenge(rid: str, request: Request, user: User = Depends(current_u
     row = _repo(db, rid, user)
     token, digest = _new_challenge()
     now = utcnow()
-    db.execute(update(CodeGuardReport).where(CodeGuardReport.integration_id == row.id).values())
-    db.execute(select(CodeGuardReport).where(CodeGuardReport.integration_id == row.id))
-    for report in db.scalars(select(CodeGuardReport).where(CodeGuardReport.integration_id == row.id)).all():
-        db.delete(report)
+    db.execute(delete(CodeGuardReport).where(CodeGuardReport.integration_id == row.id))
     row.challenge_digest = digest
     row.challenge_expires_at = now + CHALLENGE_TTL
     row.repo_id = row.owner_id = None
