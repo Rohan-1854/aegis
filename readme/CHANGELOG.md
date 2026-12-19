@@ -2,17 +2,24 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Site Scan: per-website limit across all accounts (branch `sitescan/host-budget-api`)
+## Scanner: time limit for slow websites (PR #36, merged)
+- A website that sends its reply one byte at a time could keep a scanner connection open for days, because the
+  timeout only applied to each wait. Every request now has a 15-second total limit, and a scan that is stopped
+  early also closes any connection it still has open. Slow address lookups count toward the limit too, and
+  at most 32 can be in progress at once, so a slow DNS server can't pile up work in the scanner.
+
+## Site Scan: per-website limit across all accounts (PR #34, merged)
 - Each website can be scanned at most 6 times an hour and ownership-checked at most 20 times an hour, counted
   across every account and the weekly rescan. The limit is checked before Aegis contacts the site at all.
 - Over the limit you see the same "Try again later" message, which doesn't reveal whether others scan that
   site; a weekly rescan is postponed and shown in your activity log. If the limit store is down, scans stop.
 
-## Scanner channel: pinned TLS (branch `scanner/internal-tls`)
+## Scanner channel: pinned TLS (PR #35, merged)
 - The app now talks to its scanner over TLS that trusts only Aegis's own internal certificate authority, checks
   the scanner's name and never follows redirects, so a fake scanner on the internal network can't receive the
   access token or return made-up scan, scam or breach results. Outside development it refuses to connect
-  without this. A small tool generates the certificates; Docker Compose wiring follows.
+  without this. A small tool generates the certificates; Docker Compose uses them (the alert worker
+  follows with PR #32).
 
 ## Threat model brought up to date (PR #31, merged)
 - Rows for work merged since v0.2 now say "implemented", with the PR and the test that proves it (proof freshness,
