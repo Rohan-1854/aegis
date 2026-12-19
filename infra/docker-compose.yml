@@ -154,9 +154,10 @@ services:
     command: ["uvicorn", "scanner.main:app", "--host", "0.0.0.0", "--port", "8100",
               "--ssl-keyfile", "/run/secrets/scanner.key", "--ssl-certfile", "/run/secrets/scanner.crt"]
     # The image's HEALTHCHECK probes the API on :8000. Probe our own /health over the real TLS
-    # listener, verifying the certificate against the internal CA and the "scanner" name.
+    # listener on loopback, verifying the certificate against the internal CA and the "scanner"
+    # name (server_hostname), so no service-name lookup from inside the container is needed.
     healthcheck:
-      test: ["CMD", "python", "-c", "import ssl, urllib.request; urllib.request.urlopen('https://scanner:8100/health', timeout=3, context=ssl.create_default_context(cafile='/run/secrets/scanner-ca.pem'))"]
+      test: ['CMD', 'python', '-c', 'import socket, ssl; c = ssl.create_default_context(cafile="/run/secrets/scanner-ca.pem"); s = c.wrap_socket(socket.create_connection(("127.0.0.1", 8100), 3), server_hostname="scanner"); s.sendall(b"GET /health HTTP/1.1\r\nHost: scanner\r\nConnection: close\r\n\r\n"); assert s.recv(64).startswith(b"HTTP/1.1 200")']
       interval: 30s
       timeout: 5s
       retries: 3
