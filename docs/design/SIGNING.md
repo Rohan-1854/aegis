@@ -36,7 +36,11 @@ flowchart LR
     A --> V[Verify in CI]
 ```
 
-1. **Trigger:** a release tag on `main` only. Never on pull requests or branches.
+1. **Trigger and prerequisites:** a release tag only, never pull requests or branches. Before the
+   privileged job runs: release tags (`v*`) are **protected** in the repository settings, so only
+   maintainers can create them; and the job checks that the tagged commit is an ancestor of
+   `origin/main` (`git merge-base --is-ancestor "$GITHUB_SHA" origin/main`) and stops if not. A
+   tag on an unreviewed commit never reaches signing.
 2. **One publish job** per image (backend, web), separate from the test jobs. It is the only job with
    write permissions, and they're set at job level: `id-token: write`, `contents: read`,
    `attestations: write`, `packages: write` (the set GitHub lists for container images in the docs
@@ -50,18 +54,32 @@ flowchart LR
    The SBOM should describe the built image (base-layer OS packages included), not only the
    dependency files the current `sbom` job reads; the tool for that is open (UNVERIFIED which one,
    chosen at implementation time and pinned like the rest).
-5. **Verify in CI, right after publishing:**
-   `gh attestation verify oci://ghcr.io/rohan-1854/aegis-<name>@sha256:<digest> -R Rohan-1854/aegis`,
-   plus the same with `--predicate-type` for the SBOM (command forms from the GitHub docs above). A
-   failed verification fails the release.
-6. **Deployments** pull by digest and run the same verification before starting the image.
+5. **Verify, pinned to the intended signer and source.** Both predicates (provenance and SBOM) are
+   verified with the signer workflow, the exact source commit and the tag pinned:
+   ```
+   gh attestation verify oci://ghcr.io/rohan-1854/aegis-<name>@sha256:<digest> \
+     -R Rohan-1854/aegis \
+     --signer-workflow github.com/Rohan-1854/aegis/.github/workflows/release.yml \
+     --source-digest <commit sha> --source-ref refs/tags/<tag> \
+     --deny-self-hosted-runners
+   ```
+   and again with `--predicate-type` set to the SBOM predicate. These flags, and the default
+   `--cert-oidc-issuer https://token.actions.githubusercontent.com`, are as listed by
+   `gh attestation verify --help` (gh installed here, read 2026-12-20). `release.yml` is the
+   planned name of the publishing workflow.
+6. **Fail closed.** A pushed image is **not eligible for deployment** until both verifications pass
+   in CI right after publishing. Any failure, including a missing SBOM attestation or a claim the
+   CLI can't check, fails the release. Deployments pull by digest and repeat the same pinned
+   verification before starting the image; a failure stops the deployment.
+7. **Negative tests** (in the release workflow, against the just-pushed image): verification must
+   *fail* with a wrong `--signer-workflow`, a wrong `--source-digest`, and an SBOM predicate type that
+   wasn't attested. A verifier that accepts any of these is treated as broken and fails the release.
 
 ## Not settled / UNVERIFIED
 
-- **What `gh attestation verify` checks exactly.** The pages read only say it validates
-  attestations. Before relying on it, read the `gh attestation verify` manual and note which
-  claims (signer workflow, repository, digest) it enforces, and add the flags that pin the signing
-  workflow if available.
+- **How strictly each flag matches** (exact string or prefix, and how `--source-ref` treats a tag)
+  is described only by the one-line help text. The negative tests in step 7 are what establish it;
+  until they've run on a real release, treat it as UNVERIFIED.
 - **Whether attestations for public repositories are recorded in a public transparency log.** Not
   stated in the pages read. For a public repository this exposes nothing that isn't public already,
   but confirm before the first release.
