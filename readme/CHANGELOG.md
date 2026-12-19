@@ -2,11 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
-## Dependabot: Node major versions chosen by hand (branch `deps/dependabot-node-ignore`)
+## Dependabot: Node major versions chosen by hand (PR #30, merged)
 - Dependabot no longer proposes new major versions of the `node` image or of `@types/node`; smaller updates
   still come through. Whether security fixes needing a new major are also held back is unverified, so
   those are watched by hand. Major Node moves are made deliberately, checked against the
   official Node.js release table, with the type definitions moved at the same time.
+
+## CI: setup-file checks (PR #33, merged)
+- Every build now fails if a YAML setup file repeats a key (which silently drops the first copy) and checks
+  that the Docker Compose file is valid. yamllint is installed hash-checked, from releases at least 7 days old.
 
 ## Tailwind CSS 4.3.3 → 4.3.5 (branch `deps/tailwind-4.3.5`)
 - `tailwindcss` and `@tailwindcss/turbopack` updated together (Dependabot opened them separately, which would
