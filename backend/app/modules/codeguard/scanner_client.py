@@ -8,7 +8,8 @@ result, so the API can hide findings rather than show something it can't trust.
 
 Outcome mapping (the API decides what to show; this module never retries):
   403 -> ProofLost      definitive loss of proof or identity change: mark lost, hide findings
-  429 -> Busy           another analysis or the scanner budget: try later, don't spin
+  429 -> Busy           another analysis, the scanner budget, or GitHub's shared rate limit:
+                        try later, no state change, findings stay as they are
   422 -> InvalidRepo    not a usable public GitHub repository (message is the scanner's fixed text)
   anything else, transport errors, malformed bodies -> Unavailable (outage: hide, don't change state)
 """

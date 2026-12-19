@@ -155,6 +155,11 @@ def _gh(fetch, url: str, **kw):
     GITHUB_BUDGET.take()
     r = fetch(url, **kw)
     GITHUB_BUDGET.observe(r)
+    if r.status in (403, 429):
+        # GitHub's rate limit for our egress IP (shared by every tenant), not a fact about this
+        # repository: report it as the shared budget being spent, so the API shows "busy" and
+        # doesn't hide one tenant's findings because of other tenants' load (chat.md #105).
+        raise GitHubBudgetSpent("github rate limited")
     return r
 DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 PROOF_LINE = re.compile(r"aegis-verify=([A-Za-z0-9_-]{20,64})")

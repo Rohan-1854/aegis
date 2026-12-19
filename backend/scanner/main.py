@@ -102,7 +102,7 @@ def codeguard_verify(body: CodeGuardVerifyRequest, x_scanner_token: str | None =
     _auth(x_scanner_token)
     try:
         return codeguard.verify(body.repo, body.repo_id, body.challenge_digest)
-    except BudgetExceeded:
+    except (BudgetExceeded, codeguard.GitHubBudgetSpent):  # shared limits, not this repository: busy, no state change
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except BlockedRequest:  # GitHub unreachable or rate-limited: "try later", never "no proof"
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None
@@ -119,7 +119,7 @@ def codeguard_scan(body: CodeGuardScanRequest, x_scanner_token: str | None = Hea
         raise HTTPException(status.HTTP_403_FORBIDDEN, "not verified") from None
     except codeguard.Busy:  # one analysis at a time; nothing was downloaded
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "busy") from None
-    except BudgetExceeded:
+    except (BudgetExceeded, codeguard.GitHubBudgetSpent):  # shared limits, not this repository: busy, no state change
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "budget") from None
     except BlockedRequest:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "unavailable") from None

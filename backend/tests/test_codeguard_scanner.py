@@ -500,3 +500,32 @@ def test_scan_requires_stored_ids_at_the_endpoint(monkeypatch):
     monkeypatch.setattr(main.codeguard, "verify", lambda repo, repo_id, digest: {"repo_id_seen": repo_id})
     r = c.post("/codeguard-verify", headers=h, json={"repo": "octo/demo", "challenge_digest": DIGEST})
     assert r.status_code == 200 and r.json() == {"repo_id_seen": None}
+
+
+# ------------------------------------------------------------------ shared limits are "busy", not an outage (chat.md #105)
+@pytest.mark.parametrize("github_status,expected", [(403, 429), (429, 429), (500, 503), (502, 503)])
+def test_github_rate_limit_is_busy_and_real_outage_is_unavailable(github_status, expected, monkeypatch):
+    """A GitHub 403/429 is the egress IP's shared limit, so the API must not hide one tenant's
+    findings for it (429, no state change); a 5xx is an outage (503, findings hidden)."""
+    from fastapi.testclient import TestClient
+    from scanner import main
+
+    def answer(url, method="GET", **kw):
+        return FetchResult(status=github_status)
+    real_run = cg.run
+    monkeypatch.setattr(main.codeguard, "run", lambda *a, **k: real_run(*a, **{**k, "fetch": answer}))
+    monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
+    r = TestClient(main.app).post("/codeguard-scan", headers={"X-Scanner-Token": "test-scanner-token"},
+                                  json={"repo": "octo/demo", "repo_id": REPO_ID, "owner_id": OWNER_ID,
+                                        "challenge_digest": DIGEST})
+    assert r.status_code == expected
+
+
+def test_spent_github_budget_is_busy_at_the_endpoint(monkeypatch):
+    from fastapi.testclient import TestClient
+    from scanner import main
+    monkeypatch.setattr(cg, "GITHUB_BUDGET", cg.GitHubBudget(per_hour=0))
+    monkeypatch.setattr(main, "TOKEN", "test-scanner-token")
+    r = TestClient(main.app).post("/codeguard-verify", headers={"X-Scanner-Token": "test-scanner-token"},
+                                  json={"repo": "octo/demo", "challenge_digest": DIGEST})
+    assert r.status_code == 429
