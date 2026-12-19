@@ -15,6 +15,7 @@ from app.core.security import _load_session
 from app.core.tenant import bind_identity, lookup
 from app.modules.audit.service import record
 from app.modules.sitescan.models import Site, SiteScan
+from app.modules.codeguard.models import CodeGuardRepo, CodeGuardReport
 from app.modules.vault.models import (EmergencyGrant, UserKeys, Vault, VaultFile, VaultHealth,
                                      VaultItem, VaultMember)
 from tests.test_vault_api import make_user
@@ -118,6 +119,42 @@ def test_pool_reuse_read_write_and_cross_tenant_checks(runtime):
         assert not other.scalars(sa.select(WebSession)).all()
         bind_identity(other, b)
         assert other.scalars(sa.select(Site.user_id)).all() == [b]
+
+
+def test_codeguard_rls_hides_and_protects_other_tenant_rows(runtime):
+    a, _ = make_user("codeguardA")
+    b, _ = make_user("codeguardB")
+    now = utcnow()
+    repos = [CodeGuardRepo(user_id=uid, full_name=f"owner{n}/repo", challenge_digest="a" * 64,
+                           challenge_expires_at=now + timedelta(days=1), state="pending",
+                           created_at=now, updated_at=now) for n, uid in enumerate((a, b))]
+    with SessionLocal() as seed:
+        seed.add_all(repos)
+        seed.flush()
+        reports = [CodeGuardReport(integration_id=repo.id, user_id=repo.user_id, commit_sha="0" * 40,
+                                   complete=True, result={"repo": repo.full_name}, created_at=now)
+                   for repo in repos]
+        seed.add_all(reports)
+        seed.commit()
+
+    with Session(runtime) as db:
+        bind_identity(db, a)
+        assert db.scalars(sa.select(CodeGuardRepo.id)).all() == [repos[0].id]
+        assert db.scalars(sa.select(CodeGuardReport.id)).all() == [reports[0].id]
+        assert db.execute(sa.update(CodeGuardRepo).where(CodeGuardRepo.id == repos[1].id)
+                          .values(full_name="attacker/claimed")).rowcount == 0
+        assert db.execute(sa.delete(CodeGuardRepo).where(CodeGuardRepo.id == repos[1].id)).rowcount == 0
+        with pytest.raises(sa.exc.ProgrammingError) as denied:
+            with db.begin_nested():
+                db.execute(sa.update(CodeGuardReport).where(CodeGuardReport.id == reports[1].id)
+                           .values(result={"tampered": True}))
+        assert denied.value.orig.sqlstate == "42501"
+        assert db.execute(sa.delete(CodeGuardReport).where(CodeGuardReport.id == reports[1].id)).rowcount == 0
+        db.commit()
+
+    with SessionLocal() as seed:
+        assert seed.get(CodeGuardRepo, repos[1].id).full_name == "owner1/repo"
+        assert seed.get(CodeGuardReport, reports[1].id).result == {"repo": "owner1/repo"}
 
 
 def test_private_account_and_single_use_challenges(runtime):
