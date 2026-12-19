@@ -158,6 +158,26 @@ def test_cookie_alone_cannot_rotate_and_challenge_is_one_use(client):
         assert db.scalars(select(Notification).where(Notification.user_id == uid)).one()
 
 
+def test_issue_challenge_cannot_move_between_sessions_of_same_user(client, monkeypatch):
+    from app.core.security import _hash_token
+
+    uid, token, code = issue(client)
+    as_user(client, token)
+    opts = post(client, "issue/options").json()
+    other = secrets.token_urlsafe(32)
+    with SessionLocal() as db:
+        db.add(WebSession(user_id=uid, token_hash=_hash_token(other), expires_at=utcnow() + timedelta(hours=1)))
+        db.commit()
+    as_user(client, other)
+    cred = {"rawId": opts["options"]["allowCredentials"][0]["id"], "response": {}}
+    monkeypatch.setattr(recovery, "verify_authentication_response", lambda **kw: pytest.fail("wrong session"))
+    assert post(client, "issue", challenge_id=opts["challenge_id"], credential=cred).status_code == 400
+    as_user(client, token)
+    assert post(client, "issue", challenge_id=opts["challenge_id"], credential=cred).status_code == 400
+    with SessionLocal() as db:
+        assert db.get(AccountRecovery, uid).digest == recovery._digest(code)
+
+
 def test_change_notice_queued_without_code(client):
     from app.modules.alerts.models import AlertChannel, AlertDelivery
     uid, token, _ = issue(client)
