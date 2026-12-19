@@ -61,6 +61,8 @@ class Delivery(BaseModel):
         elif self.template in {"telegram_linked", "telegram_expired"}:
             if self.channel != "telegram" or self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram response")
+        elif self.channel == "email":
+            pass
         elif self.channel == "telegram":
             if self.chat_id is None or self.chat_id <= 0:
                 raise ValueError("invalid Telegram destination")
