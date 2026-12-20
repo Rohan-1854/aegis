@@ -77,6 +77,15 @@ it("keeps a synthetic marker local through selection, redaction, review and expl
   for (const log of logs) expect(log).not.toHaveBeenCalled();
 });
 
+it("uses the full replacement when the result exactly fits", async () => {
+  const prefix = " ".repeat(INPUT_LIMIT - "[REDACTED]".length);
+  enter(prefix + "a@b.c");
+  await click("Review");
+  await click("Redact");
+  expect(draft.value).toBe(prefix + "[REDACTED]");
+  expect(draft.value).toHaveLength(INPUT_LIMIT);
+});
+
 it("redacts at the limit and rejects an oversized edit as a whole", async () => {
   const prefix = " ".repeat(INPUT_LIMIT - 5);
   enter(prefix + "a@b.c");
