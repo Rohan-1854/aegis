@@ -85,8 +85,10 @@ is UNVERIFIED).
     no edit or save, so an older client can't overwrite fields it doesn't understand.
 - **Only Home Net edits it.** The generic item editor treats `homenet` items as read-only and links
   to Home Net, so a generic edit can't drop the payload or its fields.
-- **Fixed-size padding.** The JSON is padded to a fixed 32 KiB before encryption, so the ciphertext
-  length doesn't reveal roughly how many devices someone has. 32 KiB of plaintext stays well inside
+- **Fixed-size padding.** Items are already padded before encryption, but to 1 KiB steps
+  (`pad(data, bucket = 1024)`, ISO/IEC 7816-4, `apps/web/src/lib/crypto/core.ts:213-235`), which
+  would still show roughly how many devices someone has. `homenet` items use the same `pad()` with
+  a 32 KiB bucket, so every saved inventory has the same ciphertext length. 32 KiB of plaintext stays well inside
   `MAX_ITEM_CT` after encryption and base64. Item id, version, key epoch and timestamps stay
   visible to the server, as for every Vault item (`schemas.py:79-84,156-158`).
 - **Audience, checked at save time.** The audience statement is rebuilt from a fresh membership
