@@ -4,9 +4,10 @@ Newest first. Each entry matches a commit on GitHub.
 
 ## Rate limits after a Redis crash (branch `ci/limiter-crash-test`)
 - CI now kills the rate limiter's Redis abruptly, as in a crash, three times in a row, and
-  checks that limits set at least two seconds earlier are still there each time.
+  checks after each restart that the newest limit (set at least two seconds before the
+  crash) is still there, and after the last restart that all three are.
 - Still UNVERIFIED: power or machine loss, writes in the last moments before a crash, disk
-  faults, and loading an old Redis 7 file (chat.md #214-#215).
+  faults, and loading an old Redis 7 file (chat.md #214-#216).
 
 ## Website image: no extra installed packages (branch `ci/web-runtime-tree`)
 - CI now walks every installed package folder in the shipped website image, nested ones
