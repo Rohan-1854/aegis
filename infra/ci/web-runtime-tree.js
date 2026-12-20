@@ -59,10 +59,11 @@ function walk(appDir, lockfile) {
   const findings = [];
   const roots = [];
   const bins = [];
+  const emptyScopes = [];
 
   function level(nmAbs, nmKey) {
     for (const name of ls(nmAbs)) {
-      const abs = path.join(nmAbs, name);
+      const abs = `${nmAbs}/${name}`;
       const key = `${nmKey}/${name}`;
       const st = lst(abs);
       if (st === null) throw new Enum(`entry vanished during walk: ${abs}`);
@@ -76,9 +77,9 @@ function walk(appDir, lockfile) {
       if (!st.isDirectory()) { findings.push(`non-directory at package root position: ${key}`); continue; }
       if (name.startsWith("@")) {
         const kids = ls(abs);
-        if (kids.length === 0) { findings.push(`empty scope folder: ${key}`); continue; }
+        if (kids.length === 0) { emptyScopes.push(key); continue; }  // left by npm prune; holds no package
         for (const kid of kids) {
-          const kAbs = path.join(abs, kid);
+          const kAbs = `${abs}/${kid}`;
           const kSt = lst(kAbs);
           if (kSt === null) throw new Enum(`entry vanished during walk: ${kAbs}`);
           if (kSt.isSymbolicLink()) { findings.push(`symlinked package root: ${key}/${kid}`); continue; }
@@ -95,7 +96,7 @@ function walk(appDir, lockfile) {
     roots.push(key);
     const entry = allowed.get(key);
     if (!entry) findings.push(`extra installed package root: ${key}`);
-    const pj = path.join(abs, "package.json");
+    const pj = `${abs}/package.json`;
     const pjSt = lst(pj);
     if (pjSt === null || pjSt.isSymbolicLink() || !pjSt.isFile()) {
       findings.push(`no regular package.json: ${key}`);
@@ -107,14 +108,14 @@ function walk(appDir, lockfile) {
       if (meta.name !== wantName) findings.push(`name drift: ${key} has ${meta.name}, lockfile expects ${wantName}`);
       if (meta.version !== entry.version) findings.push(`version drift: ${key} has ${meta.version}, lockfile expects ${entry.version}`);
     }
-    const nm = path.join(abs, "node_modules");
+    const nm = `${abs}/node_modules`;
     const nmSt = lst(nm);
     if (nmSt === null) return;
     if (nmSt.isSymbolicLink() || !nmSt.isDirectory()) { findings.push(`nested node_modules is not a plain directory: ${key}/node_modules`); return; }
     level(nm, `${key}/node_modules`);
   }
 
-  const top = path.join(appDir, "node_modules");
+  const top = `${appDir}/node_modules`;
   const topSt = lst(top);
   if (topSt === null || topSt.isSymbolicLink() || !topSt.isDirectory()) throw new Enum(`${top} is not a plain directory`);
   level(top, "node_modules");
@@ -123,21 +124,21 @@ function walk(appDir, lockfile) {
   if (!roots.includes("node_modules/next")) throw new Enum("node_modules/next not found among package roots");
 
   // .bin entries: each must be a symlink whose real path lies inside an allowed package root found on disk.
-  const okRoots = roots.filter((k) => allowed.has(k)).map((k) => path.join(appDir, k) + path.sep);
+  const okRoots = roots.filter((k) => allowed.has(k)).map((k) => `${appDir}/${k}/`);
   for (const b of bins) {
     for (const name of ls(b)) {
-      const abs = path.join(b, name);
+      const abs = `${b}/${name}`;
       const st = lst(abs);
       const rel = path.relative(appDir, abs).split(path.sep).join("/");
       if (st === null || !st.isSymbolicLink()) { findings.push(`.bin entry is not a symlink: ${rel}`); continue; }
       let real;
-      try { real = fs.realpathSync(abs); }
+      try { real = fs.realpathSync(abs).split(path.sep).join("/"); }
       catch (e) { findings.push(`.bin entry does not resolve: ${rel}`); continue; }
       if (!okRoots.some((r) => real.startsWith(r))) findings.push(`.bin entry points outside allowed roots: ${rel} -> ${real}`);
     }
   }
 
-  return { roots, findings };
+  return { roots, findings, emptyScopes };
 }
 
 function main(argv) {
@@ -148,9 +149,10 @@ function main(argv) {
       return 0;
     }
     if (mode === "walk" && rest.length === 2) {
-      const appDir = fs.realpathSync(path.resolve(rest[0]));
-      const { roots, findings } = walk(appDir, rest[1]);
+      const appDir = fs.realpathSync(rest[0]).split(path.sep).join("/");
+      const { roots, findings, emptyScopes } = walk(appDir, rest[1]);
       console.log(`walked ${roots.length} installed package roots`);
+      if (emptyScopes.length) console.log(`note: ${emptyScopes.length} empty scope folder(s), no package inside: ${emptyScopes.join(" ")}`);
       for (const f of findings) console.log(f);
       if (findings.length) return 1;
       console.log("no extra package roots or metadata drift");
