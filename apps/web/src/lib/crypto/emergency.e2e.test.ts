@@ -26,7 +26,7 @@ function as(session: string) {
 }
 
 describe.skipIf(!BASE || !S1 || !S2)("emergency access + breach check end-to-end", () => {
-  it("invite, verify, request, wait, release read-only; breach check via k-anonymity", async () => {
+  it("invite, verify, request, wait, release read-only", async () => {
     const owner = as(S1!), contact = as(S2!);
     const setUp = async (call: ReturnType<typeof as>) => {
       const me = (await call<{ id: string }>("/api/auth/me")).body;
@@ -57,7 +57,7 @@ describe.skipIf(!BASE || !S1 || !S2)("emergency access + breach check end-to-end
     expect((await contact(`/api/vault/emergency/${g.id}/items`)).status).toBe(403);
 
     const backend = resolve(__dirname, "../../../../../backend");
-    execFileSync(resolve(backend, ".venv/Scripts/python"), ["scripts/e2e_backdate.py", g.id, "25"], { cwd: backend });
+    execFileSync(process.env.E2E_PYTHON ?? resolve(backend, ".venv/Scripts/python"), ["scripts/e2e_backdate.py", g.id, "25"], { cwd: backend });
 
     const [t] = (await contact<T[]>("/api/vault/emergency/trusted")).body;
     expect(t.status).toBe("released");
@@ -65,17 +65,24 @@ describe.skipIf(!BASE || !S1 || !S2)("emergency access + breach check end-to-end
     const items = (await contact<Parameters<typeof openItem>[2][]>(`/api/vault/emergency/${g.id}/items`)).body;
     expect((await openItem<{ fields: { notes: string } }>(released, t.vault_id, items[0])).value.fields.notes).toBe(SECRET);
 
-    // Breach check through the real relay: only a 5-char prefix in the URL.
+    expect(sent.join("\n")).not.toContain(SECRET);
+  }, 60_000);
+
+  // Needs the scanner service and a live call to the Have I Been Pwned range API, a third party, so
+  // it runs only when E2E_LIVE_BREACH=1. Without the network, the relay is covered by
+  // backend/tests/test_scanner.py (prefix only, padding) and test_vault_emergency.py (validation).
+  it.skipIf(process.env.E2E_LIVE_BREACH !== "1")("breach check via k-anonymity through the live relay", async () => {
+    const owner = as(S1!);
+    const start = sent.length;
     const viaStack = (p: string) => owner<{ range: string }>(`/api/vault/breach/${p}`).then((r) => {
       if (r.status !== 200) throw new Error(`breach ${r.status}`);
       return r.body;
     });
     expect(await breachCount("password", viaStack)).toBeGreaterThan(1000);
     expect(await breachCount("Xq9#v2!LmP7$kR4@zW8&nB3^", viaStack)).toBe(0);
-    const breachCalls = sent.filter((s) => s.startsWith("/api/vault/breach/"));
-    expect(breachCalls.every((s) => /^\/api\/vault\/breach\/[0-9A-F]{5}$/.test(s))).toBe(true);
-
-    expect(sent.join("\n")).not.toContain(SECRET);
-    expect(sent.join("\n")).not.toContain("password");
+    const calls = sent.slice(start);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((s) => /^\/api\/vault\/breach\/[0-9A-F]{5}$/.test(s))).toBe(true);
+    expect(calls.join("\n")).not.toContain("password");
   }, 60_000);
 });
