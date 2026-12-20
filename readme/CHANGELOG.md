@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Design draft: authenticated vault keys (branch `docs/key-commitment`)
+- Plan to close a gap where a dishonest server could hand your browser a vault key it knows, so
+  things you save afterwards could be read. Your browser will only accept a vault key that you
+  (for your own vault) or the vault owner (for a family vault) vouched for. Design only.
+
 ## Threat model v0.4: AI Guard and Home Net (branch `docs/tm-v04`)
 - The security risk list now covers AI Guard (checking pasted text before sharing it with an AI)
   and Home Net (your home device list), with what protects against each risk and the test that
