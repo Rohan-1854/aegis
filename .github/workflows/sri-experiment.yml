@@ -1,0 +1,29 @@
+name: sri-experiment
+# ONE-OFF EXPERIMENT on a throwaway branch (do not merge; chat.md #232-#233). Builds the web image
+# twice, unchanged and with experimental.sri, runs each, and probes / and /login with curl-like
+# HTTP only (no browser). Nothing is published or deployed.
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Build baseline and SRI images
+        run: |
+          docker build -q -t web-base apps/web >/dev/null
+          sed -i 's|^  poweredByHeader: false,|  poweredByHeader: false,\n  experimental: { sri: { algorithm: "sha256" } },|' apps/web/next.config.ts
+          grep -q 'sri: { algorithm: "sha256" }' apps/web/next.config.ts
+          docker build -q -t web-sri apps/web >/dev/null
+      - name: Probe both images
+        run: |
+          for img in web-base web-sri; do
+            docker run -d --name "$img" -p 127.0.0.1:3000:3000 "$img" >/dev/null
+            for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:3000/ && break; sleep 1; done
+            echo "== $img"
+            python3 infra/ci/sri-probe.py || echo "probe exit $? for $img"
+            docker rm -f "$img" >/dev/null
+          done
