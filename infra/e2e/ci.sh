@@ -41,7 +41,8 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if ! ready http://127.0.0.1:8000/api/health || ! ready http://127.0.0.1:3000/login; then
-  echo "API or web app did not start" >&2; tail -n 40 "$WORK/api.log" "$WORK/web.log" >&2; exit 1
+  echo "API or web app did not start" >&2
+  tail -n 40 "$WORK/api.log" "$WORK/web.log" | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}/{id}/g' >&2; exit 1
 fi
 
 # localhost (not 127.0.0.1): it must match the API's allowed origin, http://localhost:3000.
@@ -79,5 +80,6 @@ echo "--- API requests made by the e2e tests (method path status; IDs replaced) 
 sed -nE 's/.*"([A-Z]+) ([^ ?]+)[^ ]* HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log" \
   | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g' \
   | sort | uniq -c
-if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" >&2; fi
+redact() { sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g'; }
+if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" | redact >&2; fi
 exit "$status"
