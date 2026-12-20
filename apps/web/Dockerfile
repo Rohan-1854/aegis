@@ -6,7 +6,8 @@ RUN npm ci --ignore-scripts
 COPY . .
 RUN npm run build
 # The runtime stage copies this tree directly. Keep build and test tools out of it.
-RUN npm prune --omit=dev --ignore-scripts
+# CONTROL (do not merge): keep one dev-only package outside the four named in the smoke.
+RUN cp -a node_modules/tailwindcss /tmp/tw && npm prune --omit=dev --ignore-scripts && cp -a /tmp/tw node_modules/tailwindcss
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 ENV NODE_ENV=production
