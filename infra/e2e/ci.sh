@@ -12,9 +12,13 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 API_PID=""; WEB_PID=""
 cleanup() {
-  [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null || true
-  [ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null || true
-  rm -rf "$WORK"
+  # Cleanup must never change the result: wait for both servers to exit (so the database file is
+  # closed, which Windows requires before deletion), then remove the temp folder best-effort.
+  set +e
+  [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
+  [ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null && wait "$API_PID" 2>/dev/null
+  rm -rf "$WORK" 2>/dev/null
+  return 0
 }
 trap cleanup EXIT
 
@@ -37,7 +41,10 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if ! ready http://127.0.0.1:8000/api/health || ! ready http://127.0.0.1:3000/login; then
-  echo "API or web app did not start" >&2; tail -n 40 "$WORK/api.log" "$WORK/web.log" >&2; exit 1
+  # This repository's CI logs are public: no raw server output, only which server failed.
+  ready http://127.0.0.1:8000/api/health || echo "API did not answer /api/health" >&2
+  ready http://127.0.0.1:3000/login || echo "web app did not answer /login" >&2
+  echo "API or web app did not start (run infra/e2e/ci.sh locally to see server logs)" >&2; exit 1
 fi
 
 # localhost (not 127.0.0.1): it must match the API's allowed origin, http://localhost:3000.
@@ -49,7 +56,8 @@ export E2E_PYTHON="$PY"   # emergency.e2e.test.ts runs backend/scripts/e2e_backd
 status=0
 : >"$WORK/vitest.log"
 for test in vault family emergency; do
-  (cd "$ROOT/backend" && "$PY" scripts/e2e_session.py "$NATIVE/s1" && "$PY" scripts/e2e_session.py "$NATIVE/s2")
+  # Throwaway usernames are not printed (public CI logs).
+  (cd "$ROOT/backend" && "$PY" scripts/e2e_session.py "$NATIVE/s1" >/dev/null && "$PY" scripts/e2e_session.py "$NATIVE/s2" >/dev/null)
   E2E_SESSION="$(cat "$WORK/s1")"; export E2E_SESSION
   E2E_SESSION2="$(cat "$WORK/s2")"; export E2E_SESSION2
   (cd "$ROOT/apps/web" && npx vitest run --reporter=verbose "src/lib/crypto/$test.e2e.test.ts") 2>&1 \
@@ -67,5 +75,14 @@ for name in "vault end-to-end > setup, unlock, create, update, read back" \
 done
 skips="$(grep -F "↓" "$WORK/vitest.txt" | grep -vF "breach check via k-anonymity through the live relay" || true)"
 if [ -n "$skips" ]; then echo "unexpected skipped tests:" >&2; echo "$skips" >&2; status=1; fi
-if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" >&2; fi
+# Evidence for green runs too: every API request the tests made, as method, path and status only
+# (uvicorn access-log lines; no bodies, cookies or headers are logged there). This repository's CI
+# logs are public, so IDs in paths (vaults, items, invites, grants) are replaced with {id} and any
+# query string is dropped.
+echo "--- API requests made by the e2e tests (method path status; IDs replaced) ---"
+sed -nE 's/.*"([A-Z]+) ([^ ?]+)[^ ]* HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log" \
+  | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g' \
+  | sort | uniq -c
+# On failure too, only the sanitized summary above is printed: no raw server log tail.
+if [ "$status" != 0 ]; then echo "e2e failed; see the test output and request summary above" >&2; fi
 exit "$status"
