@@ -41,8 +41,10 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if ! ready http://127.0.0.1:8000/api/health || ! ready http://127.0.0.1:3000/login; then
-  echo "API or web app did not start" >&2
-  tail -n 40 "$WORK/api.log" "$WORK/web.log" | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}/{id}/g' >&2; exit 1
+  # This repository's CI logs are public: no raw server output, only which server failed.
+  ready http://127.0.0.1:8000/api/health || echo "API did not answer /api/health" >&2
+  ready http://127.0.0.1:3000/login || echo "web app did not answer /login" >&2
+  echo "API or web app did not start (run infra/e2e/ci.sh locally to see server logs)" >&2; exit 1
 fi
 
 # localhost (not 127.0.0.1): it must match the API's allowed origin, http://localhost:3000.
@@ -54,7 +56,8 @@ export E2E_PYTHON="$PY"   # emergency.e2e.test.ts runs backend/scripts/e2e_backd
 status=0
 : >"$WORK/vitest.log"
 for test in vault family emergency; do
-  (cd "$ROOT/backend" && "$PY" scripts/e2e_session.py "$NATIVE/s1" && "$PY" scripts/e2e_session.py "$NATIVE/s2")
+  # Throwaway usernames are not printed (public CI logs).
+  (cd "$ROOT/backend" && "$PY" scripts/e2e_session.py "$NATIVE/s1" >/dev/null && "$PY" scripts/e2e_session.py "$NATIVE/s2" >/dev/null)
   E2E_SESSION="$(cat "$WORK/s1")"; export E2E_SESSION
   E2E_SESSION2="$(cat "$WORK/s2")"; export E2E_SESSION2
   (cd "$ROOT/apps/web" && npx vitest run --reporter=verbose "src/lib/crypto/$test.e2e.test.ts") 2>&1 \
@@ -80,6 +83,6 @@ echo "--- API requests made by the e2e tests (method path status; IDs replaced) 
 sed -nE 's/.*"([A-Z]+) ([^ ?]+)[^ ]* HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log" \
   | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g' \
   | sort | uniq -c
-redact() { sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g'; }
-if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" | redact >&2; fi
+# On failure too, only the sanitized summary above is printed: no raw server log tail.
+if [ "$status" != 0 ]; then echo "e2e failed; see the test output and request summary above" >&2; fi
 exit "$status"
