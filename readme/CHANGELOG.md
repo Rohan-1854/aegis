@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Rate limits after a clean restart (PR #79)
+- Updated the rate limiter to Redis 8.12.2. In a CI test, a full bucket stayed full after
+  a clean restart. Redis 7.4.12 lost that limit in the same test (chat.md #190).
+  Recovery after a crash remains UNVERIFIED.
+
 ## CI: tests must use the images that ship (branch `ci/pin-consistency`)
 - A new automated check fails if the tests use a different version of a component (such as Redis)
   than the app actually runs, or if any image isn't pinned to an exact version. This stops an
