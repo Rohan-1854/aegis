@@ -70,13 +70,32 @@ is UNVERIFIED).
 ## Data and storage
 
 - **No new server endpoints and no new server-readable data.** A saved inventory is a new
-  client-side Vault item type (`homenet`, beside `login`, `note`, `card`, `id`, `emergency` in
+  client-side Vault item type `homenet` (beside `login`, `note`, `card`, `id`, `emergency` in
   `apps/web/src/lib/vault/items.ts:4`), encrypted in the browser like every other item. The server
   stores ciphertext only, within the existing item limit (`MAX_ITEM_CT`, about 72 KiB,
   `backend/app/modules/vault/schemas.py:11`).
-- **Bounded input:** at most 100 devices; names and locations 80 characters; the whole serialised
-  item must fit the item limit with room for padding, checked before encryption with a clear
-  error, never silently truncated.
+- **Versioned payload.** `ItemValue.fields` is a string map (`items.ts:68-71`), so the item keeps
+  one field, `homenet`, holding JSON:
+  `{"v": 1, "devices": [{"name", "kind", "location", "updates"}], "checklist": {"<item id>": "<answer>"}}`.
+  `kind`, `updates` and every answer are closed enums; checklist ids are a fixed list.
+- **Validate after every decrypt, not only before save.** Parse strictly: reject unknown keys,
+  wrong types, out-of-range enums, more than 100 devices or fields over 80 characters.
+  - **Malformed:** show an error and offer delete only; never render part of it.
+  - **Newer version (`v` greater than supported):** show "saved by a newer version of Aegis" read-only;
+    no edit or save, so an older client can't overwrite fields it doesn't understand.
+- **Only Home Net edits it.** The generic item editor treats `homenet` items as read-only and links
+  to Home Net, so a generic edit can't drop the payload or its fields.
+- **Fixed-size padding.** The JSON is padded to a fixed 32 KiB before encryption, so the ciphertext
+  length doesn't reveal roughly how many devices someone has. 32 KiB of plaintext stays well inside
+  `MAX_ITEM_CT` after encryption and base64. Item id, version, key epoch and timestamps stay
+  visible to the server, as for every Vault item (`schemas.py:79-84,156-158`).
+- **Audience, checked at save time.** The audience statement is rebuilt from a fresh membership
+  load whenever the chosen vault changes and again immediately before the save request. If
+  membership can't be loaded, saving is disabled ("can't confirm who can read this vault"). If the
+  audience changed since the user confirmed it, the save stops and asks again. The statement also
+  says that people added to the vault later (family members, emergency contacts) will be able to
+  read it.
+- **Bounded input:** checked before encryption with a clear error, never silently truncated.
 - **Rendering:** every field is shown as text (React text nodes), never as HTML or links.
 - **No logs, analytics or telemetry** contain inventory or checklist content.
 
@@ -98,6 +117,12 @@ is UNVERIFIED).
 - Component: keyboard use, accessible errors, markup rendered as text, the audience statement for
   a personal vault with and without emergency contacts, and for a family vault, and that saving is impossible before it's shown.
 - Round trip: save, reload and decrypt in a test vault; delete removes it.
-- Leak check in a production build with a unique marker in every field: no request other than the
-  encrypted Vault write carries it, and nothing lands in storage, the console or error reporting.
+- Validation: malformed JSON, unknown keys, bad enums, over-limit lists and fields, a newer `v`
+  (read-only, no save), and a generic-editor save attempt (blocked).
+- Audience: vault switch, membership change between confirmation and save (save stops), and
+  membership load failure (save disabled).
+- Padding: two inventories of 1 and 100 devices produce ciphertexts of equal length.
+- Leak check in a production build with a unique marker in every field: the marker appears in **no
+  request at all**, the encrypted Vault write included (which proves it is encrypted), nor in
+  storage, the console or error reporting.
 - Real browsers other than the test runner: UNVERIFIED until tried.
