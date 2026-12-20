@@ -132,6 +132,18 @@ class RotatedFile(BaseModel):
     enc_key: KeyEnvelope
 
 
+class DroppedItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    version: int
+
+
+class DroppedFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    item_id: UUID
+
+
 class Rotation(BaseModel):
     """Re-key a vault: new VK for the remaining members, new item keys, re-wrapped file keys."""
     model_config = ConfigDict(extra="forbid")
@@ -141,6 +153,8 @@ class Rotation(BaseModel):
     enc_name: MetaEnvelope | None = None
     items: list[RotatedItem]
     files: list[RotatedFile]
+    drop_items: list[DroppedItem] = Field(default_factory=list)
+    drop_files: list[DroppedFile] = Field(default_factory=list)
 
 
 class NewFile(BaseModel):

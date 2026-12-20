@@ -40,6 +40,25 @@ def _membership(db: Session, vault_id: str, user: User) -> VaultMember:
     return m
 
 
+def _begin_write(db: Session, vault_id: str, invite_id: str | None = None) -> None:
+    if db.get_bind().dialect.name == "postgresql":
+        if not db.scalar(select(func.aegis_lock_vault(vault_id, invite_id))):
+            raise HTTPException(404, "Vault or invitation not found")
+    else:
+        connection = db.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
+def _write_member(db: Session, vault_id: str, user: User, *, recovery: bool = False) -> VaultMember:
+    _begin_write(db, vault_id)
+    member = _membership(db, vault_id, user)
+    vault = db.get(Vault, vault_id, populate_existing=True)
+    if not recovery and vault.needs_rotation:
+        raise HTTPException(409, "The owner must open Aegis to finish securing this vault.")
+    return member
+
+
 def _item_out(i: VaultItem) -> dict:
     return {"id": i.id, "version": i.version, "enc_key": i.enc_key, "data": i.data, "updated_at": i.updated_at.isoformat()}
 
@@ -152,8 +171,15 @@ def list_vaults(user: User = Depends(current_user), db: Session = Depends(get_db
     counts = dict(db.execute(
         select(VaultItem.vault_id, func.count()).where(VaultItem.vault_id.in_([v.id for v, _ in rows])).group_by(VaultItem.vault_id)
     ).all()) if rows else {}
+    frozen = [v.id for v, m in rows if v.needs_rotation and m.role == "owner"]
+    pending: dict[str, list[str]] = {}
+    if frozen:
+        for vid, fid in db.execute(select(VaultFile.vault_id, VaultFile.id).where(
+                VaultFile.vault_id.in_(frozen), VaultFile.status == "uploading")):
+            pending.setdefault(vid, []).append(fid)
     return [
         {"id": v.id, "kind": v.kind, "role": m.role, "wrapped_vk": m.wrapped_vk, "item_count": counts.get(v.id, 0),
+         "unfinished_uploads": pending.get(v.id, []),
          "enc_name": v.enc_name, "key_epoch": v.key_epoch, "needs_rotation": v.needs_rotation,
          "member_count": member_counts.get(v.id, 1), "owner_name": owners.get(v.owner_id)}
         for v, m in rows
@@ -169,7 +195,7 @@ def list_items(vault_id: str, user: User = Depends(current_user), db: Session = 
 
 @router.post("/vaults/{vault_id}/items", status_code=201)
 def create_item(vault_id: str, body: NewItem, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    m = _membership(db, vault_id, user)
+    m = _write_member(db, vault_id, user)
     if m.role not in ("owner", "admin", "member"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only access")
     if body.epoch != db.get(Vault, vault_id).key_epoch:
@@ -197,7 +223,7 @@ def _get_item(db: Session, vault_id: str, item_id: str) -> VaultItem:
 @router.put("/vaults/{vault_id}/items/{item_id}")
 def update_item(vault_id: str, item_id: UUID, body: ItemUpdate, request: Request,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _membership(db, vault_id, user)
+    _write_member(db, vault_id, user)
     item = _get_item(db, vault_id, item_id)
     # Optimistic concurrency: the client must build exactly the next version
     # (that number is also inside the ciphertext's AAD).
@@ -211,7 +237,7 @@ def update_item(vault_id: str, item_id: UUID, body: ItemUpdate, request: Request
 
 @router.delete("/vaults/{vault_id}/items/{item_id}", status_code=204)
 def delete_item(vault_id: str, item_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _membership(db, vault_id, user)
+    _write_member(db, vault_id, user)
     item = _get_item(db, vault_id, item_id)
     files = db.scalars(select(VaultFile).where(VaultFile.item_id == item.id)).all()
     for f in files:
@@ -252,15 +278,14 @@ def _used_bytes(db: Session, owner_id: str) -> int:
     ) or 0
 
 
-def _drop_stale_uploads(db: Session, vault_id: str) -> None:
+def _drop_stale_uploads(db: Session, vault_id: str) -> list[str]:
     cutoff = utcnow() - STALE_UPLOAD
     stale = [f for f in db.scalars(select(VaultFile).where(VaultFile.vault_id == vault_id, VaultFile.status == "uploading"))
              if (f.created_at if f.created_at.tzinfo else f.created_at.replace(tzinfo=cutoff.tzinfo)) < cutoff]
     for f in stale:
         db.delete(f)
-    db.commit()
-    for f in stale:
-        storage.delete_file(vault_id, f.id)
+    db.flush()
+    return [f.id for f in stale]
 
 
 @router.get("/vaults/{vault_id}/usage")
@@ -282,7 +307,7 @@ def list_files(vault_id: UUID, user: User = Depends(current_user), db: Session =
              dependencies=[Depends(rate_limit("vault_file", "rate_limit_scan"))])
 def start_file(vault_id: UUID, item_id: UUID, body: NewFile, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Reserve space for an encrypted file. Chunks are uploaded next, then /complete."""
-    _writable(_membership(db, vault_id, user))
+    _writable(_write_member(db, vault_id, user))
     _get_item(db, vault_id, item_id)
     if body.epoch != db.get(Vault, vault_id).key_epoch:
         raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
@@ -294,7 +319,7 @@ def start_file(vault_id: UUID, item_id: UUID, body: NewFile, user: User = Depend
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, f"Files can be up to {s.vault_file_max_bytes // (1024 * 1024)} MB")
     if not ((c - 1) * storage.MAX_CHUNK_BYTES + storage.PAD_BUCKET + storage.CHUNK_OVERHEAD <= total <= c * storage.MAX_CHUNK_BYTES):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Size doesn't match the chunk count")
-    _drop_stale_uploads(db, vault_id)
+    stale_ids = _drop_stale_uploads(db, vault_id)
     if db.scalar(select(func.count()).select_from(VaultFile).where(VaultFile.item_id == item_id)) >= MAX_FILES_PER_ITEM:
         raise HTTPException(status.HTTP_409_CONFLICT, f"An item can have up to {MAX_FILES_PER_ITEM} files")
     owner_id = db.get(Vault, vault_id).owner_id
@@ -309,6 +334,8 @@ def start_file(vault_id: UUID, item_id: UUID, body: NewFile, user: User = Depend
     except IntegrityError:
         db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "File id already used")
+    for fid in stale_ids:
+        storage.delete_file(vault_id, fid)
     return {"id": body.id}
 
 
@@ -327,22 +354,24 @@ async def _read_capped(request: Request, cap: int) -> bytes:
 @router.put("/vaults/{vault_id}/files/{file_id}/chunks/{index}", status_code=204)
 async def put_chunk(vault_id: UUID, file_id: UUID, index: int, request: Request,
                     user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _writable(_membership(db, vault_id, user))
+    _membership(db, vault_id, user)
+    data = await _read_capped(request, storage.MAX_CHUNK_BYTES)
+    _writable(_write_member(db, vault_id, user))
     f = _get_file(db, vault_id, file_id)
     if f.status != "uploading":
         raise HTTPException(status.HTTP_409_CONFLICT, "This file is already complete")
     if not 0 <= index < f.chunk_count:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such chunk")
-    data = await _read_capped(request, storage.MAX_CHUNK_BYTES)
     if not storage.valid_chunk_size(len(data), index == f.chunk_count - 1):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Chunk has the wrong size")
     storage.write_chunk(vault_id, file_id, index, data)
+    db.commit()
     return Response(status_code=204)
 
 
 @router.post("/vaults/{vault_id}/files/{file_id}/complete")
 def complete_file(vault_id: UUID, file_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _writable(_membership(db, vault_id, user))
+    _writable(_write_member(db, vault_id, user))
     f = _get_file(db, vault_id, file_id)
     if f.status == "complete":
         return _file_out(f)
@@ -373,7 +402,7 @@ def get_chunk(vault_id: UUID, file_id: UUID, index: int, user: User = Depends(cu
 
 @router.delete("/vaults/{vault_id}/files/{file_id}", status_code=204)
 def delete_file(vault_id: UUID, file_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _writable(_membership(db, vault_id, user))
+    _writable(_write_member(db, vault_id, user))
     f = _get_file(db, vault_id, file_id)
     db.delete(f)
     db.commit()
