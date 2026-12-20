@@ -88,7 +88,17 @@ is UNVERIFIED).
 - **Fixed-size padding.** Items are already padded before encryption, but to 1 KiB steps
   (`pad(data, bucket = 1024)`, ISO/IEC 7816-4, `apps/web/src/lib/crypto/core.ts:213-235`), which
   would still show roughly how many devices someone has. `homenet` items use the same `pad()` with
-  a 32 KiB bucket, so every saved inventory has the same ciphertext length. 32 KiB of plaintext stays well inside
+  a 32 KiB bucket, so every saved inventory has the same ciphertext length.
+  - **Hard cap 32,767 bytes.** `pad()` always adds a one-byte `0x80` marker and rounds up
+    (`core.ts:215-219`), so exactly 32,768 bytes would pad to 65,536 and reveal the item is
+    unusually large. The entire serialised `ItemValue` (title, escaped nested JSON, everything
+    `encryptJson` stringifies) must be at most **32,767 UTF-8 bytes**, measured with
+    `TextEncoder` after serialisation; anything larger is refused with a clear error.
+  - **Every encryption path keeps the bucket.** Item data is encrypted in three places: create
+    (`crypto/keyring.ts:154`), update (`keyring.ts:170`) and family-vault re-key
+    (`crypto/family.ts:170`, which re-encrypts every item and today would silently fall back to
+    1 KiB). All three go through one helper that picks the bucket from the item's type, so no path
+    can forget it. 32 KiB of plaintext stays well inside
   `MAX_ITEM_CT` after encryption and base64. Item id, version, key epoch and timestamps stay
   visible to the server, as for every Vault item (`schemas.py:79-84,156-158`).
 - **Audience, checked at save time.** The audience statement is rebuilt from a fresh membership
@@ -123,7 +133,10 @@ is UNVERIFIED).
   (read-only, no save), and a generic-editor save attempt (blocked).
 - Audience: vault switch, membership change between confirmation and save (save stops), and
   membership load failure (save disabled).
-- Padding: two inventories of 1 and 100 devices produce ciphertexts of equal length.
+- Padding: two inventories of 1 and 100 devices produce ciphertexts of equal length; a payload of
+  32,767 bytes pads to 32,768 and one of 32,768 is refused; the same at the boundary with
+  multibyte characters (a 3-byte character crossing 32,767); a `homenet` item still has a
+  32 KiB ciphertext after a family-vault re-key.
 - Leak check in a production build with a unique marker in every field: the marker appears in **no
   request at all**, the encrypted Vault write included (which proves it is encrypted), nor in
   storage, the console or error reporting.
