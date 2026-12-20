@@ -132,13 +132,13 @@ jobs:
           done
           # Pull with bounded retries first (a transient Docker Hub timeout failed #63's CI);
           # docker run then uses the local copy. Same digest as below.
-          sh ../infra/ci/pull-retry.sh redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+          sh ../infra/ci/pull-retry.sh redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
           docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
             --env REDIS_PASSWORD --memory 192m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
-            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh
-          docker exec limiter redis-server --version | grep -F "v=7."
-          trap 'docker rm -f limiter limiter-oom 2>/dev/null || true' EXIT
+            redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 sh /limiter.sh
+          trap 'docker rm -fv limiter limiter-oom 2>/dev/null || true' EXIT
+          docker exec limiter redis-server --version | grep -F "v=8.12.2 "
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
@@ -154,7 +154,7 @@ jobs:
           docker run --detach --name limiter-oom --publish 127.0.0.1:6380:6379 \
             --env REDIS_PASSWORD --memory 64m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
-            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh 1
+            redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 sh /limiter.sh 1
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter-oom sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
@@ -167,8 +167,13 @@ jobs:
             echo "OOM-test Redis did not become ready within 30 attempts" >&2
             exit 1
           fi
+          docker exec limiter-oom redis-server --version | grep -F "v=8.12.2 "
           python -m pytest -q
-
+          # Exercise a real limiter bucket across a clean restart of this CI container.
+          export TEST_RESTART_KEY="$(openssl rand -hex 16)"
+          python -m tools.limiter_restart seed
+          docker restart limiter
+          python -m tools.limiter_restart verify
 
   config-lint:
     # Duplicate YAML keys are silently resolved to the last one (a duplicate worker block once
