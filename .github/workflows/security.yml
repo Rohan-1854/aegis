@@ -294,13 +294,21 @@ jobs:
             context: apps/web
             smoke: >-
               ! docker run --rm aegis-web:ci sh -c "command -v npm" &&
+              docker run --rm aegis-web:ci sh -ec 'test -d node_modules/next;
+                for p in jsdom typescript vitest eslint; do
+                  if test -e "node_modules/$p"; then echo "dev package shipped: $p"; exit 1; fi;
+                done; echo "dev packages absent; next present"' &&
               docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
               trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
-              for i in $(seq 1 30); do
-                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:3000/ || true);
-                [ "$code" = "200" ] && echo "web image served / with 200 after ${i} s" && exit 0;
-                sleep 1;
-              done; echo "web image did not serve / within 30 s (last: $code)"; exit 1
+              for path in / /login; do
+                ok=;
+                for i in $(seq 1 30); do
+                  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:3000$path" || true);
+                  if [ "$code" = "200" ]; then echo "web image served $path with 200 after ${i} s"; ok=1; break; fi;
+                  sleep 1;
+                done;
+                [ -n "$ok" ] || { echo "web image did not serve $path within 30 s (last: $code)"; exit 1; };
+              done
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
