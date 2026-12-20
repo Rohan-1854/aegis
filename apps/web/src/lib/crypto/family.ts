@@ -13,14 +13,13 @@
  * Epochs: every re-key bumps the epoch, which is bound into each member's wrapped-key AAD,
  * so the server can't hand a member an old (pre-removal) vault key without it failing.
  */
-import { encryptItemData } from "./keyring";
 import {
   AAD, DecryptionError, b64u, decryptBytes, decryptJson, eciesWrap, encryptBytes, encryptJson,
   fromB64u, generateWrappableKey, randomBytes, unwrapKeyForRewrap, utf8, wrapKey,
   type Envelope,
 } from "./core";
 import type { EncryptedFile } from "./files";
-import { openItem, type EncryptedItem, type UnlockedIdentity } from "./keyring";
+import { openItemKey, type EncryptedItem, type UnlockedIdentity } from "./keyring";
 
 const subtle = globalThis.crypto.subtle;
 // Wraps item/file keys; also encrypts small vault metadata (name, pins, invite secrets) under distinct AADs.
@@ -162,13 +161,16 @@ export async function rotateVault(args: {
 
   const items = [];
   for (const it of args.items) {
-    const { value } = await openItem<unknown>(oldKey, vaultId, it);
+    // Preserve the authenticated padded bytes exactly. Rotation must not apply
+    // editor limits, parse unknown formats, or expand a near-limit envelope.
+    const oldItemKey = await openItemKey(oldKey, vaultId, it);
+    const padded = await decryptBytes(oldItemKey, it.data, AAD.itemData(vaultId, it.id, it.version));
     const ik = await generateWrappableKey(["encrypt", "decrypt"]);
     const version = it.version + 1;
     items.push({
       id: it.id, version,
       enc_key: await wrapKey("raw", ik, vk, AAD.itemKey(vaultId, it.id)),
-      data: await encryptItemData(ik, value, AAD.itemData(vaultId, it.id, version)),
+      data: await encryptBytes(ik, padded, AAD.itemData(vaultId, it.id, version)),
     });
   }
 

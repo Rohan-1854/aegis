@@ -1,6 +1,6 @@
 # Home Net v1: design (Phase 7)
 
-**Status:** proposed for review (chat.md). No implementation until AGREED.
+**Status** Agreed design with implementation under review in PR #69. Browser privacy is UNVERIFIED.
 Scope agreed earlier in `chat.md:440,491,508`: a user-entered device inventory, a guided router
 hygiene checklist, optional encrypted Vault storage with the audience shown before saving, and
 deletion controls. Home Net does not change any score.
@@ -94,11 +94,14 @@ is UNVERIFIED).
     unusually large. The entire serialised `ItemValue` (title, escaped nested JSON, everything
     `encryptJson` stringifies) must be at most **32,767 UTF-8 bytes**, measured with
     `TextEncoder` after serialisation; anything larger is refused with a clear error.
-  - **Every encryption path keeps the bucket.** Item data is encrypted in three places: create
-    (`crypto/keyring.ts:154`), update (`keyring.ts:170`) and family-vault re-key
-    (`crypto/family.ts:170`, which re-encrypts every item and today would silently fall back to
-    1 KiB). All three go through one helper that picks the bucket from the item's type, so no path
-    can forget it. 32 KiB of plaintext stays well inside
+  - **Every encryption path keeps the bucket.** Create and update enforce the same size limit
+    (`apps/web/src/lib/crypto/keyring.ts:146-182`). During family key rotation the client
+    authenticates the original padded bytes and encrypts them unchanged under a fresh item key
+    with the next version (`apps/web/src/lib/crypto/family.ts:162-176`). This preserves the
+    32 KiB bucket on normal saves. Nonstandard oversized items retain their existing length.
+    Expanding a 70,000-byte item to a 96 KiB bucket would exceed the server limit and prevent
+    rotation (`apps/web/src/lib/crypto/family.test.ts:40-81`). Authentication failures still
+    stop rotation. 32 KiB of plaintext stays well inside
   `MAX_ITEM_CT` after encryption and base64. Item id, version, key epoch and timestamps stay
   visible to the server, as for every Vault item (`schemas.py:79-84,156-158`).
 - **Audience, checked at save time.** The audience statement is rebuilt from a fresh membership
@@ -106,7 +109,8 @@ is UNVERIFIED).
   membership can't be loaded, saving is disabled ("can't confirm who can read this vault"). If the
   audience changed since the user confirmed it, the save stops and asks again. The statement also
   says that people added to the vault later (family members, emergency contacts) will be able to
-  read it.
+  read it. Membership can still change between the final check and the server write. The
+  client check and the write are separate operations (`apps/web/src/components/vault/HomeNet.tsx:79-105`).
 - **Bounded input:** checked before encryption with a clear error, never silently truncated.
 - **Rendering:** every field is shown as text (React text nodes), never as HTML or links.
 - **No logs, analytics or telemetry** contain inventory or checklist content.

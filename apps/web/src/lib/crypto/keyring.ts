@@ -145,7 +145,7 @@ export interface EncryptedItem {
 }
 
 /** Include the complete outer JSON and reserve one byte for the padding marker. */
-export function encryptItemData(key: CryptoKey, value: unknown, aad: string) {
+function encryptItemData(key: CryptoKey, value: unknown, aad: string) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   const home = value && typeof value === "object" && "type" in value && value.type === "homenet";
   if (home && bytes.length >= 32768) {
