@@ -23,7 +23,7 @@ class Scripts(HTMLParser):
 
 def get(path):
     with urllib.request.urlopen(BASE + path, timeout=10) as r:
-        return r.status, dict(r.headers), r.read()
+        return r.status, r.headers, r.read()  # HTTPMessage: case-insensitive lookup
 
 
 bad = 0
@@ -48,6 +48,9 @@ for route in ("/", "/login"):
     print(f"{route}: HTTP {status}; CSP with nonce: {has_nonce}; script tags: {len(p.tags)} "
           f"(with nonce attribute: {nonce_attr}); same-origin static scripts: {len(static)}; "
           f"with integrity: {len(with_integrity)}; digest match: {match}; mismatch: {mismatch}")
+    for t in static:
+        if not t.get("integrity"):
+            print(f"  {route}: no integrity on {t['src']}")
     if status != 200 or not has_nonce or not static or mismatch:
         bad = 1
 sys.exit(bad)
