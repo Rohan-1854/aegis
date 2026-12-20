@@ -15,8 +15,10 @@ cannot be recalled. Existing members can still read while writes are frozen.
 ## Transaction and authorization
 
 1. Add owner-only `DELETE /api/vault/vaults/{vault_id}/members/{user_id}` after the static
-   `/members/me` route. Require an authenticated session, origin checks and the normal
-   write budget. Reject personal vaults, self-removal, removal of the owner and a target
+   `/members/me` route. Require an authenticated session and origin checks. Exempt both
+   revocation and leave from the write budget as containment actions. Pin all six
+   exemptions in `backend/tests/test_route_inventory.py:61` and update ROUTES.md.
+   Reject personal vaults, self-removal, removal of the owner and a target
    outside this vault. Allow additional removals during a freeze. Return 204 after commit.
 2. Lock the vault before its membership, invitations, items and files in that order.
    Re-read the caller and target under lock, bypassing ORM identity caches. Delete the
@@ -29,14 +31,15 @@ cannot be recalled. Existing members can still read while writes are frozen.
    Serialize confirmation and acceptance on the same vault lock. For invite IDs resolve a
    candidate vault, lock it, then re-read the invite. An absent or invalidated invite is
    unavailable. Always cancel pending and accepted invites on revocation.
-4. Use a shared vault row lock for scoped reads and an exclusive lock for mutations,
+4. Ordinary reads check current membership in the request transaction without a row
+   lock. Already authorized reads can finish. Mutations require an exclusive vault lock,
    followed by a fresh membership and role check in the same transaction. Implement a
    narrowly granted PostgreSQL gate for members that cannot directly lock vault rows
    under RLS. Follow the fixed search path, explicit schema, revoked PUBLIC execution
    and runtime-role grants in `0004_vault_policies.sql:106,276-278`. Never trust a caller
    ID argument. Test with the runtime role. Serialize SQLite development transactions
-   with BEGIN IMMEDIATE before protected reads. Lock multiple vaults by ascending ID.
-   The account vault listing must re-filter membership after locking candidate vaults.
+   with BEGIN IMMEDIATE before protected mutations. Lock multiple vaults by ascending ID.
+   The account vault listing filters by current membership.
 5. While frozen return 409 for ordinary writes even from the owner. Reject legacy rotation
    requests carrying a removal ID with an upgrade message. Only owner rotation, explicit
    revocation and voluntary leave can change the frozen family. Keep the owner’s normal
@@ -86,7 +89,8 @@ commit with idempotent retries and no deletion of referenced files.
   with confirmation naming the person and vault. Revoke first. Refresh state, show the
   distinction between access revoked and rotation pending, and disable writes throughout
   the app, including Home Net. Show “This vault is locked for changes until the owner
-  finishes rotating its keys.” Never report completed rotation on a failed request.
+  finishes rotating its keys. The owner must open Aegis to finish securing this vault.”
+  This can last indefinitely. Never report completed rotation on a failed request.
 - On owner unlock or retry, fetch a fresh snapshot and rotate automatically if every
   required key and authenticated item is readable. Keep the existing pinned-member key
   checks. Never automatically delete data. Authenticated opaque item bytes survive without
@@ -95,15 +99,20 @@ commit with idempotent retries and no deletion of referenced files.
   item ID, version and attached file IDs, plus each independently unreadable file key.
   Distinguish unfinished uploads. No server flag may populate this list. Network errors,
   unavailable crypto services, unknown formats and roster pin failures never offer data
-  deletion. Offer reload and retry first. A pin failure requires separate membership review.
+  deletion. Offer reload and retry first. A persistent pin mismatch keeps the vault
+  frozen. Never accept a changed key or skip the check. The owner may revoke that member
+  and must verify their key out of band before re-inviting. Record the risk of a false
+  mismatch inducing unnecessary removal in the threat model.
 - Only after explicit owner confirmation submit an optional deletion manifest alongside
   the normal rotation. Bind it to the selected vault, current epoch, item IDs and versions,
   and attachment IDs, parent IDs and completion state. Use a separate explicit list for
-  unreadable files whose parent survives. Incomplete uploads must be shown and confirmed
-  before cancellation. A new snapshot or changed selection invalidates confirmation.
+  unreadable complete files whose parent survives. List unfinished uploads separately.
+  Rotation automatically cancels them as today (`family.py:309-311`). Inform the owner
+  that the uploader must start again. Exclude those uploads from the deletion manifest.
+  A new snapshot or changed selection invalidates confirmation.
   Never send plaintext, keys or rendered titles in the manifest.
 - Under the same lock, require retained and dropped IDs to form disjoint exact partitions
-  of current items and files. Reject duplicates, wrong parents, cross-vault references,
+  of current items and completed files. Reject duplicates, wrong parents, cross-vault references,
   changed versions, changed upload state, missing attachments and stale membership or
   epoch. Never infer deletion from absence. Any discrepancy returns 409 and rolls back.
   Commit the approved deletions, replacement envelopes, epoch increment and unfreeze
@@ -116,11 +125,15 @@ commit with idempotent retries and no deletion of referenced files.
 - Matrix above on SQLite and PostgreSQL runtime roles, including two unrelated vaults,
   concurrent leave, revoke, confirmation, item update, chunk upload and rotation in both
   lock orders. Use deterministic barriers and bounded timeouts. Check no stale writes,
-  no old-key envelopes after rotation and no lock inversion.
+  no old-key envelopes after rotation and no lock inversion. A remaining member's stale
+  epoch N item creation after rotation to N+1 must return 409. Test that removal and
+  leave work when budgets are exhausted or Redis is unavailable.
 - Add tests alongside `backend/tests/test_vault_family.py:122-203` and
   `backend/tests/test_runtime_roles.py:463,593`. Test interrupted recovery, omitted and
   forged manifest entries, invalid file keys, wrong owner, rollback and storage cleanup.
-- Client and Node integration tests cover removal before rotation failure, frozen controls,
+- Extend `apps/web/src/lib/crypto/family.e2e.test.ts` to cover removal before rotation
+  failure and automatic retry on the owner's next unlock. A failed retry must keep the
+  freeze and list the exact unreadable entries. Client tests also cover frozen controls,
   retry on unlock, declined deletion, exact confirmation, stale snapshots, valid opaque
   item preservation, new-key round trip and independent personal access. No browser runs.
 - Update VAULT.md, route inventory and the threat model in the implementation PR. Close
