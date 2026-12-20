@@ -590,6 +590,39 @@ def test_alert_code_cannot_reference_another_account(runtime, shared_data):
         assert denied.value.orig.sqlstate == "42501"
 
 
+@pytest.mark.parametrize("owner_first", [True, False])
+def test_family_mutation_lock_serializes_revocation(runtime, shared_data, owner_first):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+    from app.modules.vault.routes import _write_member
+
+    owner, member, _, family, *_ = shared_data
+    first, second = (owner, member) if owner_first else (member, owner)
+    independent = sa.create_engine(runtime.url, poolclass=sa.pool.NullPool)
+    try:
+        with Session(runtime) as holder, Session(independent) as waiter:
+            bind_identity(holder, first)
+            bind_identity(waiter, second)
+            _write_member(holder, family, SimpleNamespace(id=first))
+            waiter.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+            with pytest.raises(sa.exc.OperationalError) as blocked:
+                _write_member(waiter, family, SimpleNamespace(id=second))
+            assert blocked.value.orig.sqlstate == "55P03"
+            waiter.rollback()
+            if owner_first:
+                holder.execute(sa.delete(VaultMember).where(VaultMember.vault_id == family, VaultMember.user_id == member))
+                holder.get(Vault, family).needs_rotation = True
+            else:
+                assert holder.scalar(sa.select(sa.func.aegis_leave(family)))
+            holder.commit()
+            with pytest.raises(HTTPException) as denied:
+                _write_member(waiter, family, SimpleNamespace(id=second))
+            assert denied.value.status_code == (404 if owner_first else 409)
+    finally:
+        independent.dispose()
+
+
 def test_rotation_serializes_confirmation(runtime, shared_data):
     from app.modules.vault.family import _lock_rotation
     from app.modules.vault.models import VaultInvite

@@ -1,5 +1,5 @@
 /** Family-vault actions: the API calls around the crypto in lib/crypto/family.ts. */
-import { createFamilyVault, inviteMac, newInvite, rotateVault, shareVaultKey, verifyInvite } from "@/lib/crypto/family";
+import { type RecoveryRequired, createFamilyVault, inviteMac, newInvite, rotateVault, shareVaultKey, verifyInvite } from "@/lib/crypto/family";
 import { openVaultKey, type UnlockedIdentity } from "@/lib/crypto/keyring";
 import { vaultApi, type VaultInfo } from "./api";
 
@@ -45,12 +45,12 @@ export async function confirmAcceptedInvites(identity: UnlockedIdentity, vault: 
   return { added, blocked };
 }
 
-/** Owner: switch the vault to a new key, optionally without one member. */
-export async function rekey(identity: UnlockedIdentity, vault: VaultInfo, vaultKey: CryptoKey, removeUserId: string | null) {
+/** Only the post-revocation roster receives the replacement key. */
+export async function rekey(identity: UnlockedIdentity, vault: VaultInfo, vaultKey: CryptoKey, confirmed?: RecoveryRequired) {
   const [members, items, files] = await Promise.all([vaultApi.members(vault.id), vaultApi.items(vault.id), vaultApi.files(vault.id)]);
   const body = await rotateVault({
     identity, vaultId: vault.id, epoch: vault.key_epoch, oldKey: vaultKey, name: vault.enc_name,
-    members, removeUserId, items, files,
+    members, confirmed, items, files,
   });
   await vaultApi.rotate(vault.id, body);
 }

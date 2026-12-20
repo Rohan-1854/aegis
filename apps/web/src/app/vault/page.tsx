@@ -16,7 +16,7 @@ import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
 import { parseEmergencyFragment } from "@/lib/crypto/emergency";
-import { decryptVaultName, KeyChangedError, parseInviteFragment } from "@/lib/crypto/family";
+import { decryptVaultName, KeyChangedError, RecoveryRequired, parseInviteFragment } from "@/lib/crypto/family";
 import {
   makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
   type KeysResponse, type UnlockedIdentity,
@@ -110,8 +110,11 @@ export default function VaultPage() {
       if (v.info.kind !== "family" || v.info.role !== "owner") continue;
       try {
         if (v.info.needs_rotation) {
-          await rekey(identity, v.info, v.key, null);
-          news.push(`Someone left "${v.name}", so it was re-encrypted with a new key.`);
+          if (v.info.unfinished_uploads?.length) {
+            news.push(`Rotation cancels unfinished uploads in "${v.name}". Upload again after it completes: ${v.info.unfinished_uploads.join(", ")}.`);
+          }
+          await rekey(identity, v.info, v.key);
+          news.push(`"${v.name}" is secured with a new key.`);
           changed = true;
           continue; // invites were reset by the re-key
         }
@@ -119,6 +122,10 @@ export default function VaultPage() {
         if (added.length) { news.push(`${added.join(", ")} joined "${v.name}".`); changed = true; }
         if (blocked.length) news.push(`⚠️ An invite to "${v.name}" (accepted as ${blocked.join(", ")}) failed its security check and was cancelled. Nothing was shared.`);
       } catch (e) {
+        if (e instanceof RecoveryRequired) {
+          news.push(`⚠️ "${v.name}" is frozen. Review recovery in this vault. Items: ${e.items.map(i => i.id + " v" + i.version).join(", ") || "none"}. Files: ${e.files.map(f => f.id).join(", ") || "none"}.`);
+          continue;
+        }
         news.push(e instanceof KeyChangedError ? `⚠️ ${e.message}` : `Couldn't finish updating "${v.name}". It will retry next time.`);
       }
     }
@@ -383,7 +390,7 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- render
   const prfMethods = state.kind === "unlocked" || state.kind === "locked" ? state.methods.filter((m) => m.type === "prf") : [];
   const currentVault = state.kind === "unlocked" ? state.vaults.find((v) => v.info.id === state.vaultId) : undefined;
-  const targets: Target[] = state.kind !== "unlocked" ? [] : state.vaults.map(({ info, name, key }) => ({
+  const targets: Target[] = state.kind !== "unlocked" ? [] : state.vaults.filter(v => !v.info.needs_rotation).map(({ info, name, key }) => ({
     id: info.id, name, family: info.kind === "family",
     readers: async () => info.kind === "family"
       ? familyReaders(await vaultApi.members(info.id))
@@ -442,11 +449,18 @@ export default function VaultPage() {
             </>
           ) : (<>
           <VaultSwitcher vaults={state.vaults} current={state.vaultId} onSelect={switchTo} onCreate={newFamily} />
-          <VaultView key={state.vaultId} homeTarget={targets.find(t => t.id === state.vaultId)} title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
+          {currentVault?.info.needs_rotation && <p role="alert" className="my-4 rounded-lg bg-amber-50 p-4">
+            Changes are locked. The owner must open Aegis to finish securing this vault. Other members can still read it.
+          </p>}
+          <VaultView readOnly={currentVault?.info.needs_rotation} key={state.vaultId + String(currentVault?.info.needs_rotation)} homeTarget={targets.find(t => t.id === state.vaultId)} title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
             files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
           {currentVault?.info.kind === "family" && (
-            <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}`} vault={currentVault.info} name={currentVault.name}
+            <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}:${currentVault.info.needs_rotation}`} vault={currentVault.info} name={currentVault.name}
               vaultKey={currentVault.key} identity={state.identity}
+              onUncertain={() => {
+                lock();
+                setNotice({ tone: "warn", text: "The membership change could not be verified. Unlock again to reload the vault and check access." });
+              }}
               onChanged={(msg) => refresh(currentVault.info.id, msg)}
               onGone={(msg) => refresh(undefined, msg)} />
           )}

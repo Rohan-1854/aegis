@@ -3,8 +3,8 @@
  * Skipped unless E2E_BASE_URL, E2E_SESSION (owner) and E2E_SESSION2 (member) are set.
  */
 import { describe, expect, it } from "vitest";
-import { createFamilyVault, decryptVaultName, inviteMac, newInvite, parseInviteFragment, rotateVault, shareVaultKey, verifyInvite } from "./family";
-import { createKeys, openItem, openVaultKey, sealNewItem, unlockWithRecoveryKey, type KeysResponse, type UnlockedIdentity } from "./keyring";
+import { createFamilyVault, decryptVaultName, inviteMac, newInvite, parseInviteFragment, RecoveryRequired, rotateVault, shareVaultKey, verifyInvite } from "./family";
+import { createKeys, openItem, openVaultKey, sealNewItem, unlockWithRecoveryKey, type KeysResponse } from "./keyring";
 
 const BASE = process.env.E2E_BASE_URL;
 const S1 = process.env.E2E_SESSION;
@@ -23,19 +23,20 @@ function as(session: string) {
   };
 }
 
-async function setUp(call: ReturnType<typeof as>): Promise<UnlockedIdentity> {
+async function setUp(call: ReturnType<typeof as>) {
   const me = (await call<{ id: string }>("/api/auth/me")).body;
   const { payload, recoveryKey } = await createKeys(me.id);
   expect((await call("/api/vault/setup", { method: "POST", body: JSON.stringify(payload) })).status).toBe(201);
-  return unlockWithRecoveryKey(me.id, (await call<KeysResponse>("/api/vault/keys")).body, recoveryKey);
+  return async () => unlockWithRecoveryKey(me.id, (await call<KeysResponse>("/api/vault/keys")).body, recoveryKey);
 }
 
-type V = { id: string; kind: string; wrapped_vk: never; key_epoch: number; enc_name: never; member_count: number };
+type V = { needs_rotation: boolean; id: string; kind: string; wrapped_vk: never; key_epoch: number; enc_name: never; member_count: number };
 
 describe.skipIf(!BASE || !S1 || !S2)("family vault end-to-end", () => {
   it("create, invite, verify, share, edit together, remove with re-key", async () => {
     const owner = as(S1!), member = as(S2!);
-    const alice = await setUp(owner), bob = await setUp(member);
+    const unlockOwner = await setUp(owner), unlockMember = await setUp(member);
+    const alice = await unlockOwner(), bob = await unlockMember();
 
     const NAME = "E2E Family Name 9d1";
     const fv = await createFamilyVault(alice, NAME);
@@ -66,25 +67,46 @@ describe.skipIf(!BASE || !S1 || !S2)("family vault end-to-end", () => {
     const items = (await owner<Parameters<typeof openItem>[2][]>(`/api/vault/vaults/${fv.id}/items`)).body;
     expect((await openItem<{ fields: { password: string } }>(vkA, fv.id, items[0])).value.fields.password).toBe(SECRET);
 
-    // Alice removes Bob: full re-key.
-    const members = (await owner<never[]>(`/api/vault/vaults/${fv.id}/members`)).body;
-    const files = (await owner<never[]>(`/api/vault/vaults/${fv.id}/files`)).body;
-    const body = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: fv.enc_name,
-      members, removeUserId: bob.userId, items, files });
-    expect((await owner(`/api/vault/vaults/${fv.id}/rotate`, { method: "POST", body: JSON.stringify(body) })).status).toBe(200);
+    // A damaged entry cannot delay loss of access. Use synthetic ciphertext only.
+    const root = `/api/vault/vaults/${fv.id}`;
+    const damaged = await sealNewItem(vkB, fv.id, { title: "damaged fixture" });
+    const entry = { id: damaged.id, enc_key: damaged.enc_key, data: item.data, epoch: 1 };
+    expect((await member(root + "/items", { method: "POST", body: JSON.stringify(entry) })).status).toBe(201);
+    expect((await owner(root + "/members/" + bob.userId, { method: "DELETE" })).status).toBe(204);
+    expect((await member(root + "/items")).status).toBe(404);
 
-    expect((await member(`/api/vault/vaults/${fv.id}/items`)).status).toBe(404);
+    async function retry(identity: typeof alice, confirmed?: RecoveryRequired) {
+      const vault = (await owner<V[]>("/api/vault/vaults")).body.find(v => v.id === fv.id)!;
+      expect(vault.needs_rotation).toBe(true);
+      const key = await openVaultKey(identity, fv.id, vault.wrapped_vk, vault.key_epoch);
+      const members = (await owner<never[]>(root + "/members")).body;
+      const files = (await owner<never[]>(root + "/files")).body;
+      const snapshot = (await owner<typeof items>(root + "/items")).body;
+      const body = await rotateVault({ identity, vaultId: fv.id, epoch: vault.key_epoch,
+        oldKey: key, name: vault.enc_name, members, confirmed, items: snapshot, files });
+      return owner(root + "/rotate", { method: "POST", body: JSON.stringify(body) });
+    }
+    await expect(retry(alice)).rejects.toBeInstanceOf(RecoveryRequired);
+    expect((await member(root + "/items")).status).toBe(404);
+    expect((await owner(root + "/items", { method: "POST", body: JSON.stringify(entry) })).status).toBe(409);
+    const reopened = await unlockOwner();
+    const review = await retry(reopened).catch((error: unknown) => error);
+    if (!(review instanceof RecoveryRequired)) throw Error("Missing local recovery review");
+    expect(review.items).toEqual([{ id: damaged.id, version: 1 }]);
+    expect((await retry(reopened, review)).status).toBe(200);
+    expect((await member(root + "/items")).status).toBe(404);
     expect((await member<V[]>("/api/vault/vaults")).body.some((v) => v.id === fv.id)).toBe(false);
     const av = (await owner<V[]>("/api/vault/vaults")).body.find((v) => v.id === fv.id)!;
     expect(av.key_epoch).toBe(2);
+    expect(av.needs_rotation).toBe(false);
     const vk2 = await openVaultKey(alice, fv.id, av.wrapped_vk, 2);
     const after = (await owner<Parameters<typeof openItem>[2][]>(`/api/vault/vaults/${fv.id}/items`)).body;
+    expect(after).toHaveLength(1);
     expect((await openItem<{ fields: { password: string } }>(vk2, fv.id, after[0])).value.fields.password).toBe(SECRET);
     // Bob's old vault key is useless on the re-keyed item.
     await expect(openItem(vkB, fv.id, after[0])).rejects.toThrow();
 
     const wire = sent.join("\n");
     for (const s of [SECRET, NAME, secret]) expect(wire).not.toContain(s);
-    console.log(`E2E_FAMILY=${fv.id}`);
   });
 });

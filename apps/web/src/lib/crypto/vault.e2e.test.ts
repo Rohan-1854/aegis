@@ -103,11 +103,9 @@ describe.skipIf(!BASE || !SESSION)("vault end-to-end", () => {
     });
     expect(back).toEqual(content);
     expect(sent.join("\n")).not.toContain(name);
-    console.log(`E2E_FILE=${vault.id}/${listed.id}`);
 
     // The core promise: no secret, and not the recovery key, was ever sent to the server.
     const everything = sent.join("\n");
     for (const s of [...SECRETS, recoveryKey, recoveryKey.replace(/-/g, "")]) expect(everything).not.toContain(s);
-    console.log(`E2E_SECRETS=${JSON.stringify(SECRETS)}`);
   });
 });

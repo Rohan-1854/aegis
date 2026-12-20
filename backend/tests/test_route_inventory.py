@@ -28,6 +28,8 @@ PUBLIC = {
 }
 
 CONTAINMENT = {
+    ("DELETE", "/api/vault/vaults/{vault_id}/members/me"),
+    ("DELETE", "/api/vault/vaults/{vault_id}/members/{user_id}"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/auth/sessions/revoke-others"),
     ("POST", "/api/vault/emergency/{gid}/deny"),
