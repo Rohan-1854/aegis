@@ -210,7 +210,7 @@ Extras:
 | Server swaps/replays ciphertext | AAD binding (vault, item, version, field) |
 | Server substitutes a wrapped vault key (ECIES doesn't authenticate the sender) | **Open.** Within the accepted "server serves malicious JavaScript" limit today. A fix is designed in `docs/design/KEY-COMMITMENT.md` (PR #74), on hold pending independent specialist review (chat.md #177, #179) |
 | XSS steals keys | Non-extractable keys, strict CSP (nonce-based, moved forward from the Phase 0 TODO), no third-party scripts, React escaping |
-| **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. Mitigations: CSP + Subresource Integrity, published build hashes, and later a browser extension/desktop app that ships code independently. We document this openly. |
+| **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. In place: a per-request nonce Content-Security-Policy (`apps/web/src/proxy.ts:30-33`). Planned, not implemented: Subresource Integrity, published build hashes (CI today publishes SBOMs only, `.github/workflows/security.yml:383-394`), and later a browser extension or desktop app that ships code independently. These reduce the risk but can't remove it. Tracked as release gate 9 (`docs/RELEASE-READINESS.md`), not accepted for release. We document this openly. |
 | Lost device | Revoke its passkey; unlock methods per device; remote session revoke (exists) |
 | Rollback (server returns an older vault) | v1: per-item versions in AAD. v2: signed vault manifest with a counter cached on each device |
 
