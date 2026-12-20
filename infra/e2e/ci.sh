@@ -72,8 +72,12 @@ done
 skips="$(grep -F "↓" "$WORK/vitest.txt" | grep -vF "breach check via k-anonymity through the live relay" || true)"
 if [ -n "$skips" ]; then echo "unexpected skipped tests:" >&2; echo "$skips" >&2; status=1; fi
 # Evidence for green runs too: every API request the tests made, as method, path and status only
-# (uvicorn access-log lines; no bodies, cookies or headers are logged there).
-echo "--- API requests made by the e2e tests (method path status) ---"
-sed -nE 's/.*"([A-Z]+) ([^ ]+) HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log"
+# (uvicorn access-log lines; no bodies, cookies or headers are logged there). This repository's CI
+# logs are public, so IDs in paths (vaults, items, invites, grants) are replaced with {id} and any
+# query string is dropped.
+echo "--- API requests made by the e2e tests (method path status; IDs replaced) ---"
+sed -nE 's/.*"([A-Z]+) ([^ ?]+)[^ ]* HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log" \
+  | sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/{id}/g; s#/[A-Za-z0-9_-]{20,}#/{id}#g' \
+  | sort | uniq -c
 if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" >&2; fi
 exit "$status"
