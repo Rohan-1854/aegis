@@ -185,6 +185,11 @@ jobs:
           python -m venv "$RUNNER_TEMP/yamllint"
           "$RUNNER_TEMP/yamllint/bin/pip" install --require-hashes -r .github/ci-tools/yamllint.txt
           "$RUNNER_TEMP/yamllint/bin/yamllint" -s -d '{rules: {key-duplicates: enable}}' infra .github
+      - name: Pin consistency (CI tests the images that ship)
+        run: |
+          sh infra/ci/pin-consistency.test.sh
+          sh infra/ci/pin-consistency.sh .github/workflows/security.yml -- \
+            infra/docker-compose.yml infra/docker-compose.ingress.yml backend/Dockerfile apps/web/Dockerfile
       - name: Compose model (docker compose config)
         env: { POSTGRES_PASSWORD: placeholder, REDIS_PASSWORD: placeholder, SCANNER_TOKEN: placeholder }
         run: |
