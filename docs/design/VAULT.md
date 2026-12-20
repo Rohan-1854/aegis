@@ -40,7 +40,7 @@ Why this many layers:
 - **Several unlock methods, one User Key.** Adding a new phone or resetting the passphrase
   re-wraps one small key; nothing else is re-encrypted.
 - **One key per vault.** Sharing a family vault means wrapping its VK to each member's
-  public key. Removing a member means rotating the VK.
+  public key. Removal revokes access and freezes changes until VK rotation.
 - **One key per item.** Lets us later share a single item, and limits the damage of any single key mistake.
 
 ## 3. Unlocking
@@ -88,20 +88,37 @@ auto-locks after 15 minutes idle and on sign-out.
 4. Members' key fingerprints are pinned on each device. If a member's key ever changes, the app
    warns before sharing anything.
 
-Removing a member: generate a new VK, give **every item a new item key** (its data re-encrypted as
-the next version), re-wrap file keys, and re-share the VK only with the remaining members, each to
-their **pinned** public key. This is one atomic server call that must cover every member, item and
-file, or it is refused. The removed person keeps anything they already copied, which no system can
-prevent.
+### Membership revocation and recovery
 
-As built (2e):
+The owner revokes server access first. The same transaction removes the membership,
+cancels invitations and freezes changes for everyone. Members can still read.
+Already authorized responses and previously copied data cannot be recalled.
+The owner can revoke more members during recovery. Leave uses the same freeze
+(`backend/app/modules/vault/family.py:109-147`). Both routes are exempt from the
+write budget. A stolen session with owner privileges can revoke membership.
+
+The owner's next unlock attempts rotation automatically. Each retained item receives
+a new key and version. File keys are rewrapped. Each remaining member receives the
+new vault key under their pinned public key. A pin mismatch stops rotation. If it
+persists, revoke that member and verify their safety code independently before
+re-inviting. The vault can stay frozen indefinitely if the owner cannot return.
+
+If authentication fails, retry first. Recovery lists unreadable IDs, versions and
+affected attachments. Only explicit owner approval permits deleting those entries.
+The client rechecks the encrypted snapshot and the server checks the exact partition
+under lock. Unfinished uploads are cancelled at rotation and must be uploaded again.
+Only successful rotation restores writes. See [the transaction and recovery design](FAMILY-REVOCATION.md),
+`apps/web/src/lib/crypto/family.ts:126-222` and `backend/app/modules/vault/family.py:295-354`.
+
+Deploy migration 0013 with old API workers drained. Do not bring back an old writer
+while a vault is frozen. Legacy combined removal and rotation requests return 409.
+
+### Additional safeguards
 - **Pins:** each member's confirmed public key is stored encrypted with the VK. When re-keying, the
   owner's browser uses the pinned key and refuses to continue if the server reports a different one.
 - **Key epochs:** each re-key bumps the vault's epoch, which is bound into every wrapped-VK AAD.
   Each device remembers the highest epoch it has opened and refuses an older one, so the server
   can't hand a member a pre-removal key. Writes made with an old epoch are rejected.
-- **Leaving:** a member can leave at any time. The vault is then flagged, and the owner's next
-  unlock re-keys it automatically.
 - **Invites** are single-use, expire after 7 days, and are reset by any re-key.
 - **Confirmation is automatic** on the owner's next unlock, after the MAC check. A failed check
   cancels the invite, warns the owner, and is audited.
