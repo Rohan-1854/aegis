@@ -2,6 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Website image: every listed dev package checked (branch `ci/web-devdeps-absent`)
+- CI now reads the website's own package list and fails if any package listed as
+  development-only is installed in the shipped image, naming it. A package may only stay
+  if npm shows that exact copy is needed by the running app.
+- Scope: packages the website lists directly. Packages pulled in only by those tools
+  are not yet checked (UNVERIFIED). chat.md #202-#203.
+
 ## Website image ships without build and test tools (branch `infra/web-prune-dev`)
 - The website's container image used to include development-only packages (test tools,
   TypeScript, the linter) that it doesn't need to run. They are now removed after the build.

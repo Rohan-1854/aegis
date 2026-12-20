@@ -195,6 +195,8 @@ jobs:
           sh infra/ci/pin-consistency.test.sh
           sh infra/ci/pin-consistency.sh --expect redis --expect postgres .github/workflows/security.yml -- \
             infra/docker-compose.yml infra/docker-compose.ingress.yml backend/Dockerfile apps/web/Dockerfile
+      - name: Web dev-package check (unit tests, stand-in docker)
+        run: sh infra/ci/web-devdeps-absent.test.sh
       - name: Compose model (docker compose config)
         env: { POSTGRES_PASSWORD: placeholder, REDIS_PASSWORD: placeholder, SCANNER_TOKEN: placeholder }
         run: |
@@ -298,6 +300,8 @@ jobs:
                 for p in jsdom typescript vitest eslint; do
                   if test -e "node_modules/$p"; then echo "dev package shipped: $p"; exit 1; fi;
                 done; echo "dev packages absent; next present"' &&
+              docker build -q --target build -t aegis-web-build:ci apps/web >/dev/null &&
+              sh infra/ci/web-devdeps-absent.sh aegis-web:ci aegis-web-build:ci &&
               docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
               trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
               for path in / /login; do
