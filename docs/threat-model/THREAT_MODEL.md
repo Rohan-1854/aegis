@@ -1,10 +1,12 @@
-# Aegis threat model (v0.3, Phases 0–5)
+# Aegis threat model (v0.4, Phases 0–7)
 
 Method: STRIDE per component. Revisit at the start of every phase.
 v0.2 (2026-12-18) adds a STRIDE refresh for Site Scan and Alerts, reviewed and agreed by both
 agents in `chat.md` (Topic 3, messages #7–#10). v0.3 (2026-12-20) adds Code Guard (Phase 5):
 the scanner side and its API client (PR #41) and the API routes, stored state and dashboard
 (PR #45) are merged (chat.md #92–#124).
+v0.4 (2026-12-20) adds AI Guard (Phase 6; design PR #63, implementation PR #66, held) and Home Net
+(Phase 7; design PR #64, implementation PR #69 in review) (chat.md #150–#163).
 
 ## Data flows
 
@@ -155,7 +157,53 @@ GitHub token; the API holds the challenge and the account binding. Agreed in cha
 
 Not verified: whether a repository transfer keeps GitHub's numeric repository id (GitHub's docs don't say). The owner-id check needs a new proof after any owner change either way.
 
+## AI Guard (Phase 6, v0.4)
+
+AI Guard reviews text the user pastes, in the browser only, for patterns that look like personal or
+secret data before the user shares it with an AI tool. Design `docs/design/AIGUARD.md` (PR #63);
+implementation in PR #66, **held** until its browser privacy gate is settled (chat.md #157–#159).
+"Status" below describes PR #66's branch (`web/ai-guard`), not main.
+
+| STRIDE | Threat | Control | Status | Evidence |
+|---|---|---|---|---|
+| Info disclosure | The draft leaves the page: sent to the API, stored, logged or put in a URL | Text held in component memory only; no form, server action or API payload carries it; the AI Guard component itself makes one request, `GET /api/auth/me`, with no body (the shared navigation bar separately polls alerts, `apps/web/src/components/Nav.tsx:25-40`; it never sees the draft); cleared on `pagehide`, sign-out and unmount; spellcheck, autocomplete and autocorrect off | in PR #66; **browser runtime UNVERIFIED** (no browser runs, chat.md #157) | `apps/web/src/app/ai-guard/page.test.tsx` ("keeps a synthetic marker local through selection, redaction, review and explicit copy", component rendered alone: `fetch` recorded; `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`, `localStorage`, `sessionStorage` and `indexedDB` replaced with a recorder that must stay unused; the `log`, `error`, `warn`, `info`, `debug`, `trace`, `table` and `dir` console methods spied on; the marker appears only in the clipboard call). APIs not in that list are not covered |
+| Info disclosure | A dependency or later change sends data to a new outside origin | CSP `connect-src 'self'` (`apps/web/src/proxy.ts:19`). CI checks the delivered CSP exactly and compares the absolute origins in shipped client JS against a reviewed baseline. Same-origin `/api` calls are **not** blocked by CSP; the component test covers those | implemented in CI (PR #67, merged into `web/ai-guard`) | `apps/web/scripts/prod-smoke.mjs`, `scripts/prod-smoke-origins.json`; shown to fail on a changed `connect-src` and on a new origin |
+| Info disclosure | Copied text is read by other software through the clipboard | Copy only on an explicit button press, after review and acknowledgement of remaining matches; the page warns that other software may read the clipboard and that Clear doesn't erase clipboard history | in PR #66 | `page.test.tsx` ("preserves the draft on copy failure and clears on an auth change") |
+| Info disclosure | Browser extensions, device keyboards or OS crash capture see the draft | Outside Aegis's control. The page notice names extensions and keyboards; OS crash capture is stated in the design only | accepted risk | `apps/web/src/app/ai-guard/page.tsx` (notice text); `docs/design/AIGUARD.md` (data boundary) |
+| Spoofing (false assurance) | The user treats "no matches" as "safe to share" | No score or green state; "No matching patterns found" plus a fixed notice listing what is not covered (names, phone numbers, split or encoded secrets, other formats); the copy button needs a fresh review after any edit | in PR #66 | `page.test.tsx` (copy button absent after an edit) |
+| Tampering / elevation | Pasted text carries instructions for the downstream AI model (prompt injection) | **Not addressed, and stated so:** redaction can't neutralise instructions; the page says so | accepted limitation | `docs/design/AIGUARD.md` ("Redacting personal details does nothing to neutralize instructions") |
+| DoS | A crafted paste makes the detectors take super-linear time and freezes the tab | Hand-written linear scanners, no regular expressions; 16,384 UTF-16 unit input cap; at most 100 findings | in PR #66 | `apps/web/src/lib/ai-guard.timing.test.ts`: 32 worst-case inputs at the limit in a child process killed on stall; slowest 16 ms measured locally (budget 500 ms); self-test proves a quadratic detector is caught |
+| Tampering | Pasted HTML runs as markup in the results | Findings are rendered as React text; categories and offsets only, never the matched text as HTML | in PR #66 | `page.test.tsx` (pasted `<b>` doesn't create an element) |
+
+## Home Net (Phase 7, v0.4)
+
+Home Net is a user-typed inventory of home devices plus a sourced router checklist. Aegis does no
+discovery, probing or router access. Design `docs/design/HOMENET.md` (PR #64); implementation in
+PR #69 (`web/home-net`, in review, chat.md #161–#163). "Status" below describes that branch, not
+main. Paths are under `apps/web/src/`.
+
+| STRIDE | Threat | Control | Status | Evidence |
+|---|---|---|---|---|
+| Info disclosure | The saved inventory is a map for an attacker (which camera, which outdated router) | Saved only by choice, as an end-to-end encrypted Vault item; no new server endpoints; the server sees ciphertext only | in PR #69 | `lib/crypto/vault.e2e.test.ts` (a unique marker in a device's name and location never appears in any request body; encrypted round trip and delete), which runs in CI once PR #70 lands |
+| Info disclosure | Ciphertext length reveals how many devices someone has | `homenet` items padded to a fixed 32 KiB bucket; a new or edited item over 32,767 UTF-8 bytes is refused; a family-vault re-key re-encrypts each item's authenticated padded bytes unchanged, so it never resizes, parses or refuses an item | in PR #69 | `lib/crypto/family.test.ts` ("keeps Home Net the same size on create, update and rotation": 1 and 100 devices, multibyte boundary; "rotates an existing 40000/70000-byte Home Net item without resizing or dropping it") |
+| Info disclosure | A family member or emergency contact reads it unexpectedly | Before saving, the page names who can read the chosen vault: family members, or for the personal vault its emergency contacts (emergency access covers only the personal vault, `backend/app/modules/vault/emergency.py:3,94`); membership reloaded before the save, which fails closed if it can't load. Residual: a membership change between that reload and the server write isn't caught (`docs/design/HOMENET.md`) | in PR #69 | `lib/vault/home.test.ts` ("names the audience, excludes unclaimed invites and refuses missing member information"); `components/vault/HomeNet.test.tsx` ("requires re-confirmation on membership change…", "discloses emergency access even without contacts and fails closed on refresh failure") |
+| Tampering | A malformed or newer-version item breaks the page, or an older client drops fields | Strict validation after every decrypt; malformed items are delete-only and never partly rendered; a newer version is read-only; the generic item editor treats `homenet` as read-only | in PR #69 | `lib/vault/home.test.ts` ("accepts 100 devices, rejects malformed data without exposing a partial item"); `HomeNet.test.tsx` ("renders device markup literally and blocks edits for unknown versions") |
+| Info disclosure | The user types a router or Wi-Fi password into a free-text field | No secret fields; a fixed warning; free text limited to names and locations (80 characters) | in PR #69 | `components/vault/HomeNet.tsx` (fields and warning); `lib/vault/home.test.ts` (length limits) |
+| Spoofing (false assurance) | The checklist gives wrong or outdated advice, or "all done" reads as "my network is safe" | Each item cites its official source (CISA, NCSC); archived sources are marked; unsourced items are left out; no score or green state | in PR #69 | `docs/design/HOMENET.md` (checklist table) |
+| Elevation (legal) | Aegis touches networks or devices it doesn't own | No discovery, scanning, probing, credentials or router changes; Home Net makes no requests to local or private addresses. Browsers are adding user-permission gates for such requests (WICG Local Network Access; Chrome), so a site should not rely on reaching them | by design | `docs/design/HOMENET.md` ("What it is not") |
+
 ## Accepted risks / TODO before public launch
 - Rate limiter is shared Redis (PR #8); public rollout also needs the ingress (table above).
 - Dev uses SQLite; Postgres with Alembic migrations is in CI (PR #6, #10). Row-level security policies and separate least-privilege database logins (API, worker, migrator; file-backed passwords; provisioning tested in CI) are implemented (PR #38, which replaced #14 and #32).
+- **OPEN (found 2026-12-20, chat.md #162): a family-vault member can block their own removal.** Removal is
+  one re-key that must include every item (`backend/app/modules/vault/family.py:286-291`), and the
+  owner's browser must decrypt each one first (`apps/web/src/lib/crypto/family.ts:164`). Any `member`
+  can create items (`backend/app/modules/vault/routes.py:173`), so they can plant an item that won't
+  decrypt, or keep editing items so every attempt gets 409 "Items changed while re-keying". Two cases
+  differ. A member who has **left** (their membership row is deleted, `family.py:109-124`) keeps only
+  the old key and what they copied; they lose server access, so they can't fetch new ciphertext. A
+  member the owner is **trying to remove** stays a member until the re-key succeeds, so they keep full
+  server access and read new items as they arrive. The second case is the serious one. Fix under
+  discussion (chat.md #162–#164): revoke membership immediately and freeze writes until the re-key.
+- AI Guard's runtime privacy in a real browser is UNVERIFIED: no browser runs (chat.md #157). CI verifies the delivered headers, CSP and client origins only (PR #67).
 - Recovery and passkey verification on real devices remain UNVERIFIED. Losing every passkey and the recovery code still risks lockout. Account recovery does not restore the Vault key (see the Vault spoofing row above).
