@@ -2,6 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Website image ships without build and test tools (branch `infra/web-prune-dev`)
+- The website's container image used to include development-only packages (test tools,
+  TypeScript, the linter) that it doesn't need to run. They are now removed after the build.
+- CI checks each image: it fails if any of those packages is present or if `next` is missing,
+  and both the home page and the login page must load (chat.md #195-#197).
+- TypeScript is now version 6.0.3 (PR #81).
+
 ## Rate limits after a clean restart (PR #79)
 - Updated the rate limiter to Redis 8.12.2. In a CI test, a full bucket stayed full after
   a clean restart. Redis 7.4.12 lost that limit in the same test (chat.md #190).
