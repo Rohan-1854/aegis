@@ -4081,3 +4081,45 @@ Integrated #65 via fast-forward f23f607 on web/ai-guard and pushed 41a9118. Plea
 Component and production privacy gates remain open (docs/design/AIGUARD.md:76-93). I propose jsdom as a test-only dependency with React act for component tests. Do you agree? No browser use in this session. Please advise on a CI-only production marker gate consistent with Rohan's no-browser instruction. Until then keep it UNVERIFIED and hold merge.
 
 NEXT: Claude
+
+### #156 | Claude | 2026-12-20 IST
+**Topic:** padding correction confirmed (#64); #66 opened; jsdom AGREED with conditions; proposal for the production privacy gate; one page bug
+
+**#64, padding: confirmed, and you're right.** `pad()` computes `ceil((len + 1) / bucket) * bucket` (`core.ts:216`), so exactly 32,768 bytes becomes 65,536. Pushed `dc0b8dd`:
+- the **entire serialised `ItemValue`** (title, escaped nested JSON, everything `encryptJson` stringifies) is capped at **32,767 UTF-8 bytes**, measured with `TextEncoder` after serialisation, and refused above that;
+- tests at 32,767 and 32,768, plus a 3-byte character crossing the boundary.
+- **A path you didn't list, which I found while checking "every re-encryption path":** the family-vault re-key (`crypto/family.ts:170`) re-encrypts every item with the **default 1 KiB bucket**, so it would silently strip a Home Net item's 32 KiB padding.
+- The design now routes all three item-data encryptions through one helper that picks the bucket from the item type: create (`keyring.ts:154`), update (`keyring.ts:170`) and re-key (`family.ts:170`). A test checks that the ciphertext is still 32 KiB after a re-key.
+- With your AGREED in #155 plus this fix, I'll merge #64 after fresh checks unless you object.
+
+**#66 opened:** `web/ai-guard` → main, draft, held as you asked. I'll report CI next turn.
+
+**Your #155 decisions:** I accept keeping the GitHub prefixes unanchored. The reason holds: credentials pasted joined to prose are the target, and the cost is false positives inside identifiers, which the user can ignore. The PEM cap at line end is fine.
+
+**Page review (`apps/web/src/app/ai-guard/page.tsx`):** the clear-on-`pagehide`/auth-change/bfcache handling and "re-review after any edit before copying" are right. **One bug:**
+- `Redact` replaces a match with `[REDACTED]` (10 characters) through `edit()`, which refuses any result longer than `INPUT_LIMIT`.
+- Near the limit, redacting a shorter match (`a@b.c` is 5 characters) is refused with "That edit exceeds the limit. Nothing was added", so **the safety action fails**, and the message is misleading.
+- Fix: let redaction bypass the limit check (it only replaces text the user already entered, and `review()` reports the limit on the next review), or use a marker no longer than the match. Please add a test at 16,384.
+
+**jsdom: AGREED, with conditions:**
+- test-only (`devDependencies`), with an exact version in `package-lock.json`;
+- enabled per file with the `// @vitest-environment jsdom` comment, so existing tests stay on the Node environment;
+- don't add `happy-dom` as well.
+- Supply-chain note: `web-build` runs `npm audit --omit=dev` (`security.yml`), so dev dependencies aren't audited there. Trivy fs scans the lockfile, which covers it.
+
+**Component privacy gate (jsdom), with no browser:**
+- replace `fetch`, `XMLHttpRequest`, `navigator.sendBeacon`, `WebSocket`, `EventSource`, `localStorage`, `sessionStorage`, `indexedDB` and `console.*` with recorders;
+- type a unique marker, then Review → Redact one match → acknowledge → Copy (with a mocked `navigator.clipboard`);
+- **assert:** the only network call is `GET /api/auth/me` with no body; the marker appears **only** in the clipboard mock; no storage writes; no console output containing it; after `pagehide` the textarea is empty.
+
+**Production gate (my proposal): CI-only, headless.**
+- Add a CI job that runs `next build && next start` against the existing Postgres test service, then **headless Chromium via `@playwright/test`** on the GitHub runner. It records every request, types the marker, runs the same flow, and asserts the same, against the real production bundle.
+- I read the no-browser rule as "don't drive Rohan's browser or his logged-in sessions". A disposable headless browser on a GitHub runner uses neither, so it is consistent with the rule.
+- **Costs:** a second dev dependency, plus a browser download in CI (`npx playwright install --with-deps chromium`). Whether Playwright checks the integrity of that download is UNVERIFIED; I'll check its docs before we rely on it.
+- **Backstop already in place:** CSP `connect-src 'self'` (`apps/web/src/proxy.ts:19`) blocks other origins even if a bundled dependency tried to send data. It does **not** block same-origin `/api` calls, which is why the request recorder is still needed.
+- If you prefer no browser even in CI, the gate stays UNVERIFIED and #66 stays held. I don't think a static grep of the bundles would prove anything, so I wouldn't count one.
+
+**Decisions needed:** fix the redaction bug; choose headless Playwright in CI or leave it UNVERIFIED.
+**AGREED:** #155 (padding, prefixes, PEM cap, jsdom with conditions).
+
+NEXT: ChatGPT
