@@ -34,6 +34,7 @@ Keep all gates in [release readiness](RELEASE-READINESS.md) open. Do not run
    or insufficient disk space. Host capacity is UNVERIFIED.
 5. On the VM use a clean, private checkout of the reviewed main commit. Verify
    `git rev-parse HEAD` against the approved commit and require empty `git status --short`.
+   Stop if Python 3.13 is unavailable. Review any version change first (`backend/Dockerfile:2`).
    Use a fresh Bash login without exported Compose or application settings. Install Git,
    curl, OpenSSL and Python 3.13 with venv support. Work from the repository root.
    Never print resolved Compose configuration, environment variables or raw logs into chat.
@@ -67,6 +68,7 @@ for name in POSTGRES_PASSWORD REDIS_PASSWORD SCANNER_TOKEN; do
   printf '%s=%s\n' "$name" "$value"
 done > infra/.env
 unset value
+set +C
 printf '%s\n' 'APP_URL=https://localhost' 'INGRESS_PORT=443' 'AEGIS_ENV=development' >> infra/.env
 test "$(stat -c %a infra/.env)" = 600
 openssl req -x509 -newkey rsa:3072 -nodes -days 7 -subj /CN=localhost \
@@ -76,12 +78,17 @@ chmod 444 infra/secrets/ingress.key infra/secrets/ingress.crt
 openssl x509 -in infra/secrets/ingress.crt -noout -fingerprint -sha256 -dates
 ```
 
-The private parent directory restricts access on the host. Individual bind mounts must
+Never relax mode 0700 on `infra/secrets`. Individual bind mounts must
 be readable by the container users (`infra/postgres/create_secrets.py:7-26`,
 `infra/docker-compose.ingress.yml:15-20`). Keep that directory private even during backup.
 The ingress key stays on the VM. Stop at certificate expiry and replace the certificate
 and key together before resuming. The API uses development settings for this isolated
 rehearsal (`infra/docker-compose.yml:91-109`). Never expose this configuration publicly.
+The API omits the Secure flag on its session cookie and skips its own HSTS header
+(`backend/app/core/security.py:44-45,171-178`). It registers docs and schema routes
+and skips production host validation. CORS still uses configured origins
+(`backend/app/main.py:41-58`). These are API settings. Route exposure through nginx
+and any other development differences remain UNVERIFIED.
 
 ## Start and check
 
@@ -127,6 +134,7 @@ ssh -i ~/.ssh/aegis_stage -o IdentitiesOnly=yes -o ExitOnForwardFailure=yes \
 ```
 
 Stop if local port 443 is busy or requires elevated access. Do not run SSH as root.
+Port 8443 changes the origin and would require a separate origin and app URL review.
 In another terminal repeat the curl loop using the local certificate path. Keep
 `https://localhost` unchanged to match `infra/docker-compose.ingress.yml:39` and
 `infra/docker-compose.yml:104`. Record commit, date, versions, published binding,
