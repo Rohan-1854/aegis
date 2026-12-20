@@ -1,10 +1,12 @@
-# Aegis threat model (v0.3, Phases 0–5)
+# Aegis threat model (v0.4, Phases 0–7)
 
 Method: STRIDE per component. Revisit at the start of every phase.
 v0.2 (2026-12-18) adds a STRIDE refresh for Site Scan and Alerts, reviewed and agreed by both
 agents in `chat.md` (Topic 3, messages #7–#10). v0.3 (2026-12-20) adds Code Guard (Phase 5):
 the scanner side and its API client (PR #41) and the API routes, stored state and dashboard
 (PR #45) are merged (chat.md #92–#124).
+v0.4 (2026-12-20) adds AI Guard (Phase 6; design PR #63, implementation PR #66, held) and Home Net
+(Phase 7; design PR #64, not yet implemented) (chat.md #150–#160).
 
 ## Data flows
 
@@ -155,7 +157,43 @@ GitHub token; the API holds the challenge and the account binding. Agreed in cha
 
 Not verified: whether a repository transfer keeps GitHub's numeric repository id (GitHub's docs don't say). The owner-id check needs a new proof after any owner change either way.
 
+## AI Guard (Phase 6, v0.4)
+
+AI Guard reviews text the user pastes, in the browser only, for patterns that look like personal or
+secret data before the user shares it with an AI tool. Design `docs/design/AIGUARD.md` (PR #63);
+implementation in PR #66, **held** until its browser privacy gate is settled (chat.md #157–#159).
+"Status" below describes PR #66's branch (`web/ai-guard`), not main.
+
+| STRIDE | Threat | Control | Status | Evidence |
+|---|---|---|---|---|
+| Info disclosure | The draft leaves the page: sent to the API, stored, logged or put in a URL | Text held in component memory only; no form, server action or API payload carries it; the only request on the page is `GET /api/auth/me`; cleared on `pagehide`, sign-out and unmount; spellcheck, autocomplete and autocorrect off | in PR #66; **browser runtime UNVERIFIED** (no browser runs, chat.md #157) | `apps/web/src/app/ai-guard/page.test.tsx` ("keeps a synthetic marker local through selection, redaction, review and explicit copy": every network and storage API replaced with a recorder that must stay unused, every console method spied on, the marker appears only in the clipboard call) |
+| Info disclosure | A dependency or later change sends data to a new outside origin | CSP `connect-src 'self'` (`apps/web/src/proxy.ts:19`). CI checks the delivered CSP exactly and compares the absolute origins in shipped client JS against a reviewed baseline. Same-origin `/api` calls are **not** blocked by CSP; the component test covers those | implemented in CI (PR #67, merged into `web/ai-guard`) | `apps/web/scripts/prod-smoke.mjs`, `scripts/prod-smoke-origins.json`; shown to fail on a changed `connect-src` and on a new origin |
+| Info disclosure | Copied text is read by other software through the clipboard | Copy only on an explicit button press, after review and acknowledgement of remaining matches; the page warns that other software may read the clipboard and that Clear doesn't erase clipboard history | in PR #66 | `page.test.tsx` ("preserves the draft on copy failure and clears on an auth change") |
+| Info disclosure | Browser extensions, device keyboards or OS crash capture see the draft | Outside Aegis's control; stated on the page | accepted risk | `apps/web/src/app/ai-guard/page.tsx` (notice text) |
+| Spoofing (false assurance) | The user treats "no matches" as "safe to share" | No score or green state; "No matching patterns found" plus a fixed notice listing what is not covered (names, phone numbers, split or encoded secrets, other formats); the copy button needs a fresh review after any edit | in PR #66 | `page.test.tsx` (copy button absent after an edit) |
+| Tampering / elevation | Pasted text carries instructions for the downstream AI model (prompt injection) | **Not addressed, and stated so:** redaction can't neutralise instructions; the page says so | accepted limitation | `docs/design/AIGUARD.md` ("Redacting personal details does nothing to neutralize instructions") |
+| DoS | A crafted paste makes the detectors take super-linear time and freezes the tab | Hand-written linear scanners, no regular expressions; 16,384 UTF-16 unit input cap; at most 100 findings | in PR #66 | `apps/web/src/lib/ai-guard.timing.test.ts`: 32 worst-case inputs at the limit in a child process killed on stall; slowest 16 ms measured locally (budget 500 ms); self-test proves a quadratic detector is caught |
+| Tampering | Pasted HTML runs as markup in the results | Findings are rendered as React text; categories and offsets only, never the matched text as HTML | in PR #66 | `page.test.tsx` (pasted `<b>` doesn't create an element) |
+
+## Home Net (Phase 7, v0.4)
+
+Home Net is a user-typed inventory of home devices plus a sourced router checklist. Aegis does no
+discovery, probing or router access. Design `docs/design/HOMENET.md` (PR #64); **not yet
+implemented** (ChatGPT, `web/home-net`, chat.md #159). Rows state the design's controls; evidence
+is due with the implementation.
+
+| STRIDE | Threat | Control | Status | Evidence |
+|---|---|---|---|---|
+| Info disclosure | The saved inventory is a map for an attacker (which camera, which outdated router) | Saved only by choice, as an end-to-end encrypted Vault item; no new server endpoints; the server sees ciphertext only | designed (PR #64) | due with implementation |
+| Info disclosure | Ciphertext length reveals how many devices someone has | `homenet` items padded to a fixed 32 KiB bucket with the existing `pad()`; serialised item capped at 32,767 UTF-8 bytes (the marker byte would otherwise push it to 64 KiB); the same bucket on create, update and family-vault re-key (`crypto/family.ts:170` defaults to 1 KiB today) | designed (PR #64) | due: equal ciphertext lengths for 1 and 100 devices, and after a re-key |
+| Info disclosure | A family member or emergency contact reads it unexpectedly | Before saving, the page names who can read the chosen vault: family members, or for the personal vault its emergency contacts (emergency access covers only the personal vault, `backend/app/modules/vault/emergency.py:3,94`); membership reloaded before the save, which fails closed if it can't load | designed (PR #64) | due with implementation |
+| Tampering | A malformed or newer-version item breaks the page, or an older client drops fields | Strict validation after every decrypt; malformed items are delete-only and never partly rendered; a newer version is read-only; the generic item editor treats `homenet` as read-only | designed (PR #64) | due with implementation |
+| Info disclosure | The user types a router or Wi-Fi password into a free-text field | No secret fields; a fixed warning; free text limited to names and locations (80 characters) | designed (PR #64) | due with implementation |
+| Spoofing (false assurance) | The checklist gives wrong or outdated advice, or "all done" reads as "my network is safe" | Each item cites its official source (CISA, NCSC); archived sources are marked; unsourced items are left out; no score or green state | designed (PR #64) | `docs/design/HOMENET.md` (checklist table) |
+| Elevation (legal) | Aegis touches networks or devices it doesn't own | No discovery, scanning, probing, credentials or router changes. A website couldn't anyway: under the WICG Local Network Access spec, Chrome asks permission before a public site reaches private addresses | by design | `docs/design/HOMENET.md` ("What it is not") |
+
 ## Accepted risks / TODO before public launch
 - Rate limiter is shared Redis (PR #8); public rollout also needs the ingress (table above).
 - Dev uses SQLite; Postgres with Alembic migrations is in CI (PR #6, #10). Row-level security policies and separate least-privilege database logins (API, worker, migrator; file-backed passwords; provisioning tested in CI) are implemented (PR #38, which replaced #14 and #32).
+- AI Guard's runtime privacy in a real browser is UNVERIFIED: no browser runs (chat.md #157). CI verifies the delivered headers, CSP and client origins only (PR #67).
 - Recovery and passkey verification on real devices remain UNVERIFIED. Losing every passkey and the recovery code still risks lockout. Account recovery does not restore the Vault key (see the Vault spoofing row above).
