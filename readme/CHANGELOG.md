@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Release readiness list (branch `docs/release-readiness`)
+- New `docs/RELEASE-READINESS.md`: one page listing everything still open before a public release,
+  with its evidence and what would close it, separate from the bar for merging code.
+- The Vault design now records an open gap: a dishonest server could hand out a vault key it
+  knows. The fix is designed and on hold until an independent specialist reviews it.
+
 ## Threat model v0.4: AI Guard and Home Net (branch `docs/tm-v04`)
 - The security risk list now covers AI Guard (checking pasted text before sharing it with an AI)
   and Home Net (your home device list), with what protects against each risk and the test that
