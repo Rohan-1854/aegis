@@ -16,11 +16,17 @@ const fill = (unit: string, tail = "", head = "") =>
 
 // Shapes chosen to defeat each scanner's assumptions (chat.md #150): floods of the characters each
 // scanner starts or stops on, near-misses that almost complete a match, and every line-break style.
+// PEM boundary lines are assembled at runtime so this source never contains a literal
+// PEM header and footer sequence, which the gitleaks private-key rule (rightly) flags.
+const DASH = "-".repeat(5);
+const begin = (label: string) => `${DASH}BEGIN ${label}${DASH}`;
+const endLine = (label: string, dashes = 5) => `${DASH}END ${label}${"-".repeat(dashes)}`;
+
 export const CASES: Record<string, string> = {
-  "pem:begin-flood-no-end": fill("-----BEGIN RSA PRIVATE KEY-----\n"),
-  "pem:begin-flood-crlf": fill("-----BEGIN PRIVATE KEY-----\r\n"),
-  "pem:begin-then-near-end": fill("-----END EC PRIVATE KEY----\n", "", "-----BEGIN EC PRIVATE KEY-----\n"),
-  "pem:almost-begin": fill("-----BEGIN PRIVATE KE\n"),
+  "pem:begin-flood-no-end": fill(begin("RSA PRIVATE KEY") + "\n"),
+  "pem:begin-flood-crlf": fill(begin("PRIVATE KEY") + "\r\n"),
+  "pem:begin-then-near-end": fill(endLine("EC PRIVATE KEY", 4) + "\n", "", begin("EC PRIVATE KEY") + "\n"),
+  "pem:almost-begin": fill(DASH + "BEGIN PRIVATE KE\n"),
   "email:at-flood": fill("@"),
   "email:word-then-ats": "a".repeat(N / 2) + "@".repeat(N / 2),
   "email:long-local": fill("a", "@example.com"),

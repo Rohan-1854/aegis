@@ -1,0 +1,4 @@
+# Reviewed false positives only. Each line is one finding's fingerprint (commit:file:rule:line).
+# f23f607: a synthetic PEM BEGIN line used as a worst-case timing input, not a key (chat.md #158).
+# The source no longer contains the literal; this entry covers only that historical commit.
+f23f607ef9abe24485f1acd4e983f0e2f9ab95c9:apps/web/scripts/ai-guard-timing-child.mts:private-key:20
