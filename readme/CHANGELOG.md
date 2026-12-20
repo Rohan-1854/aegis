@@ -9,6 +9,11 @@ Newest first. Each entry matches a commit on GitHub.
 - Still UNVERIFIED: power or machine loss, writes in the last moments before a crash, and disk
   faults (chat.md #214-#216).
 
+## Vault docs: what protects against a hacked server (branch `docs/gate9-wording`)
+- Corrected an overclaim. Against a server that sends malicious code, only the Content
+  Security Policy is in place today. Subresource Integrity and published build hashes are
+  planned, not built. Release gate 9 is open, not accepted (chat.md #226-#227).
+
 ## Redis 7 to 8 upgrade observed once (branch `docs/redis-upgrade-observed`)
 - In one disposable CI run, Redis 7.4.12 wrote a limiter window and stopped cleanly. Redis
   8.12.2 started on the same volume and the window was still present (chat.md #220).

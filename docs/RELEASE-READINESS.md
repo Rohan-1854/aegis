@@ -31,7 +31,7 @@ before public launch").
 | 6 | Vault: server can substitute a wrapped vault key | Open; fix designed, on hold | `docs/design/VAULT.md` §9; `docs/design/KEY-COMMITMENT.md` (PR #74); chat.md #176–#179 | Independent specialist cryptographic review of #74, then an agreed implementation behind a feature gate. Until then it sits inside the accepted "server serves malicious JavaScript" limit |
 | 7 | Family vaults: recovery residuals | Open, documented | `THREAT_MODEL.md` "Residual risks" (family revocation); `docs/design/FAMILY-REVOCATION.md:85-124` | Partly by gate 6 (an authenticated key commitment); the rest stays an accepted, documented risk |
 | 8 | Vault rollback on a brand-new device | Open, documented limit | `docs/design/VAULT.md:134,215` | The signed vault manifest with a counter (VAULT.md §9, rollback v2); not designed yet |
-| 9 | Malicious JavaScript from a compromised server | Accepted, the inherent limit of web E2EE | `docs/design/VAULT.md:213` | Reduced, not closed, by SRI, published build hashes and a separately shipped extension or desktop app |
+| 9 | Malicious JavaScript from a compromised server | Open. This is an inherent limit of web E2EE, but it is **not** formally accepted for release (chat.md #227). Only CSP is in place; SRI and published build hashes are planned | `docs/design/VAULT.md:213`; `apps/web/src/proxy.ts:30-33` (CSP); `.github/workflows/security.yml:383-394` (SBOMs only) | Reduced, never removed, by SRI, published build hashes and a separately shipped extension or desktop app. Closing it for release needs a recorded acceptance (lines 17-20) |
 
 Gates 1–5 need evidence from the check itself; gates 6–9 can be released as **documented,
 accepted risks** if chat.md agrees.
