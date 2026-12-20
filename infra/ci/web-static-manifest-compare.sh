@@ -6,11 +6,12 @@ set -eu
 [ $# -ge 2 ] || { echo "usage: $0 IMAGE_A IMAGE_B [--tamper-second]" >&2; exit 2; }
 a=$1; b=$2; tamper=${3:-}
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-list='cd /app/.next/static && find . -type f | LC_ALL=C sort | while IFS= read -r f; do sha256sum "$f"; done'
+# The random build ID names one directory; it is replaced by <BUILD_ID> so contents can still be compared.
+list='id=$(cat /app/.next/BUILD_ID); cd /app/.next/static && find . -type f | while IFS= read -r f; do sha256sum "$f"; done | sed "s#\./$id/#./<BUILD_ID>/#" | LC_ALL=C sort -k2'
 docker run --rm "$a" sh -c "$list" > "$T/a"
 if [ "$tamper" = "--tamper-second" ]; then
   # Control: append one byte to the first file before hashing image B.
-  docker run --rm "$b" sh -c 'cd /app/.next/static && f=$(find . -type f | LC_ALL=C sort | head -1) && printf x >> "$f" && '"$list" > "$T/b"
+  docker run --rm "$b" sh -c 'cd /app/.next/static && f=$(find . -type f -name "*.js" | LC_ALL=C sort | head -1) && printf x >> "$f" && cd /app && '"$list" > "$T/b"
 else
   docker run --rm "$b" sh -c "$list" > "$T/b"
 fi

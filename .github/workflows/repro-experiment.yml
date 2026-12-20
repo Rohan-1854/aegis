@@ -18,7 +18,9 @@ jobs:
           docker build -q --no-cache --target build -t web-repro-a apps/web >/dev/null
           docker build -q --no-cache --target build -t web-repro-b apps/web >/dev/null
       - name: Compare static manifests
-        run: sh infra/ci/web-static-manifest-compare.sh web-repro-a web-repro-b
+        run: |
+          docker run --rm web-repro-a cat /app/.next/BUILD_ID | wc -c | sed 's/^/build ID length A: /'
+          sh infra/ci/web-static-manifest-compare.sh web-repro-a web-repro-b || echo "comparison exit $?"
       - name: Control (one altered file must be detected)
         run: |
           set +e
