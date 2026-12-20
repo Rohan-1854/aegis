@@ -3,7 +3,7 @@
 // Starts the built app with `next start` on 127.0.0.1 and checks, over plain HTTP:
 //   1. status codes for key routes;
 //   2. the exact production Content-Security-Policy from src/proxy.ts, with a fresh nonce per
-//      response that every <script> in the HTML carries;
+//      response that every script tag in the HTML carries;
 //   3. the static headers from next.config.ts, and no X-Powered-By;
 //   4. the set of absolute http(s) origins written into shipped client JS, against a reviewed
 //      baseline (scripts/prod-smoke-origins.json), so a new outbound origin shows up as a diff.
@@ -89,9 +89,9 @@ async function page(route, wantStatus) {
     check(csp === expectedCsp(nonce), `${route}: CSP differs\n  got  ${csp}\n  want ${expectedCsp(nonce)}`);
     check(Buffer.from(nonce, "base64").length === 16, `${route}: nonce is not 16 bytes`);
     const scripts = html.match(/<script\b[^>]*>/g) ?? [];
-    check(scripts.length > 0, `${route}: no <script> tags found, so the nonce check proved nothing`);
+    check(scripts.length > 0, `${route}: no script tags found, so the nonce check proved nothing`);
     const unnonced = scripts.filter(tag => !tag.includes(`nonce="${nonce}"`));
-    check(unnonced.length === 0, `${route}: ${unnonced.length} of ${scripts.length} <script> tags lack this response's nonce: ${unnonced.slice(0, 2).join(" ")}`);
+    check(unnonced.length === 0, `${route}: ${unnonced.length} of ${scripts.length} script tags lack this response's nonce: ${unnonced.slice(0, 2).join(" ")}`);
   }
   return nonce;
 }
