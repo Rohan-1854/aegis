@@ -21,11 +21,23 @@ updates:
     # bumps come with the runtime move, made by hand. GitHub's guide says ignore rules can also
     # suppress security-update PRs; whether a semver-major ignore does is UNVERIFIED, so a
     # security fix that needs a new major may not be proposed here and must be watched for.
+    # TypeScript 7.x is ignored for now: PR #24 (5.9.3 -> 7.0.2) failed web-build with
+    # "typescript-eslint does not support TS 7.0." (from eslint-config-next). Temporary: remove
+    # this entry and retry once the installed lint stack supports TS 7 (chat.md #184-#185).
+    # "^7.0.0" is npm range syntax for 7.x only (the options reference says to use "the standard
+    # pattern for the package manager", e.g. npm "^1.0.0"), so 6.x updates still flow. The same
+    # reference marks `ignore` as affecting security updates, so a TS 7.x security fix would not be
+    # proposed here either. typescript is a devDependency: `npm audit --omit=dev` skips it, and
+    # whether trivy-fs (no include-dev-deps set) reports it is UNVERIFIED. Re-check by hand.
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-  # Container images are pinned by digest (tag kept for readability). These entries are meant to move
-  # the pins; UNVERIFIED until a Dependabot run on the default branch is observed to do so.
+      - dependency-name: "typescript"
+        versions: ["^7.0.0"]
+  # Container images are pinned by digest (tag kept for readability). Observed working: Dependabot
+  # moved digest pins in a Dockerfile (PR #26) and in Compose (PR #25). It does not move the
+  # separate pins in .github/workflows/security.yml; the config-lint "pin consistency" step fails
+  # until those are moved in the same PR (infra/ci/pin-consistency.sh).
   - package-ecosystem: docker
     directories: [/backend, /apps/web]
     schedule: { interval: weekly }

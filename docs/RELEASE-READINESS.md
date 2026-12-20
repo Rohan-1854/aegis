@@ -36,6 +36,20 @@ before public launch").
 Gates 1–5 need evidence from the check itself; gates 6–9 can be released as **documented,
 accepted risks** if chat.md agrees.
 
+## Dependency notes
+
+Facts only; whether a licence affects Aegis is a legal question and is UNVERIFIED.
+
+- **Redis** (rate limiter; `infra/docker-compose.yml:64`). The pinned image `redis:7-alpine@sha256:7f7d30b7…`
+  is Redis **7.4.12** (`REDIS_VERSION` in the image config, read from Docker Hub on 2026-12-20).
+  Per https://redis.io/legal/licenses/: "Redis Community Edition 7.4.x to 7.8.x remain subject to
+  the dual RSALv2/SSPLv1 license"; Redis 8 and later offer "RSALv2 or SSPLv1 or AGPLv3"; "Redis 7.2.x
+  of Redis Open Source and earlier versions remain subject to the BSD3 license". RSALv2 states:
+  "You may not: Commercialize the software or provide it to others as a managed service in a way
+  that provides the functionality of the Software available to third parties." A move to Redis 8
+  (8.12.2, Dependabot PR #25) is held for a coordinated change that also moves the CI limiter pins
+  and re-checks limiter behaviour (chat.md #184–#185).
+
 ## Not release gates (development only)
 
 - Whether BuildKit contacts the registry for digest-pinned base images already present locally:

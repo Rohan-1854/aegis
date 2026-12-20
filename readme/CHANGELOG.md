@@ -2,6 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: tests must use the images that ship (branch `ci/pin-consistency`)
+- A new automated check fails if the tests use a different version of a component (such as Redis)
+  than the app actually runs, or if any image isn't pinned to an exact version. This stops an
+  automatic update from quietly changing what ships without changing what's tested.
+- Automatic TypeScript 7 updates are paused until the code-checking tools support it.
+- The release-readiness page now records Redis's version and licence facts.
+
 ## Release readiness list (branch `docs/release-readiness`)
 - New `docs/RELEASE-READINESS.md`: one page listing everything still open before a public release,
   with its evidence and what would close it, separate from the bar for merging code.
