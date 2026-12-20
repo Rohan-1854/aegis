@@ -2,6 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Website image: no extra installed packages (branch `ci/web-runtime-tree`)
+- CI now walks every installed package folder in the shipped website image, nested ones
+  included, and fails on any folder that npm's lockfile doesn't list as needed at run time.
+  It also fails if a package's name or version differs from the lockfile, or if the folder
+  tree can't be read completely. A second check compares npm's own view of the production
+  packages with the lockfile.
+- What it can't do: it doesn't prove every needed package is present, and it doesn't check
+  file contents (chat.md #207-#209).
+
 ## Website image: every listed dev package checked (branch `ci/web-devdeps-absent`)
 - CI now reads the website's own package list and fails if any package listed as
   development-only is installed in the shipped image, naming it. A package may only stay
