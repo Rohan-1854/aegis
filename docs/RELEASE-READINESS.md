@@ -28,8 +28,8 @@ launch").
 | 5 | Image signing and provenance | Deferred until the first publication is decided | `docs/design/SIGNING.md:3-5`; chat.md #128, #149 | The plan in `SIGNING.md`, built when images are first published |
 | 6 | Vault: server can substitute a wrapped vault key | Open; fix designed, on hold | `docs/design/VAULT.md` §9; `docs/design/KEY-COMMITMENT.md` (PR #74); chat.md #176–#179 | Independent specialist cryptographic review of #74, then an agreed implementation behind a feature gate. Until then it sits inside the accepted "server serves malicious JavaScript" limit |
 | 7 | Family vaults: recovery residuals | Open, documented | `THREAT_MODEL.md` "Residual risks" (family revocation); `docs/design/FAMILY-REVOCATION.md:85-124` | Partly by gate 6 (an authenticated key commitment); the rest stays an accepted, documented risk |
-| 8 | Vault rollback on a brand-new device | Open, documented limit | `docs/design/VAULT.md:134,214` | The signed vault manifest with a counter (VAULT.md §9, rollback v2); not designed yet |
-| 9 | Malicious JavaScript from a compromised server | Accepted, the inherent limit of web E2EE | `docs/design/VAULT.md:212` | Reduced, not closed, by SRI, published build hashes and a separately shipped extension or desktop app |
+| 8 | Vault rollback on a brand-new device | Open, documented limit | `docs/design/VAULT.md:134,215` | The signed vault manifest with a counter (VAULT.md §9, rollback v2); not designed yet |
+| 9 | Malicious JavaScript from a compromised server | Accepted, the inherent limit of web E2EE | `docs/design/VAULT.md:213` | Reduced, not closed, by SRI, published build hashes and a separately shipped extension or desktop app |
 
 Gates 6–9 can be released as **documented, accepted risks** if chat.md agrees; gates 1–5 need the
 check itself.
