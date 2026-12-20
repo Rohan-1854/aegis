@@ -28,6 +28,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Pre-pull every pinned image (Compose services and Dockerfile bases) with bounded retries, so a
+# transient registry timeout doesn't fail the run. The list is read from the files themselves.
+IMAGES=$(grep -hoE '(image:|FROM) +[^ ]+@sha256:[0-9a-f]{64}' docker-compose.yml docker-compose.ingress.yml \
+  ../backend/Dockerfile ../apps/web/Dockerfile | awk '{print $2}' | sort -u)
+# shellcheck disable=SC2086  # one image reference per word
+sh ci/pull-retry.sh $IMAGES
 $DC up -d --build ingress
 # Ready when both the API and web answer through nginx (TLS verified against the test certificate).
 for i in $(seq 1 60); do
