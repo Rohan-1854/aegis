@@ -2,6 +2,17 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Threat model v0.4: AI Guard and Home Net (branch `docs/tm-v04`)
+- The security risk list now covers AI Guard (checking pasted text before sharing it with an AI)
+  and Home Net (your home device list), with what protects against each risk and the test that
+  proves it, or a clear note where proof is still missing.
+## CI: the Vault end-to-end tests now actually run (branch `ci/web-e2e`)
+- Three tests that prove the Vault's encryption works end to end (your own vault, a shared family
+  vault including removing a member, and emergency access) were always skipped on GitHub. A new
+  CI job starts a throwaway copy of the app and runs them, and fails if any is skipped. Only the
+  live breached-password lookup stays out, because it calls an outside service; its parts are
+  tested separately without the network.
+
 ## Design: Home Net (branch `docs/homenet`)
 - Plan for the home network page: you list your devices and work through a router checklist
   (default passwords, updates, Wi-Fi encryption, WPS, UPnP, remote management), each with a link
