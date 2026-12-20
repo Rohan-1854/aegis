@@ -37,7 +37,8 @@ Repeats are deduplicated (same kind and subject within a window).
     and sends it through the notifier. SMTP credentials exist only in the notifier. In development,
     emails are written to the configured outbox directory.
   - **Telegram**: a one-time deep link (`t.me/<bot>?start=<token>`, 15 minutes, private chats
-    only). The worker long-polls the bot for `/start`. Configure with
+    only) starts a pending binding. Confirm the eight-digit code in the signed-in app
+    within ten minutes and five attempts (`backend/tests/test_alerts.py:428-505`). Configure with
     `AEGIS_TELEGRAM_BOT_TOKEN` and `AEGIS_TELEGRAM_BOT_USERNAME`.
 - **Outbox:** each notification × channel pair is a row. The worker claims rows atomically and
   retries with exponential backoff (6 attempts). A gone destination (expired subscription, blocked
