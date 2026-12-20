@@ -1,0 +1,28 @@
+name: repro-experiment
+# ONE-OFF EXPERIMENT on a throwaway branch (do not merge; chat.md #226-#227 item 2).
+# Builds apps/web twice from the same commit with the pinned Dockerfile toolchain and no cache,
+# then compares SHA-256 of every file under .next/static. A control alters one file and must be
+# detected. Nothing is published; manifests stay in the runner's temp dir.
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - name: Two clean builds of the same commit
+        run: |
+          docker build -q --no-cache --target build -t web-repro-a apps/web >/dev/null
+          docker build -q --no-cache --target build -t web-repro-b apps/web >/dev/null
+      - name: Compare static manifests
+        run: sh infra/ci/web-static-manifest-compare.sh web-repro-a web-repro-b
+      - name: Control (one altered file must be detected)
+        run: |
+          set +e
+          sh infra/ci/web-static-manifest-compare.sh web-repro-a web-repro-b --tamper-second
+          rc=$?
+          set -e
+          [ "$rc" = 1 ] && echo "control detected the altered file (exit 1)" || { echo "control NOT detected (exit $rc)"; exit 1; }
