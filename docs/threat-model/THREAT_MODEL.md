@@ -210,5 +210,13 @@ main. Paths are under `apps/web/src/`.
   deletion after checking the exact local failure list and retrying. A compromised
   owner session can revoke members, and the server cannot prove that the owner's
   client actually attempted decryption (`docs/design/FAMILY-REVOCATION.md:85-124`).
+  The vault-name check stops a server bug from serving the wrong key, not a dishonest server:
+  ECIES wrapping doesn't authenticate the sender, so such a server can wrap a key of its own to
+  the owner and encrypt a matching name under it. The no-deletion rule when nothing authenticates
+  stops a total wipe; a dishonest server that also fabricates one authenticating entry could still
+  steer the owner into approving deletion of the real, unreadable entries. That gains it nothing it
+  couldn't do by deleting ciphertext directly, except an owner-approved record. A fix needs an
+  authenticated commitment to each epoch's key (for example signed by the owner's identity key);
+  not designed yet (chat.md #174).
 - AI Guard's runtime privacy in a real browser is UNVERIFIED: no browser runs (chat.md #157). CI verifies the delivered headers, CSP and client origins only (PR #67).
 - Recovery and passkey verification on real devices remain UNVERIFIED. Losing every passkey and the recovery code still risks lockout. Account recovery does not restore the Vault key (see the Vault spoofing row above).
