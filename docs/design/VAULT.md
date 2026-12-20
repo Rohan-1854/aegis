@@ -103,6 +103,10 @@ new vault key under their pinned public key. A pin mismatch stops rotation. If i
 persists, revoke that member and verify their safety code independently before
 re-inviting. The vault can stay frozen indefinitely if the owner cannot return.
 
+A missing or unauthenticated vault name blocks rotation. When no entry can be
+authenticated the client refuses deletion and keeps the vault frozen. An empty vault
+with an authenticated name can rotate normally (`apps/web/src/lib/crypto/family.ts:154-160,208-224`).
+
 If authentication fails, retry first. Recovery lists unreadable IDs, versions and
 affected attachments. Only explicit owner approval permits deleting those entries.
 The client rechecks the encrypted snapshot and the server checks the exact partition

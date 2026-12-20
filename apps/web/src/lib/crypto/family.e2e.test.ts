@@ -108,6 +108,5 @@ describe.skipIf(!BASE || !S1 || !S2)("family vault end-to-end", () => {
 
     const wire = sent.join("\n");
     for (const s of [SECRET, NAME, secret]) expect(wire).not.toContain(s);
-    console.log(`E2E_FAMILY=${fv.id}`);
   });
 });

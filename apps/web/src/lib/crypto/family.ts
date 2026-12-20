@@ -152,6 +152,8 @@ export async function rotateVault(args: {
   files: EncryptedFile[];
 }) {
   const { identity, vaultId, oldKey } = args;
+  if (!args.name) throw new Error("Cannot verify this vault's key. Reload. Nothing will be deleted.");
+  const verifiedName = await decryptVaultName(oldKey, vaultId, args.name);
   const epoch = args.epoch + 1;
   const vk = await generateWrappableKey(VK_USAGES);
 
@@ -211,8 +213,10 @@ export async function rotateVault(args: {
     files.push({ id: f.id, enc_key: await wrapKey("raw", fk, vk, aad) });
   }
 
-  let enc_name: Envelope | null = null;
-  if (args.name) enc_name = await encryptVaultName(vk, vaultId, await decryptVaultName(oldKey, vaultId, args.name));
+  if ((drop_items.length || drop_files.length) && !items.length && !files.length) {
+    throw new Error("No entries could be authenticated. The vault remains frozen. Nothing will be deleted.");
+  }
+  const enc_name = await encryptVaultName(vk, vaultId, verifiedName);
 
   if (drop_items.length || drop_files.length || args.confirmed) {
     // Compare the actual envelopes as well as IDs and versions on the second pass.

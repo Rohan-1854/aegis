@@ -196,14 +196,17 @@ main. Paths are under `apps/web/src/`.
 - Rate limiter is shared Redis (PR #8); public rollout also needs the ingress (table above).
 - Dev uses SQLite; Postgres with Alembic migrations is in CI (PR #6, #10). Row-level security policies and separate least-privilege database logins (API, worker, migrator; file-backed passwords; provisioning tested in CI) are implemented (PR #38, which replaced #14 and #32).
 - **Family revocation (chat.md #162, implementation under review).** Membership ends
-  before rotation. Unreadable items can delay the return of writes, but cannot retain
+  before rotation. PostgreSQL and client integration checks passed on 776838c
+  (chat.md #172). Unreadable items can delay the return of writes, but cannot retain
   the revoked member's API access. Already authorized reads, old keys and copies
   remain outside revocation. See `backend/tests/test_vault_family.py:149-308`,
   `backend/tests/test_runtime_roles.py:593-625` and
   `apps/web/src/lib/crypto/family.e2e.test.ts:69-111`.
 - **Residual risks.** All members lose write access until the owner completes recovery.
   A dishonest server can report a pin mismatch to induce needless removal. Never
-  override the pin. Verify the key independently before re-inviting. Only approve
+  override the pin. A missing vault name or complete authentication failure leaves
+  recovery frozen and offers no deletion (apps/web/src/lib/crypto/family.test.ts:134-160).
+  Verify the key independently before re-inviting. Only approve
   deletion after checking the exact local failure list and retrying. A compromised
   owner session can revoke members, and the server cannot prove that the owner's
   client actually attempted decryption (`docs/design/FAMILY-REVOCATION.md:85-124`).
