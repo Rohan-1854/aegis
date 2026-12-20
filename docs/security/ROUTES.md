@@ -7,7 +7,7 @@ enforces the policy in CI:
 - every route needs sign-in unless it's listed as public, with a reason;
 - every public route that changes state is rate-limited;
 - signed-in writes use their explicit bucket or the shared per-account write budget.
-  Four containment actions remain available during limiter outages and exhaustion.
+  Six containment actions remain available during limiter outages and exhaustion.
 
 All state-changing requests also pass the global Origin check and get the security headers
 (`backend/app/core/security.py`, `OriginCheckMiddleware`, `SecurityHeadersMiddleware`).
@@ -99,6 +99,7 @@ Snapshot of `main`:
 | PUT | `/api/vault/vaults/{vault_id}/items/{item_id}` | yes | write (rate_limit_write) |
 | POST | `/api/vault/vaults/{vault_id}/items/{item_id}/files` | yes | vault_file (rate_limit_scan) |
 | GET | `/api/vault/vaults/{vault_id}/members` | yes | — |
-| DELETE | `/api/vault/vaults/{vault_id}/members/me` | yes | write (rate_limit_write) |
+| DELETE | `/api/vault/vaults/{vault_id}/members/me` | yes | Exempt: leave family vault |
+| DELETE | `/api/vault/vaults/{vault_id}/members/{user_id}` | yes | Exempt: revoke family membership |
 | POST | `/api/vault/vaults/{vault_id}/rotate` | yes | write (rate_limit_write) |
 | GET | `/api/vault/vaults/{vault_id}/usage` | yes | — |

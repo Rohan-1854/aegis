@@ -12,12 +12,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.db import User, get_db, utcnow
-from app.core.security import _aware, current_user, rate_limit
+from app.core.security import _aware, current_user, no_write_budget, rate_limit
 from app.core.tenant import peer_profile
 from app.modules.audit.service import record
 from app.modules.vault import storage
 from app.modules.vault.models import UserKeys, Vault, VaultFile, VaultInvite, VaultItem, VaultMember
-from app.modules.vault.routes import _b64u, _membership
+from app.modules.vault.routes import _b64u, _begin_write, _membership, _write_member
 from app.modules.vault.schemas import UUID, AcceptInvite, ConfirmMember, FamilyVault, NewInvite, Rotation
 
 router = APIRouter(prefix="/api/vault", tags=["vault-family"])
@@ -28,8 +28,8 @@ MAX_OPEN_INVITES = 10
 INVITE_TTL = timedelta(days=7)
 
 
-def _owned_family(db: Session, vault_id: str, user: User) -> Vault:
-    m = _membership(db, vault_id, user)
+def _owned_family(db: Session, vault_id: str, user: User, *, read: bool = False, recovery: bool = False) -> Vault:
+    m = _membership(db, vault_id, user) if read else _write_member(db, vault_id, user, recovery=recovery)
     v = db.get(Vault, vault_id)
     if m.role != "owner":
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the vault's owner can do that")
@@ -106,9 +106,10 @@ def list_members(vault_id: UUID, user: User = Depends(current_user), db: Session
             for m, u, k in rows]
 
 
-@router.delete("/vaults/{vault_id}/members/me", status_code=204)
+@router.delete("/vaults/{vault_id}/members/me", status_code=204,
+               dependencies=[Depends(no_write_budget("leave family vault"))])
 def leave(vault_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    m = _membership(db, vault_id, user)
+    m = _write_member(db, vault_id, user, recovery=True)
     if m.role == "owner":
         raise HTTPException(status.HTTP_409_CONFLICT, "The owner can't leave. Delete the vault instead.")
     v = db.get(Vault, vault_id)
@@ -118,9 +119,29 @@ def leave(vault_id: UUID, request: Request, user: User = Depends(current_user), 
     else:
         db.delete(m)
         v.needs_rotation = True
+        db.execute(delete(VaultInvite).where(VaultInvite.vault_id == vault_id))
     db.commit()
     record(db, "vault.member_left", "success", request, user_id=user.id,
            details={"vault": vault_id, "owner": v.owner_id})
+    return Response(status_code=204)
+
+
+@router.delete("/vaults/{vault_id}/members/{user_id}", status_code=204,
+               dependencies=[Depends(no_write_budget("revoke family membership"))])
+def revoke_member(vault_id: UUID, user_id: UUID, request: Request,
+                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    vault = _owned_family(db, vault_id, user, recovery=True)
+    target = db.scalar(select(VaultMember).where(
+        VaultMember.vault_id == vault_id, VaultMember.user_id == user_id, VaultMember.role != "owner"))
+    if not target:
+        raise HTTPException(404, "Member not found")
+    db.delete(target)
+    db.flush()
+    vault.needs_rotation = True
+    db.execute(delete(VaultInvite).where(VaultInvite.vault_id == vault_id))
+    db.commit()
+    record(db, "vault.member_removed", "success", request, user_id=user.id,
+           details={"vault": vault_id, "member": user_id})
     return Response(status_code=204)
 
 
@@ -147,7 +168,7 @@ def create_invite(vault_id: UUID, body: NewInvite, request: Request, user: User 
 
 @router.get("/vaults/{vault_id}/invites")
 def list_invites(vault_id: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _owned_family(db, vault_id, user)
+    _owned_family(db, vault_id, user, read=True)
     out = []
     for inv in db.scalars(select(VaultInvite).where(VaultInvite.vault_id == vault_id)):
         u = peer_profile(db, inv.accepted_user_id) if inv.accepted_user_id else None
@@ -235,6 +256,11 @@ def view_invite(invite_id: UUID, user: User = Depends(current_user), db: Session
 @router.post("/invites/{invite_id}/accept", dependencies=[Depends(rate_limit("vault_invite_accept", "rate_limit_auth"))])
 def accept_invite(invite_id: UUID, body: AcceptInvite, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     inv = _invite_preview(db, invite_id)
+    if inv:
+        _begin_write(db, inv.vault_id, invite_id)
+        if db.get_bind().dialect.name == "sqlite":
+            db.expire(inv)
+        inv = _invite_preview(db, invite_id)
     if not inv:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite doesn't exist or was cancelled")
     if _aware(inv.expires_at) < utcnow():
@@ -269,46 +295,49 @@ def _lock_rotation(db: Session, vault_id: str) -> Vault:
 def rotate(vault_id: UUID, body: Rotation, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Atomically switch the vault to a new key. Everything must be re-keyed in one go:
     the exact remaining member set, every item (as its next version) and every file."""
-    m = _membership(db, vault_id, user)
-    if m.role != "owner":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the vault's owner can do that")
-    v = _lock_rotation(db, vault_id)
+    v = _owned_family(db, vault_id, user, recovery=True)
+    if body.remove_user_id:
+        raise HTTPException(409, "Upgrade Aegis and revoke access before rotating keys.")
+    if (body.drop_items or body.drop_files) and not v.needs_rotation:
+        raise HTTPException(409, "Recovery requires a frozen vault.")
     if body.epoch != v.key_epoch + 1:
         raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
 
     members = {x.user_id: x for x in db.scalars(select(VaultMember).where(VaultMember.vault_id == vault_id))}
-    if body.remove_user_id:
-        if body.remove_user_id not in members or members[body.remove_user_id].role == "owner":
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Member not found")
-    remaining = set(members) - {body.remove_user_id}
-    if {x.user_id for x in body.members} != remaining or len(body.members) != len(remaining):
-        raise HTTPException(status.HTTP_409_CONFLICT, "The member list changed. Reload and try again.")
+    if {x.user_id for x in body.members} != set(members) or len(body.members) != len(members):
+        raise HTTPException(409, "The member list changed. Reload and try again.")
 
     items = {i.id: i for i in db.scalars(select(VaultItem).where(VaultItem.vault_id == vault_id))}
-    if {x.id for x in body.items} != set(items) or len(body.items) != len(items):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Items changed while re-keying. Reload and try again.")
-    for x in body.items:
-        if x.version != items[x.id].version + 1:
-            raise HTTPException(status.HTTP_409_CONFLICT, "An item was edited while re-keying. Reload and try again.")
+    dropped = {x.id for x in body.drop_items}
+    retained = {x.id for x in body.items}
+    if (retained | dropped != set(items) or len(body.items) + len(body.drop_items) != len(items)
+            or any(x.version != items[x.id].version for x in body.drop_items)
+            or any(x.version != items[x.id].version + 1 for x in body.items)):
+        raise HTTPException(409, "Items changed while re-keying. Reload and try again.")
 
     files = {f.id: f for f in db.scalars(select(VaultFile).where(VaultFile.vault_id == vault_id))}
     complete = {fid for fid, f in files.items() if f.status == "complete"}
-    if {x.id for x in body.files} != complete or len(body.files) != len(complete):
-        raise HTTPException(status.HTTP_409_CONFLICT, "Files changed while re-keying. Reload and try again.")
+    kept_files = {x.id for x in body.files}
+    dropped_files = {x.id for x in body.drop_files}
+    if (kept_files | dropped_files != complete or len(body.files) + len(body.drop_files) != len(complete)
+            or any(files[x.id].item_id != x.item_id for x in body.drop_files)
+            or any(files[fid].item_id in dropped for fid in kept_files)):
+        raise HTTPException(409, "Files changed while re-keying. Reload and try again.")
 
     now = utcnow()
     for x in body.members:
         members[x.user_id].wrapped_vk, members[x.user_id].enc_pin = x.wrapped_vk.model_dump(), x.enc_pin.model_dump()
-    if body.remove_user_id:
-        db.delete(members[body.remove_user_id])
     for x in body.items:
         it = items[x.id]
         it.version, it.enc_key, it.data, it.updated_at = x.version, x.enc_key.model_dump(), x.data.model_dump(), now
     for x in body.files:
         files[x.id].enc_key = x.enc_key.model_dump()
-    stale_uploads = [f for fid, f in files.items() if fid not in complete]
+    stale_uploads = [f for fid, f in files.items() if fid not in complete or fid in dropped_files]
     for f in stale_uploads:
         db.delete(f)
+    db.flush()
+    for iid in dropped:
+        db.delete(items[iid])
     # Invites carry a secret encrypted with the old key: they must be re-issued.
     for inv in db.scalars(select(VaultInvite).where(VaultInvite.vault_id == vault_id)):
         db.delete(inv)
@@ -318,8 +347,7 @@ def rotate(vault_id: UUID, body: Rotation, request: Request, user: User = Depend
     db.commit()
     for f in stale_uploads:
         storage.delete_file(vault_id, f.id)
-    if body.remove_user_id:
-        record(db, "vault.member_removed", "success", request, user_id=user.id,
-               details={"vault": vault_id, "member": body.remove_user_id})
-    record(db, "vault.key_rotated", "success", request, user_id=user.id, details={"vault": vault_id, "epoch": body.epoch})
+    record(db, "vault.key_rotated", "success", request, user_id=user.id,
+           details={"vault": vault_id, "epoch": body.epoch, "dropped_items": len(dropped),
+                    "dropped_files": len(dropped_files)})
     return {"epoch": v.key_epoch}

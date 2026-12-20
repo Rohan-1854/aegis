@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { DecryptionError } from "./core";
+import { AAD, DecryptionError, encryptJson, fromB64u } from "./core";
+import { sealItemUpdate } from "./keyring";
+import { homeItem, empty, type Device } from "../vault/home";
 import {
-  createFamilyVault, decryptVaultName, inviteMac, KeyChangedError, newInvite, openPin, parseInviteFragment,
+  createFamilyVault, decryptVaultName, inviteMac, KeyChangedError, newInvite, openPin, parseInviteFragment, RecoveryRequired,
   rotateVault, shareVaultKey, verifyInvite, type MemberForRotation,
 } from "./family";
 import { openFileContent, openFileMeta, sealFile } from "./files";
@@ -37,6 +39,45 @@ async function familyWithBob() {
 }
 
 describe("family vaults", () => {
+  it.each([40000, 70000])("rotates an existing %i-byte Home Net item without resizing or dropping it", async size => {
+    const { alice, fv, vkA, members } = await familyWithBob();
+    const first = await sealNewItem(vkA, fv.id, homeItem(empty()));
+    const { itemKey } = await openItem(vkA, fv.id, first);
+    const legacy = homeItem(empty());
+    legacy.title += "x".repeat(size - JSON.stringify(legacy).length);
+    await expect(sealItemUpdate(itemKey, fv.id, first.id, 1, legacy)).rejects.toThrow("32,767");
+    const data = await encryptJson(itemKey, legacy, AAD.itemData(fv.id, first.id, 1));
+    const r = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA,
+      name: fv.enc_name, members: members.filter(m => m.user_id !== BOB), items: [{ ...first, data }], files: [] });
+    expect(r.items[0].data.ct.length).toBe(data.ct.length);
+    const next = await openVaultKey(alice, fv.id, r.members[0].wrapped_vk, r.epoch);
+    expect((await openItem(next, fv.id, r.items[0])).value).toEqual(legacy);
+  });
+
+  it("keeps Home Net the same size on create, update and rotation", async () => {
+    const { alice, fv, vkA, members } = await familyWithBob();
+    const device: Device = { kind: "TV", name: "fixture", location: "अ", updates: "no" };
+    const small = homeItem({ ...empty(), devices: [device] });
+    const large = homeItem({ ...empty(), devices: Array(100).fill(device) });
+    const first = await sealNewItem(vkA, fv.id, small);
+    const { itemKey, value } = await openItem(vkA, fv.id, first);
+    expect(value).toEqual(small);
+    const edited = { ...first, ...await sealItemUpdate(itemKey, fv.id, first.id, 1, large) };
+    const r = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA,
+      name: fv.enc_name, members: members.filter(m => m.user_id !== BOB), items: [edited], files: [] });
+    for (const item of [first, edited, r.items[0]]) {
+      expect(fromB64u(item.data.ct)).toHaveLength(32768 + 16);
+    }
+    const next = await openVaultKey(alice, fv.id, r.members[0].wrapped_vk, r.epoch);
+    expect((await openItem(next, fv.id, r.items[0])).value).toEqual(large);
+    for (const prefix of ["", "☀".repeat(100)]) {
+      const edge = { ...small, title: prefix };
+      edge.title += "x".repeat(32767 - new TextEncoder().encode(JSON.stringify(edge)).length);
+      expect(fromB64u((await sealNewItem(vkA, fv.id, edge)).data.ct)).toHaveLength(32784);
+      edge.title += "x";
+      await expect(sealNewItem(vkA, fv.id, edge)).rejects.toThrow("32,767");
+    }
+  });
   it("creates a vault with an encrypted name and a pinned owner key", async () => {
     const { alice, fv, vkA } = await familyWithBob();
     expect(JSON.stringify(fv)).not.toContain("Sharma");
@@ -68,7 +109,7 @@ describe("family vaults", () => {
     const { itemKey: bobsOldIk } = await openItem(vkB, fv.id, item);
 
     const r = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: fv.enc_name,
-      members, removeUserId: BOB, items: [item], files: [file] });
+      members: members.filter(m => m.user_id !== BOB), items: [item], files: [file] });
     expect(r.epoch).toBe(2);
     expect(r.members.map((m) => m.user_id)).toEqual([ALICE]);
     expect(Object.keys(r.members[0]).sort()).toEqual(["enc_pin", "user_id", "wrapped_vk"]); // server schema forbids extras
@@ -90,13 +131,41 @@ describe("family vaults", () => {
     await expect(openVaultKey(alice, fv.id, fv.wrapped_vk, 2)).rejects.toBeInstanceOf(DecryptionError);
   });
 
+  it("requires the identical reviewed snapshot before dropping any data", async () => {
+    const { alice, fv, vkA, members } = await familyWithBob();
+    const first = await sealNewItem(vkA, fv.id, { title: "fixture" });
+    const other = await sealNewItem(vkA, fv.id, { title: "another" });
+    const sealed = await sealFile(vkA, fv.id, first.id, new Uint8Array([1]), { name: "file", type: "text/plain", size: 1 });
+    const file = { id: sealed.id, item_id: first.id, enc_key: sealed.enc_key, enc_meta: sealed.enc_meta, chunk_count: 1 };
+    const args = { identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: fv.enc_name,
+      members, items: [{ ...first, data: other.data }, other], files: [file] };
+    await expect(rotateVault({ ...args, name: null })).rejects.toThrow("Cannot verify");
+    await expect(rotateVault({ ...args, name: other.data })).rejects.toBeInstanceOf(DecryptionError);
+    await expect(rotateVault({ ...args, items: [args.items[0]] })).rejects.toThrow("No entries could be authenticated");
+    const confirmed = await rotateVault(args).catch((error: unknown) => error);
+    if (!(confirmed instanceof RecoveryRequired)) throw Error("Missing review");
+    expect(confirmed.items).toEqual([{ id: first.id, version: 1 }]);
+    expect(confirmed.files).toEqual([{ id: file.id, item_id: first.id }]);
+    await expect(rotateVault({ ...args, confirmed, files: [] })).rejects.toThrow("snapshot changed");
+    await expect(rotateVault({ ...args, confirmed, items: [{ ...first, version: 2 }, other] })).rejects.toThrow("snapshot changed");
+    const body = await rotateVault({ ...args, confirmed });
+    expect(body.drop_items).toEqual(confirmed.items);
+    expect(body.drop_files).toEqual(confirmed.files);
+    expect(body.items.map(i => i.id)).toEqual([other.id]);
+    const badFile = { ...file, enc_key: other.enc_key };
+    await expect(rotateVault({ ...args, items: [first, other], files: [badFile] }))
+      .rejects.toMatchObject({ items: [], files: [{ id: file.id, item_id: first.id }] });
+    await expect(rotateVault({ ...args, items: [{ ...first, data: { ...first.data, iv: "" } }] }))
+      .rejects.toBeInstanceOf(DecryptionError);
+  });
+
   it("refuses to re-key to a public key that doesn't match the pin", async () => {
     const { alice, carol, fv, vkA, members } = await familyWithBob();
     const swapped = members.map((m) => (m.user_id === BOB ? { ...m, public_key: carol.publicKey } : m));
-    await expect(rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: null,
-      members: swapped, removeUserId: null, items: [], files: [] })).rejects.toBeInstanceOf(KeyChangedError);
+    await expect(rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: fv.enc_name,
+      members: swapped, items: [], files: [] })).rejects.toBeInstanceOf(KeyChangedError);
     const unpinned = members.map((m) => (m.user_id === BOB ? { ...m, enc_pin: null } : m));
-    await expect(rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: null,
-      members: unpinned, removeUserId: null, items: [], files: [] })).rejects.toBeInstanceOf(KeyChangedError);
+    await expect(rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA, name: fv.enc_name,
+      members: unpinned, items: [], files: [] })).rejects.toBeInstanceOf(KeyChangedError);
   });
 });

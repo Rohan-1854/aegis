@@ -19,7 +19,7 @@ import {
   type Envelope,
 } from "./core";
 import type { EncryptedFile } from "./files";
-import { openItem, type EncryptedItem, type UnlockedIdentity } from "./keyring";
+import { openItemKey, type EncryptedItem, type UnlockedIdentity } from "./keyring";
 
 const subtle = globalThis.crypto.subtle;
 // Wraps item/file keys; also encrypts small vault metadata (name, pins, invite secrets) under distinct AADs.
@@ -27,7 +27,7 @@ export const VK_USAGES: KeyUsage[] = ["wrapKey", "unwrapKey", "encrypt", "decryp
 
 export class KeyChangedError extends Error {
   constructor(public who: string) {
-    super(`${who}'s security key doesn't match the one you confirmed. Nothing was shared. This can mean someone is tampering with the server.`);
+    super(`${who}'s security key doesn't match the one you confirmed. Nothing was shared. If the mismatch persists, revoke this member and verify the safety code with them independently before re-inviting.`);
     this.name = "KeyChangedError";
   }
 }
@@ -124,6 +124,17 @@ export interface MemberForRotation {
   enc_pin: Envelope | null;
 }
 
+/** Only constructed from this client's authentication results. No server drop flags. */
+export class RecoveryRequired extends Error {
+  constructor(
+    readonly snapshot: string,
+    readonly items: { id: string; version: number }[],
+    readonly files: { id: string; item_id: string }[],
+  ) {
+    super("Some entries could not be authenticated. The vault remains frozen.");
+  }
+}
+
 /**
  * Re-key a vault: new vault key at epoch+1, a NEW item key for every item (its data
  * re-encrypted as the next version), file keys re-wrapped, the key re-shared only with the
@@ -136,17 +147,18 @@ export async function rotateVault(args: {
   oldKey: CryptoKey;
   name: Envelope | null;
   members: MemberForRotation[];
-  removeUserId: string | null;
+  confirmed?: RecoveryRequired;
   items: EncryptedItem[];
   files: EncryptedFile[];
 }) {
   const { identity, vaultId, oldKey } = args;
+  if (!args.name) throw new Error("Cannot verify this vault's key. Reload. Nothing will be deleted.");
+  const verifiedName = await decryptVaultName(oldKey, vaultId, args.name);
   const epoch = args.epoch + 1;
   const vk = await generateWrappableKey(VK_USAGES);
 
   const members = [];
   for (const m of args.members) {
-    if (m.user_id === args.removeUserId) continue;
     let pub: string;
     if (m.user_id === identity.userId) {
       pub = identity.publicKey; // our own key, proven by having unlocked with it
@@ -159,28 +171,61 @@ export async function rotateVault(args: {
     members.push({ user_id: m.user_id, wrapped_vk, enc_pin }); // exactly the server's shape
   }
 
+  const drop_items: RecoveryRequired["items"] = [];
+  const drop_files: RecoveryRequired["files"] = [];
   const items = [];
   for (const it of args.items) {
-    const { value } = await openItem<unknown>(oldKey, vaultId, it);
+    // Preserve the authenticated padded bytes exactly. Rotation must not apply
+    // editor limits, parse unknown formats, or expand a near-limit envelope.
+    let padded: Uint8Array<ArrayBuffer>;
+    try {
+      const oldItemKey = await openItemKey(oldKey, vaultId, it);
+      padded = await decryptBytes(oldItemKey, it.data, AAD.itemData(vaultId, it.id, it.version));
+    } catch (error) {
+      if (!(error instanceof DecryptionError && error.authenticationFailed)) throw error;
+      drop_items.push({ id: it.id, version: it.version });
+      continue;
+    }
     const ik = await generateWrappableKey(["encrypt", "decrypt"]);
     const version = it.version + 1;
     items.push({
       id: it.id, version,
       enc_key: await wrapKey("raw", ik, vk, AAD.itemKey(vaultId, it.id)),
-      data: await encryptJson(ik, value, AAD.itemData(vaultId, it.id, version)),
+      data: await encryptBytes(ik, padded, AAD.itemData(vaultId, it.id, version)),
     });
   }
 
   const files = [];
   for (const f of args.files) {
     const aad = AAD.fileKey(vaultId, f.item_id, f.id);
-    const fk = await unwrapKeyForRewrap(f.enc_key, oldKey, aad, ["encrypt", "decrypt"]);
+    if (drop_items.some(item => item.id === f.item_id)) {
+      drop_files.push({ id: f.id, item_id: f.item_id });
+      continue;
+    }
+    let fk: CryptoKey;
+    try {
+      fk = await unwrapKeyForRewrap(f.enc_key, oldKey, aad, ["encrypt", "decrypt"]);
+    } catch (error) {
+      if (!(error instanceof DecryptionError && error.authenticationFailed)) throw error;
+      drop_files.push({ id: f.id, item_id: f.item_id });
+      continue;
+    }
     files.push({ id: f.id, enc_key: await wrapKey("raw", fk, vk, aad) });
   }
 
-  let enc_name: Envelope | null = null;
-  if (args.name) enc_name = await encryptVaultName(vk, vaultId, await decryptVaultName(oldKey, vaultId, args.name));
+  if ((drop_items.length || drop_files.length) && !items.length && !files.length) {
+    throw new Error("No entries could be authenticated. The vault remains frozen. Nothing will be deleted.");
+  }
+  const enc_name = await encryptVaultName(vk, vaultId, verifiedName);
 
-  return { epoch, remove_user_id: args.removeUserId, members, enc_name, items, files };
+  if (drop_items.length || drop_files.length || args.confirmed) {
+    // Compare the actual envelopes as well as IDs and versions on the second pass.
+    const snapshot = JSON.stringify([vaultId, epoch, args.name, args.members, args.items, args.files, drop_items, drop_files]);
+    if (snapshot !== args.confirmed?.snapshot) {
+      if (args.confirmed) throw new Error("The snapshot changed. Reload and review the recovery list again.");
+      throw new RecoveryRequired(snapshot, drop_items, drop_files);
+    }
+  }
+  return { epoch, members, enc_name, items, files, drop_items, drop_files };
 }
 

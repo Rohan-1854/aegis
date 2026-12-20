@@ -12,6 +12,7 @@ export interface VaultInfo {
   enc_name: Envelope | null;
   key_epoch: number;
   needs_rotation: boolean;
+  unfinished_uploads?: string[];
   member_count: number;
   owner_name: string | null;
 }
@@ -179,6 +180,10 @@ export const vaultApi = {
     await ok(await fetch(v(vid), { method: "DELETE", credentials: "same-origin" }), "Couldn't delete the vault.");
   },
   members: (vid: string) => api<Member[]>(`${v(vid)}/members`),
+  revokeMember: async (vid: string, userId: string) => {
+    await ok(await fetch(`${v(vid)}/members/${encodeURIComponent(userId)}`, { method: "DELETE", credentials: "same-origin" }),
+      "Could not confirm revocation. Reload the member list before retrying.");
+  },
   leave: async (vid: string) => {
     await ok(await fetch(`${v(vid)}/members/me`, { method: "DELETE", credentials: "same-origin" }), "Couldn't leave the vault.");
   },

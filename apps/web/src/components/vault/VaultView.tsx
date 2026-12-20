@@ -5,9 +5,11 @@ import type { Usage } from "@/lib/vault/api";
 import { copySecret } from "@/lib/vault/clipboard";
 import { ITEM_TYPES, type ItemType, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
 import { Attachments } from "./Attachments";
+import { HomeNet, type Target } from "./HomeNet";
 import { ItemEditor } from "./ItemEditor";
 
 interface Props {
+  homeTarget?: Target;
   title?: string;
   readOnly?: boolean; // emergency access: view and copy only
   lockLabel?: string;
@@ -35,7 +37,7 @@ function safeHref(url: string): string | null {
   }
 }
 
-export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock now", items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
+export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockLabel = "Lock now", items, lockInSeconds, onLock, onCreate, onUpdate, onDelete, files, usage, onAttach, onOpenFile, onDeleteFile }: Props) {
   const [q, setQ] = useState("");
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
@@ -77,7 +79,7 @@ export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
           <div className="mt-3 flex flex-wrap gap-2">
-            {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).map((t) => (
+            {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).filter(t => t !== "homenet").map((t) => (
               <button key={t} onClick={() => setMode({ kind: "new", type: t })}
                 className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100">+ {ITEM_TYPES[t].label}</button>
             ))}
@@ -113,7 +115,7 @@ export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock
             </>
           )}
 
-          {mode.kind === "edit" && selected && (
+          {mode.kind === "edit" && selected && selected.value.type !== "homenet" && (
             <>
               <h2 className="mb-4 text-lg font-semibold">Edit {selected.value.title}</h2>
               <ItemEditor initial={selected.value} onCancel={() => setMode({ kind: "view", id: selected.id })}
@@ -129,7 +131,7 @@ export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock
                   <h2 className="text-xl font-semibold">{selected.value.title}</h2>
                 </div>
                 <div className={`flex gap-2 ${readOnly ? "hidden" : ""}`}>
-                  <button onClick={() => setMode({ kind: "edit", id: selected.id })} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">Edit</button>
+                  {selected.value.type !== "homenet" && <button onClick={() => setMode({ kind: "edit", id: selected.id })} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100">Edit</button>}
                   <button onClick={async () => {
                     const n = files.filter((f) => f.itemId === selected.id).length;
                     if (!window.confirm(`Delete "${selected.value.title}"${n ? ` and its ${n} file(s)` : ""}? This can't be undone.`)) return;
@@ -138,6 +140,8 @@ export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock
                   }} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50">Delete</button>
                 </div>
               </div>
+              {selected.value.type === "homenet" && <HomeNet key={selected.id} item={selected.value} readOnly={readOnly || !homeTarget}
+                targets={homeTarget ? [{ ...homeTarget, save: v => onUpdate(selected, v) }] : []} />}
               <dl className="mt-5 space-y-4">
                 {ITEM_TYPES[selected.value.type].fields.map((f) => {
                   const v = selected.value.fields[f.key];
@@ -163,8 +167,8 @@ export function VaultView({ title = "Vault", readOnly = false, lockLabel = "Lock
                   );
                 })}
               </dl>
-              <Attachments key={selected.id} readOnly={readOnly} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
-                onAttach={(file, progress) => onAttach(selected, file, progress)} onOpen={onOpenFile} onDelete={onDeleteFile} />
+              {selected.value.type !== "homenet" && <Attachments key={selected.id} readOnly={readOnly} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
+                onAttach={(file, progress) => onAttach(selected, file, progress)} onOpen={onOpenFile} onDelete={onDeleteFile} />}
               <p className="mt-6 text-xs text-slate-400">Last changed {new Date(selected.updatedAt).toLocaleString()} · version {selected.version}</p>
             </>
           )}

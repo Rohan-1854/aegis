@@ -15,7 +15,7 @@ const MODULES = [
   { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "live", href: "/alerts" },
   { name: "Code Guard", desc: "Security check-up for a GitHub repository you control", status: "live", href: "/code" },
   { name: "AI Guard", desc: "Review and redact a prompt on this device", status: "live", href: "/ai-guard" },
-  { name: "Home Net", desc: "Wi-Fi device monitor", status: "Phase 7" },
+  { name: "Home Net", desc: "Manual device inventory and router checklist", status: "live", href: "/vault#home-net" },
 ];
 
 function describeDevice(ua: string | null) {
@@ -95,7 +95,7 @@ export default function Dashboard() {
           <ul className="mt-3 space-y-1 text-xs opacity-90">
             {score?.parts.map((p) => <li key={p.id}>{p.points === p.max ? "✓" : "○"} {p.label} · {p.points}/{p.max}</li>)}
           </ul>
-          <p className="mt-2 text-xs opacity-70">Add your website in Site Scan to include it. Home Net adds to this later.</p>
+          <p className="mt-2 text-xs opacity-70">Add your website in Site Scan to include it. Home Net does not affect scores.</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:col-span-2">
           <p className="font-semibold">Things to do</p>

@@ -23,6 +23,7 @@ export interface EciesEnvelope extends Envelope {
 }
 
 export class DecryptionError extends Error {
+  authenticationFailed = false;
   constructor(msg = "Could not decrypt: wrong key or the data was tampered with.") {
     super(msg);
     this.name = "DecryptionError";
@@ -127,8 +128,10 @@ export async function decryptBytes(key: CryptoKey, env: Envelope, aad: string): 
   checkEnvelope(env);
   try {
     return new Uint8Array(await subtle.decrypt(await gcmParams(aad, fromB64u(env.iv)), key, fromB64u(env.ct)));
-  } catch {
-    throw new DecryptionError();
+  } catch (cause) {
+    const error = new DecryptionError();
+    error.authenticationFailed = cause instanceof DOMException && cause.name === "OperationError";
+    throw error;
   }
 }
 
@@ -150,8 +153,10 @@ export async function unwrapKey(
   try {
     // extractable = false: once unwrapped, raw key bytes can never be read back out.
     return await subtle.unwrapKey(format, fromB64u(env.ct), kek, await gcmParams(aad, fromB64u(env.iv)), algorithm, false, usages);
-  } catch {
-    throw new DecryptionError();
+  } catch (cause) {
+    const error = new DecryptionError();
+    error.authenticationFailed = cause instanceof DOMException && cause.name === "OperationError";
+    throw error;
   }
 }
 
@@ -164,8 +169,10 @@ export async function unwrapKeyForRewrap(env: Envelope, kek: CryptoKey, aad: str
   try {
     return await subtle.unwrapKey("raw", fromB64u(env.ct), kek, await gcmParams(aad, fromB64u(env.iv)),
       { name: "AES-GCM", length: 256 }, true, usages);
-  } catch {
-    throw new DecryptionError();
+  } catch (cause) {
+    const error = new DecryptionError();
+    error.authenticationFailed = cause instanceof DOMException && cause.name === "OperationError";
+    throw error;
   }
 }
 

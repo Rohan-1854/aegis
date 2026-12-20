@@ -5,7 +5,7 @@ import pytest
 
 from tests.conftest import ORIGIN
 from tests.test_vault_api import as_user, b64, env, make_user, setup_body
-from tests.test_vault_files import last_chunk, upload
+from tests.test_vault_files import file_body, last_chunk, upload
 
 
 def ecies():
@@ -156,6 +156,9 @@ def test_remove_member_rotates_everything(fam):
     pending = invite(c, vid)
 
     body = rotation(c, vid, remove=fam["b_id"])
+    assert c.post(f"/api/vault/vaults/{vid}/rotate", json=body, headers=ORIGIN).status_code == 409
+    assert c.delete(f"/api/vault/vaults/{vid}/members/{fam['b_id']}", headers=ORIGIN).status_code == 204
+    body = rotation(c, vid)
     # every variation of an incomplete re-key is refused
     for bad in (
         {**body, "epoch": 3},
@@ -184,6 +187,109 @@ def test_remove_member_rotates_everything(fam):
     as_user(c, fam["b"])
     assert c.get(f"/api/vault/vaults/{vid}/items").status_code == 404
     assert all(x["id"] != vid for x in c.get("/api/vault/vaults").json())
+
+
+def test_revoke_immediately_denies_each_route_and_freezes_all_writers(fam):
+    c, vid = fam["c"], fam["vid"]
+    base = f"/api/vault/vaults/{vid}"
+    as_user(c, fam["a"])
+    pending = invite(c, vid)
+    joining = invite(c, vid)
+    as_user(c, fam["carol"])
+    assert c.post(f"/api/vault/invites/{joining}/accept", json={"mac": b64(32)}, headers=ORIGIN).status_code == 200
+    as_user(c, fam["a"])
+    confirm = {"epoch": 1, "wrapped_vk": ecies(), "enc_pin": env()}
+    assert c.post(f"{base}/invites/{joining}/confirm", json=confirm, headers=ORIGIN).status_code == 201
+    item = {"id": str(uuid.uuid4()), "enc_key": env(48), "data": env(), "epoch": 1}
+    assert c.post(base + "/items", json=item, headers=ORIGIN).status_code == 201
+    iid = item["id"]
+    chunk = last_chunk()
+    fid = upload(c, vid, iid, [chunk])
+    member = f"/members/{fam['b_id']}"
+    assert c.delete(base + member, headers=ORIGIN).status_code == 204
+    assert c.delete(base + member, headers=ORIGIN).status_code == 404
+    assert c.delete(base + "/members/" + fam["a_id"], headers=ORIGIN).status_code == 404
+    writes = [
+        ("POST", "/items", {"json": {**item, "id": str(uuid.uuid4())}}),
+        ("PUT", f"/items/{iid}", {"json": {"version": 2, "data": env()}}),
+        ("DELETE", f"/items/{iid}", {}),
+        ("POST", f"/items/{iid}/files", {"json": file_body([chunk])}),
+        ("PUT", f"/files/{fid}/chunks/0", {"content": chunk}),
+        ("POST", f"/files/{fid}/complete", {}),
+        ("DELETE", f"/files/{fid}", {}),
+    ]
+    admin = [
+        ("POST", "/invites", {"json": {"id": str(uuid.uuid4()), "enc_secret": env(), "epoch": 1}}),
+        ("DELETE", f"/invites/{pending}", {}),
+        ("POST", f"/invites/{pending}/confirm", {"json": confirm}),
+        ("DELETE", "", {}),
+    ]
+    body = rotation(c, vid)
+    for token in (fam["a"], fam["carol"], fam["b"]):
+        as_user(c, token)
+        removed = token == fam["b"]
+        for method, path, args in writes + (admin if token != fam["carol"] else []):
+            result = c.request(method, base + path, headers=ORIGIN, **args)
+            assert result.status_code == (404 if removed else 409), (path, result.text)
+        assert c.get(base + "/items").status_code == (404 if removed else 200)
+    for path in ("/members", "/invites", "/usage", "/files", f"/files/{fid}/chunks/0"):
+        assert c.get(base + path).status_code == 404
+    for path in ("/members/me", member):
+        assert c.delete(base + path, headers=ORIGIN).status_code == 404
+    assert c.post(base + "/rotate", json=body, headers=ORIGIN).status_code == 404
+    assert c.get(f"/api/vault/invites/{pending}").status_code == 404
+    assert c.post(f"/api/vault/invites/{pending}/accept", json={"mac": b64(32)}, headers=ORIGIN).status_code == 404
+    assert c.get("/api/vault/keys").status_code == 200
+    assert all(v["id"] != vid for v in c.get("/api/vault/vaults").json())
+    as_user(c, fam["a"])
+    assert next(v for v in c.get("/api/vault/vaults").json() if v["id"] == vid)["unfinished_uploads"] == [fid]
+    assert c.post(base + "/rotate", json=body, headers=ORIGIN).status_code == 200
+    as_user(c, fam["carol"])
+    assert c.post(base + "/items", json={**item, "id": str(uuid.uuid4())}, headers=ORIGIN).status_code == 409
+
+
+def test_explicit_recovery_requires_exact_partition_and_snapshot(fam):
+    c, vid = fam["c"], fam["vid"]
+    base = f"/api/vault/vaults/{vid}"
+    as_user(c, fam["a"])
+    iid = str(uuid.uuid4())
+    assert c.post(base + "/items", json={"id": iid, "enc_key": env(48), "data": env()}, headers=ORIGIN).status_code == 201
+    fid = upload(c, vid, iid, [last_chunk()])
+    assert c.post(f"{base}/files/{fid}/complete", headers=ORIGIN).status_code == 200
+    assert c.delete(base + "/members/" + fam["b_id"], headers=ORIGIN).status_code == 204
+    normal = rotation(c, vid)
+    lost = {"id": iid, "version": 1}
+    file = {"id": fid, "item_id": iid}
+    proposal = {**normal, "items": [], "files": [], "drop_items": [lost], "drop_files": [file]}
+    for mismatch in ({"drop_items": [lost, lost]}, {"drop_items": [{**lost, "version": 2}]},
+                     {"drop_files": []}, {"drop_files": [{**file, "item_id": str(uuid.uuid4())}]},
+                     {"items": normal["items"]}, {"files": normal["files"], "drop_files": []},
+                     {"drop_items": [{**lost, "id": str(uuid.uuid4())}]}):
+        assert c.post(base + "/rotate", json={**proposal, **mismatch}, headers=ORIGIN).status_code == 409
+    assert rotation(c, vid)["items"][0]["id"] == iid
+    assert c.get(base + "/files").json()[0]["id"] == fid
+    assert c.post(base + "/rotate", json=proposal, headers=ORIGIN).status_code == 200
+    assert c.get(base + "/items").json() == c.get(base + "/files").json() == []
+
+
+@pytest.mark.parametrize("leave", [True, False])
+@pytest.mark.parametrize("failure", ["exhausted", "connection", "oom"])
+def test_family_containment_during_budget_failure(fam, monkeypatch, leave, failure):
+    from redis.exceptions import ConnectionError, OutOfMemoryError
+
+    from app.core import security
+
+    def refuse(*args, **kwargs):
+        if failure == "exhausted":
+            return 60
+        raise (ConnectionError if failure == "connection" else OutOfMemoryError)()
+
+    c, vid = fam["c"], fam["vid"]
+    as_user(c, fam["b"] if leave else fam["a"])
+    monkeypatch.setattr(security.limiter, "retry_after", refuse)
+    assert c.post("/api/alerts/read", json={}, headers=ORIGIN).status_code == (429 if failure == "exhausted" else 503)
+    target = "me" if leave else fam["b_id"]
+    assert c.delete(f"/api/vault/vaults/{vid}/members/{target}", headers=ORIGIN).status_code == 204
 
 
 def test_leave_flags_rotation(fam):

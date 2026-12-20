@@ -10,11 +10,13 @@ import { TrustedPanel } from "@/components/vault/TrustedPanel";
 import { JoinCard } from "@/components/vault/JoinCard";
 import { VaultSetup } from "@/components/vault/Setup";
 import { VaultUnlock } from "@/components/vault/Unlock";
+import { displayItem, familyReaders, personalReaders } from "@/lib/vault/home";
+import { HomeNet, type Target } from "@/components/vault/HomeNet";
 import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
 import { parseEmergencyFragment } from "@/lib/crypto/emergency";
-import { decryptVaultName, KeyChangedError, parseInviteFragment } from "@/lib/crypto/family";
+import { decryptVaultName, KeyChangedError, RecoveryRequired, parseInviteFragment } from "@/lib/crypto/family";
 import {
   makePrfMethod, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithPrf, unlockWithRecoveryKey,
   type KeysResponse, type UnlockedIdentity,
@@ -65,6 +67,7 @@ export default function VaultPage() {
   const [join, setJoin] = useState<PendingLink | null>(null);
   const [emergencyView, setEmergencyView] = useState<{ grantId: string; owner: string; vaultId: string; items: OpenItem[]; files: OpenFile[]; unreadable: number } | null>(null);
   const lastActivity = useRef(0);
+  const [homeOpen, setHomeOpen] = useState(false);
 
   // ---------------------------------------------------------------- open vaults once we have an identity
   const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
@@ -107,8 +110,11 @@ export default function VaultPage() {
       if (v.info.kind !== "family" || v.info.role !== "owner") continue;
       try {
         if (v.info.needs_rotation) {
-          await rekey(identity, v.info, v.key, null);
-          news.push(`Someone left "${v.name}", so it was re-encrypted with a new key.`);
+          if (v.info.unfinished_uploads?.length) {
+            news.push(`Rotation cancels unfinished uploads in "${v.name}". Upload again after it completes: ${v.info.unfinished_uploads.join(", ")}.`);
+          }
+          await rekey(identity, v.info, v.key);
+          news.push(`"${v.name}" is secured with a new key.`);
           changed = true;
           continue; // invites were reset by the re-key
         }
@@ -116,6 +122,10 @@ export default function VaultPage() {
         if (added.length) { news.push(`${added.join(", ")} joined "${v.name}".`); changed = true; }
         if (blocked.length) news.push(`⚠️ An invite to "${v.name}" (accepted as ${blocked.join(", ")}) failed its security check and was cancelled. Nothing was shared.`);
       } catch (e) {
+        if (e instanceof RecoveryRequired) {
+          news.push(`⚠️ "${v.name}" is frozen. Review recovery in this vault. Items: ${e.items.map(i => i.id + " v" + i.version).join(", ") || "none"}. Files: ${e.files.map(f => f.id).join(", ") || "none"}.`);
+          continue;
+        }
         news.push(e instanceof KeyChangedError ? `⚠️ ${e.message}` : `Couldn't finish updating "${v.name}". It will retry next time.`);
       }
     }
@@ -128,7 +138,8 @@ export default function VaultPage() {
     let unreadable = 0;
     for (const it of await vaultApi.items(id)) {
       try {
-        const { value, itemKey } = await openItem<unknown>(v.key, id, it);
+        const { value: raw, itemKey } = await openItem<unknown>(v.key, id, it);
+        const value = displayItem(raw);
         if (!isItemValue(value)) throw new DecryptionError();
         items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
       } catch {
@@ -165,6 +176,7 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
+      setHomeOpen(location.hash === "#home-net");
       captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
       try {
         const me = await api<Me>("/api/auth/me");
@@ -190,6 +202,7 @@ export default function VaultPage() {
 
   // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
+    setHomeOpen(false);
     // Dropping every reference lets the CryptoKeys be garbage-collected.
     setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
     setEmergencyView(null);
@@ -273,6 +286,19 @@ export default function VaultPage() {
   }
 
   // ---------------------------------------------------------------- vaults
+  useEffect(() => {
+    function protectInventory() {
+      if (homeOpen || emergencyView?.items.some(i => i.value.type === "homenet") ||
+          (state.kind === "unlocked" && state.items.some(i => i.value.type === "homenet"))) lock();
+    }
+    window.addEventListener("pagehide", protectInventory);
+    window.addEventListener("aegis:auth-changed", protectInventory);
+    return () => {
+      window.removeEventListener("pagehide", protectInventory);
+      window.removeEventListener("aegis:auth-changed", protectInventory);
+    };
+  }, [homeOpen, state, emergencyView, lock]);
+
   async function switchTo(id: string) {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
     const v = state.vaults.find((x) => x.info.id === id);
@@ -364,6 +390,20 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- render
   const prfMethods = state.kind === "unlocked" || state.kind === "locked" ? state.methods.filter((m) => m.type === "prf") : [];
   const currentVault = state.kind === "unlocked" ? state.vaults.find((v) => v.info.id === state.vaultId) : undefined;
+  const targets: Target[] = state.kind !== "unlocked" ? [] : state.vaults.filter(v => !v.info.needs_rotation).map(({ info, name, key }) => ({
+    id: info.id, name, family: info.kind === "family",
+    readers: async () => info.kind === "family"
+      ? familyReaders(await vaultApi.members(info.id))
+      : personalReaders(await emergencyApi.mine(), info.id),
+    save: async value => {
+      const sealed = await sealNewItem(key, info.id, value);
+      const saved = await vaultApi.create(info.id, sealed, info.key_epoch);
+      const { itemKey } = await openItem(key, info.id, saved);
+      const item = { id: saved.id, version: saved.version, updatedAt: saved.updated_at, itemKey, value };
+      setState(s => s.kind === "unlocked" && s.vaultId === info.id
+        ? { ...s, items: [...s.items, item] } : s);
+    },
+  }));
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       {notice && (
@@ -371,6 +411,11 @@ export default function VaultPage() {
           {notice.text}
         </p>
       )}
+      {state.kind !== "loading" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
+        <button className="font-semibold text-indigo-800" aria-expanded={homeOpen}
+          onClick={() => setHomeOpen(!homeOpen)}>{homeOpen ? "Close Home Net and discard draft" : "Home Net · New inventory"}</button>
+        {homeOpen && <HomeNet targets={targets} />}
+      </section>}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
       {state.kind === "setup" && (
         <VaultSetup userId={state.me.id} username={state.me.username} save={vaultApi.setup}
@@ -404,11 +449,18 @@ export default function VaultPage() {
             </>
           ) : (<>
           <VaultSwitcher vaults={state.vaults} current={state.vaultId} onSelect={switchTo} onCreate={newFamily} />
-          <VaultView title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
+          {currentVault?.info.needs_rotation && <p role="alert" className="my-4 rounded-lg bg-amber-50 p-4">
+            Changes are locked. The owner must open Aegis to finish securing this vault. Other members can still read it.
+          </p>}
+          <VaultView readOnly={currentVault?.info.needs_rotation} key={state.vaultId + String(currentVault?.info.needs_rotation)} homeTarget={targets.find(t => t.id === state.vaultId)} title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
             files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
           {currentVault?.info.kind === "family" && (
-            <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}`} vault={currentVault.info} name={currentVault.name}
+            <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}:${currentVault.info.needs_rotation}`} vault={currentVault.info} name={currentVault.name}
               vaultKey={currentVault.key} identity={state.identity}
+              onUncertain={() => {
+                lock();
+                setNotice({ tone: "warn", text: "The membership change could not be verified. Unlock again to reload the vault and check access." });
+              }}
               onChanged={(msg) => refresh(currentVault.info.id, msg)}
               onGone={(msg) => refresh(undefined, msg)} />
           )}
