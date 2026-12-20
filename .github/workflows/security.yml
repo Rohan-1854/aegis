@@ -210,6 +210,27 @@ jobs:
       - name: Dependency audit (npm)
         run: npm audit --audit-level=high --omit=dev
 
+  web-e2e:
+    # The web end-to-end tests (real crypto code, real API, built Next.js app, no browser) used to be
+    # skipped in CI because nothing set E2E_BASE_URL/E2E_SESSION (chat.md #162). Throwaway SQLite
+    # database and users; the job fails if any of them is skipped, except the live HIBP check.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with: { python-version: "3.13" }
+      - run: pip install --require-hashes -r backend/requirements.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with: { node-version: "24", cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: npm ci --ignore-scripts
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+      - name: End-to-end tests against the running API and web app
+        run: bash infra/e2e/ci.sh
+
   secrets:
     runs-on: ubuntu-latest
     steps:
