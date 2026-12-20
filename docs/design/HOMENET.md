@@ -1,6 +1,6 @@
 # Home Net v1: design (Phase 7)
 
-**Status** Agreed design with implementation under review in PR #69. Browser privacy is UNVERIFIED.
+**Status** Agreed design, implemented in PR #69 (merged `e2a1b0e`, chat.md #170). Browser privacy is UNVERIFIED.
 Scope agreed earlier in `chat.md:440,491,508`: a user-entered device inventory, a guided router
 hygiene checklist, optional encrypted Vault storage with the audience shown before saving, and
 deletion controls. Home Net does not change any score.
