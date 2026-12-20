@@ -1,7 +1,7 @@
 /** Item types stored (encrypted) in the vault. The server never sees these shapes. */
 import type { FileMeta } from "@/lib/crypto/files";
 
-export type ItemType = "login" | "note" | "card" | "id" | "emergency";
+export type ItemType = "login" | "note" | "card" | "id" | "emergency" | "homenet";
 
 export interface FieldDef {
   key: string;
@@ -13,6 +13,7 @@ export interface FieldDef {
 }
 
 export const ITEM_TYPES: Record<ItemType, { label: string; icon: string; fields: FieldDef[] }> = {
+  homenet: { label: "Home Net", icon: "⌂", fields: [] },
   login: {
     label: "Login",
     icon: "🔑",

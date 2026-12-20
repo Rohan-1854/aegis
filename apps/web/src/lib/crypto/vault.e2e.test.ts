@@ -4,6 +4,7 @@
  * Records every request body and asserts no secret ever appears in one.
  */
 import { describe, expect, it } from "vitest";
+import { homeItem, parseHome } from "../vault/home";
 import { openFileContent, openFileMeta, sealFile } from "./files";
 import { createKeys, openItem, openVaultKey, sealItemUpdate, sealNewItem, unlockWithRecoveryKey, type KeysResponse } from "./keyring";
 
@@ -34,10 +35,14 @@ describe.skipIf(!BASE || !SESSION)("vault end-to-end", () => {
     const [vault] = await call<{ id: string; wrapped_vk: never }[]>("/api/vault/vaults");
     const vk = await openVaultKey(id, vault.id, vault.wrapped_vk);
 
+    const marker = crypto.randomUUID();
+    const inventory = homeItem({ v: 1, devices: [{ name: marker, location: marker, kind: "phone", updates: "no" }],
+      checklist: { admin: "not sure" } });
     const values = [
       { type: "login", title: "Bank", fields: { username: "e2e", password: SECRETS[0] } },
       { type: "card", title: "Visa", fields: { number: SECRETS[1] } },
       { type: "emergency", title: "Medical", fields: { notes: SECRETS[2] } },
+      inventory,
     ];
     const ids: string[] = [];
     for (const v of values) {
@@ -65,6 +70,12 @@ describe.skipIf(!BASE || !SESSION)("vault end-to-end", () => {
     expect(byTitle.Bank.username).toBe("e2e-2");
     expect(byTitle.Bank.password).toBe(SECRETS[0]);
     expect(byTitle.Visa.number).toBe(SECRETS[1]);
+    expect(parseHome({ ...inventory, fields: byTitle["Home Net"] })).toEqual(parseHome(inventory));
+    expect(sent.join("\n")).not.toContain(marker);
+    const homeId = ids[3];
+    await call(`/api/vault/vaults/${vault.id}/items/${homeId}`, { method: "DELETE" });
+    const remaining = await call<{ id: string }[]>(`/api/vault/vaults/${vault.id}/items`);
+    expect(remaining.map(i => i.id)).not.toContain(homeId);
     expect(list2.find((i) => i.id === ids[0])!.version).toBe(2);
 
     // Encrypted file attachment: 1.5 MiB (2 chunks) with a known marker inside.

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { DecryptionError } from "./core";
+import { AAD, DecryptionError, encryptJson, fromB64u } from "./core";
+import { sealItemUpdate } from "./keyring";
+import { homeItem, empty, type Device } from "../vault/home";
 import {
   createFamilyVault, decryptVaultName, inviteMac, KeyChangedError, newInvite, openPin, parseInviteFragment,
   rotateVault, shareVaultKey, verifyInvite, type MemberForRotation,
@@ -37,6 +39,45 @@ async function familyWithBob() {
 }
 
 describe("family vaults", () => {
+  it.each([40000, 70000])("rotates an existing %i-byte Home Net item without resizing or dropping it", async size => {
+    const { alice, fv, vkA, members } = await familyWithBob();
+    const first = await sealNewItem(vkA, fv.id, homeItem(empty()));
+    const { itemKey } = await openItem(vkA, fv.id, first);
+    const legacy = homeItem(empty());
+    legacy.title += "x".repeat(size - JSON.stringify(legacy).length);
+    await expect(sealItemUpdate(itemKey, fv.id, first.id, 1, legacy)).rejects.toThrow("32,767");
+    const data = await encryptJson(itemKey, legacy, AAD.itemData(fv.id, first.id, 1));
+    const r = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA,
+      name: null, members, removeUserId: BOB, items: [{ ...first, data }], files: [] });
+    expect(r.items[0].data.ct.length).toBe(data.ct.length);
+    const next = await openVaultKey(alice, fv.id, r.members[0].wrapped_vk, r.epoch);
+    expect((await openItem(next, fv.id, r.items[0])).value).toEqual(legacy);
+  });
+
+  it("keeps Home Net the same size on create, update and rotation", async () => {
+    const { alice, fv, vkA, members } = await familyWithBob();
+    const device: Device = { kind: "TV", name: "fixture", location: "अ", updates: "no" };
+    const small = homeItem({ ...empty(), devices: [device] });
+    const large = homeItem({ ...empty(), devices: Array(100).fill(device) });
+    const first = await sealNewItem(vkA, fv.id, small);
+    const { itemKey, value } = await openItem(vkA, fv.id, first);
+    expect(value).toEqual(small);
+    const edited = { ...first, ...await sealItemUpdate(itemKey, fv.id, first.id, 1, large) };
+    const r = await rotateVault({ identity: alice, vaultId: fv.id, epoch: 1, oldKey: vkA,
+      name: null, members, removeUserId: BOB, items: [edited], files: [] });
+    for (const item of [first, edited, r.items[0]]) {
+      expect(fromB64u(item.data.ct)).toHaveLength(32768 + 16);
+    }
+    const next = await openVaultKey(alice, fv.id, r.members[0].wrapped_vk, r.epoch);
+    expect((await openItem(next, fv.id, r.items[0])).value).toEqual(large);
+    for (const prefix of ["", "☀".repeat(100)]) {
+      const edge = { ...small, title: prefix };
+      edge.title += "x".repeat(32767 - new TextEncoder().encode(JSON.stringify(edge)).length);
+      expect(fromB64u((await sealNewItem(vkA, fv.id, edge)).data.ct)).toHaveLength(32784);
+      edge.title += "x";
+      await expect(sealNewItem(vkA, fv.id, edge)).rejects.toThrow("32,767");
+    }
+  });
   it("creates a vault with an encrypted name and a pinned owner key", async () => {
     const { alice, fv, vkA } = await familyWithBob();
     expect(JSON.stringify(fv)).not.toContain("Sharma");
