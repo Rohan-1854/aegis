@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { RecoveryRequired } from "@/lib/crypto/family";
 import { fingerprint } from "@/lib/crypto/core";
 import type { UnlockedIdentity } from "@/lib/crypto/keyring";
 import { vaultApi, type Invite, type Member, type VaultInfo } from "@/lib/vault/api";
@@ -22,6 +23,7 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
   const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [review, setReview] = useState<RecoveryRequired>();
   const [copied, setCopied] = useState(false);
 
   const fetchPeople = useCallback(async () => {
@@ -82,10 +84,25 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
   });
 
   function removeMember(m: Member) {
-    if (!window.confirm(`Remove ${m.display_name} from "${name}"? The vault will be re-encrypted with a new key so they can't read anything added or changed from now on. They may still have copies of what they already saw.`)) return;
-    return run(`Removing ${m.display_name} and re-encrypting the vault…`, async () => {
-      await rekey(identity, vault, vaultKey, m.user_id);
-      await onChanged(`${m.display_name} was removed and "${name}" now uses a new key.`);
+    if (!window.confirm(`Revoke ${m.display_name} (@${m.username}) from "${name}" now? All invites will expire. Changes will be locked until rotation completes. Previously copied data cannot be recalled.`)) return;
+    return run("Revoking access…", async () => {
+      setReview(undefined);
+      await vaultApi.revokeMember(vault.id, m.user_id);
+      setLink(null);
+      await onChanged(`Access revoked for ${m.display_name}.`);
+    });
+  }
+
+  function recover(confirmed?: RecoveryRequired) {
+    return run("Checking the frozen vault…", async () => {
+      setReview(undefined);
+      try {
+        await rekey(identity, vault, vaultKey, confirmed);
+      } catch (err) {
+        if (err instanceof RecoveryRequired) setReview(err);
+        throw err;
+      }
+      await onChanged("Key rotation completed.");
     });
   }
 
@@ -109,10 +126,27 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
     <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">👨‍👩‍👧 People in this vault</h2>
-        {owner && <button disabled={!!busy} onClick={invite} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50">+ Invite someone</button>}
+        {owner && !vault.needs_rotation && <button disabled={!!busy} onClick={invite} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50">+ Invite someone</button>}
       </div>
 
-      {link && (
+      {owner && vault.needs_rotation && <div className="mt-4 space-y-3 rounded-lg bg-amber-50 p-4">
+        <h3 className="font-semibold">Finish securing this vault</h3>
+        {!!vault.unfinished_uploads?.length && <p>Unfinished uploads will be cancelled. Upload them again after rotation. {vault.unfinished_uploads.join(", ")}</p>}
+        <button disabled={!!busy} className="underline" onClick={() => recover()}>Retry key rotation</button>
+        {review && <div className="space-y-2 break-words">
+          <p>Reload and retry first. If authentication still fails, continuing will permanently delete all listed data.</p>
+          <ul className="list-inside list-disc">
+            {review.items.map(i => <li key={i.id}>Item {i.id} · version {i.version}</li>)}
+            {review.files.map(f => <li key={f.id}>File {f.id} · parent {f.item_id}</li>)}
+          </ul>
+          <button disabled={!!busy} className="mr-4 underline" onClick={() => setReview(undefined)}>Keep frozen</button>
+          <button disabled={!!busy} className="text-red-800 underline" onClick={() => {
+            if (window.confirm(`Permanently delete these ${review.items.length} items and ${review.files.length} files from "${name}" and rotate keys? This cannot be undone.`)) void recover(review);
+          }}>Delete listed data and rotate keys</button>
+        </div>}
+      </div>}
+
+      {link && !vault.needs_rotation && (
         <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
           <p className="font-medium text-indigo-900">Send this link to the person you&apos;re inviting</p>
           <p className="mt-1 text-indigo-800">Send it privately (in person, WhatsApp, SMS). It works once and expires {new Date(link.expiresAt).toLocaleDateString()}. The secret part after &quot;#&quot; never reaches our servers.</p>
@@ -164,7 +198,7 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
 
       <div className="mt-5 border-t border-slate-100 pt-4">
         {owner ? (
-          <button disabled={!!busy} onClick={destroy} className="text-red-700 hover:underline disabled:opacity-50">Delete this family vault…</button>
+          <button disabled={!!busy || vault.needs_rotation} onClick={destroy} className="text-red-700 hover:underline disabled:opacity-50">Delete this family vault…</button>
         ) : (
           <button disabled={!!busy} onClick={leave} className="text-red-700 hover:underline disabled:opacity-50">Leave this vault…</button>
         )}
