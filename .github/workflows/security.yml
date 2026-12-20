@@ -177,7 +177,16 @@ jobs:
           # Process crash, three times: SIGKILL leaves Redis no shutdown path, so it recovers from its
           # append-only file alone. Each window is seeded at least two seconds before the kill. That is
           # a test delay, not a measured fsync. All checks fit in the probe's 300 s window.
-          crash_container=limiter
+          # CONTROL (do not merge): a disposable, non-persistent limiter with its own empty data.
+          sed 's/^appendonly yes$/appendonly no/' ../infra/redis-limiter.sh > "$RUNNER_TEMP/nopersist.sh"
+          grep -qx 'appendonly no' "$RUNNER_TEMP/nopersist.sh"
+          grep -qx 'save ""' "$RUNNER_TEMP/nopersist.sh"
+          docker run --detach --name limiter-nopersist --publish 127.0.0.1:6381:6379 \
+            --env REDIS_PASSWORD --memory 64m \
+            --volume "$RUNNER_TEMP/nopersist.sh:/limiter.sh:ro" \
+            redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 sh /limiter.sh
+          export TEST_REDIS_PORT=6381
+          crash_container=limiter-nopersist
           crash_keys=""
           for cycle in 1 2 3; do
             key="$(openssl rand -hex 16)"
