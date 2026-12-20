@@ -1,22 +1,23 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RecoveryRequired } from "@/lib/crypto/family";
-import { fingerprint } from "@/lib/crypto/core";
-import type { UnlockedIdentity } from "@/lib/crypto/keyring";
-import { vaultApi, type Invite, type Member, type VaultInfo } from "@/lib/vault/api";
-import { makeInviteLink, rekey } from "@/lib/vault/family";
+import { RecoveryRequired } from "../../lib/crypto/family";
+import { fingerprint } from "../../lib/crypto/core";
+import type { UnlockedIdentity } from "../../lib/crypto/keyring";
+import { vaultApi, type Invite, type Member, type VaultInfo } from "../../lib/vault/api";
+import { makeInviteLink, rekey } from "../../lib/vault/family";
 
 interface Props {
   vault: VaultInfo;
   name: string;
   vaultKey: CryptoKey;
   identity: UnlockedIdentity;
+  onUncertain: () => void;
   onChanged: (notice?: string) => Promise<void>;
   onGone: (notice: string) => Promise<void>;
 }
 
-export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone }: Props) {
+export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone, onUncertain }: Props) {
   const owner = vault.role === "owner";
   const [members, setMembers] = useState<(Member & { fp: string })[]>([]);
   const [invites, setInvites] = useState<Invite[]>([]);
@@ -87,9 +88,13 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
     if (!window.confirm(`Revoke ${m.display_name} (@${m.username}) from "${name}" now? All invites will expire. Changes will be locked until rotation completes. Previously copied data cannot be recalled.`)) return;
     return run("Revoking access…", async () => {
       setReview(undefined);
-      await vaultApi.revokeMember(vault.id, m.user_id);
       setLink(null);
-      await onChanged(`Access revoked for ${m.display_name}.`);
+      try {
+        await vaultApi.revokeMember(vault.id, m.user_id);
+        await onChanged(`Access revoked for ${m.display_name}.`);
+      } catch {
+        onUncertain();
+      }
     });
   }
 
@@ -109,8 +114,12 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
   function leave() {
     if (!window.confirm(`Leave "${name}"? You'll lose access to everything in it.`)) return;
     return run("Leaving…", async () => {
-      await vaultApi.leave(vault.id);
-      await onGone(`You left "${name}".`);
+      try {
+        await vaultApi.leave(vault.id);
+        await onGone(`You left "${name}".`);
+      } catch {
+        onUncertain();
+      }
     });
   }
 

@@ -111,7 +111,7 @@ export default function VaultPage() {
       try {
         if (v.info.needs_rotation) {
           if (v.info.unfinished_uploads?.length) {
-            news.push(`Unfinished uploads cancelled on rotation in "${v.name}". Upload again: ${v.info.unfinished_uploads.join(", ")}.`);
+            news.push(`Rotation cancels unfinished uploads in "${v.name}". Upload again after it completes: ${v.info.unfinished_uploads.join(", ")}.`);
           }
           await rekey(identity, v.info, v.key);
           news.push(`"${v.name}" is secured with a new key.`);
@@ -457,6 +457,10 @@ export default function VaultPage() {
           {currentVault?.info.kind === "family" && (
             <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}:${currentVault.info.needs_rotation}`} vault={currentVault.info} name={currentVault.name}
               vaultKey={currentVault.key} identity={state.identity}
+              onUncertain={() => {
+                lock();
+                setNotice({ tone: "warn", text: "The membership change could not be verified. Unlock again to reload the vault and check access." });
+              }}
               onChanged={(msg) => refresh(currentVault.info.id, msg)}
               onGone={(msg) => refresh(undefined, msg)} />
           )}
