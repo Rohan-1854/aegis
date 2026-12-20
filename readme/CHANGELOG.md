@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: retry image downloads (branch `ci/pull-retry`)
+- Automated checks no longer fail just because Docker Hub was briefly slow: image downloads are
+  retried up to 4 times. Only exact, fingerprinted image versions are accepted, so this can't
+  change what gets tested.
+
 ## Threat model v0.4: AI Guard and Home Net (branch `docs/tm-v04`)
 - The security risk list now covers AI Guard (checking pasted text before sharing it with an AI)
   and Home Net (your home device list), with what protects against each risk and the test that

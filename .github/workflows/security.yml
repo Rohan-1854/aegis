@@ -130,6 +130,9 @@ jobs:
             sh ../infra/redis-limiter.sh "$size" || status=$?
             test "$status" = 2 || exit 1
           done
+          # Pull with bounded retries first (a transient Docker Hub timeout failed #63's CI);
+          # docker run then uses the local copy. Same digest as below.
+          sh ../infra/ci/pull-retry.sh redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
           docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
             --env REDIS_PASSWORD --memory 192m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
