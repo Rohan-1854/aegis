@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { api, type Me } from "@/lib/api";
-import { INPUT_LIMIT, review, type Finding } from "@/lib/ai-guard";
+import { api, type Me } from "../../lib/api";
+import { INPUT_LIMIT, review, type Finding } from "../../lib/ai-guard";
 
 const button = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50";
 const primary = "rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50";
@@ -110,7 +110,8 @@ export default function AiGuard() {
               editor.current?.setSelectionRange(start, end);
             }}>{i+1}. {category} · line {line}</button>
             <button className={button} aria-label={"Redact match " + (i+1)} onClick={() => {
-              edit(text.slice(0,start) + "[REDACTED]" + text.slice(end));
+              const marker = text.length - (end - start) + 10 <= INPUT_LIMIT ? "[REDACTED]" : "█";
+              edit(text.slice(0,start) + marker + text.slice(end));
               editor.current?.focus();
             }}>Redact</button>
           </li>)}
