@@ -6,8 +6,13 @@ Newest first. Each entry matches a commit on GitHub.
 - CI now kills the rate limiter's Redis abruptly, as in a crash, three times in a row, and
   checks after each restart that the newest limit (set at least two seconds before the
   crash) is still there, and after the last restart that all three are.
-- Still UNVERIFIED: power or machine loss, writes in the last moments before a crash, disk
-  faults, and loading an old Redis 7 file (chat.md #214-#216).
+- Still UNVERIFIED: power or machine loss, writes in the last moments before a crash, and disk
+  faults (chat.md #214-#216).
+
+## Redis 7 to 8 upgrade observed once (branch `docs/redis-upgrade-observed`)
+- In one disposable CI run, Redis 7.4.12 wrote a limiter window and stopped cleanly. Redis
+  8.12.2 started on the same volume and the window was still present (chat.md #220).
+- Still UNVERIFIED: files that were rewritten, kept for a long time, or left by a crash.
 
 ## Website image: no extra installed packages (branch `ci/web-runtime-tree`)
 - CI now walks every installed package folder in the shipped website image, nested ones
