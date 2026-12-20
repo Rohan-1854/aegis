@@ -8,7 +8,8 @@ import {
   decryptJson,
   eciesUnwrap,
   eciesWrap,
-  encryptJson,
+  encryptBytes,
+  pad,
   exportPublicKey,
   fromB64u,
   generateUserKeyPair,
@@ -143,6 +144,16 @@ export interface EncryptedItem {
   data: Envelope;
 }
 
+/** Include the complete outer JSON and reserve one byte for the padding marker. */
+export function encryptItemData(key: CryptoKey, value: unknown, aad: string) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  const home = value && typeof value === "object" && "type" in value && value.type === "homenet";
+  if (home && bytes.length >= 32768) {
+    throw new RangeError("Home Net exceeds 32,767 bytes. Shorten the inventory before saving.");
+  }
+  return encryptBytes(key, pad(bytes, home ? 32768 : 1024), aad);
+}
+
 /** Encrypt a brand-new item: fresh item key, wrapped by the vault key. */
 export async function sealNewItem<T>(vaultKey: CryptoKey, vaultId: string, value: T): Promise<EncryptedItem> {
   const id = crypto.randomUUID();
@@ -151,7 +162,7 @@ export async function sealNewItem<T>(vaultKey: CryptoKey, vaultId: string, value
     id,
     version: 1,
     enc_key: await wrapKey("raw", itemKey, vaultKey, AAD.itemKey(vaultId, id)),
-    data: await encryptJson(itemKey, value, AAD.itemData(vaultId, id, 1)),
+    data: await encryptItemData(itemKey, value, AAD.itemData(vaultId, id, 1)),
   };
 }
 
@@ -167,5 +178,5 @@ export async function openItem<T>(vaultKey: CryptoKey, vaultId: string, item: En
 /** Re-encrypt an edited item as the next version (same item key, new IV, new AAD version). */
 export async function sealItemUpdate<T>(itemKey: CryptoKey, vaultId: string, itemId: string, currentVersion: number, value: T) {
   const version = currentVersion + 1;
-  return { version, data: await encryptJson(itemKey, value, AAD.itemData(vaultId, itemId, version)) };
+  return { version, data: await encryptItemData(itemKey, value, AAD.itemData(vaultId, itemId, version)) };
 }

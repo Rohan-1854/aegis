@@ -13,6 +13,7 @@
  * Epochs: every re-key bumps the epoch, which is bound into each member's wrapped-key AAD,
  * so the server can't hand a member an old (pre-removal) vault key without it failing.
  */
+import { encryptItemData } from "./keyring";
 import {
   AAD, DecryptionError, b64u, decryptBytes, decryptJson, eciesWrap, encryptBytes, encryptJson,
   fromB64u, generateWrappableKey, randomBytes, unwrapKeyForRewrap, utf8, wrapKey,
@@ -167,7 +168,7 @@ export async function rotateVault(args: {
     items.push({
       id: it.id, version,
       enc_key: await wrapKey("raw", ik, vk, AAD.itemKey(vaultId, it.id)),
-      data: await encryptJson(ik, value, AAD.itemData(vaultId, it.id, version)),
+      data: await encryptItemData(ik, value, AAD.itemData(vaultId, it.id, version)),
     });
   }
 

@@ -10,6 +10,8 @@ import { TrustedPanel } from "@/components/vault/TrustedPanel";
 import { JoinCard } from "@/components/vault/JoinCard";
 import { VaultSetup } from "@/components/vault/Setup";
 import { VaultUnlock } from "@/components/vault/Unlock";
+import { displayItem, familyReaders, personalReaders } from "@/lib/vault/home";
+import { HomeNet, type Target } from "@/components/vault/HomeNet";
 import { VaultView } from "@/components/vault/VaultView";
 import { api, ApiError, type Me } from "@/lib/api";
 import { DecryptionError } from "@/lib/crypto/core";
@@ -65,6 +67,7 @@ export default function VaultPage() {
   const [join, setJoin] = useState<PendingLink | null>(null);
   const [emergencyView, setEmergencyView] = useState<{ grantId: string; owner: string; vaultId: string; items: OpenItem[]; files: OpenFile[]; unreadable: number } | null>(null);
   const lastActivity = useRef(0);
+  const [homeOpen, setHomeOpen] = useState(false);
 
   // ---------------------------------------------------------------- open vaults once we have an identity
   const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
@@ -128,7 +131,8 @@ export default function VaultPage() {
     let unreadable = 0;
     for (const it of await vaultApi.items(id)) {
       try {
-        const { value, itemKey } = await openItem<unknown>(v.key, id, it);
+        const { value: raw, itemKey } = await openItem<unknown>(v.key, id, it);
+        const value = displayItem(raw);
         if (!isItemValue(value)) throw new DecryptionError();
         items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
       } catch {
@@ -165,6 +169,7 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
+      setHomeOpen(location.hash === "#home-net");
       captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
       try {
         const me = await api<Me>("/api/auth/me");
@@ -190,6 +195,7 @@ export default function VaultPage() {
 
   // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
+    setHomeOpen(false);
     // Dropping every reference lets the CryptoKeys be garbage-collected.
     setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
     setEmergencyView(null);
@@ -273,6 +279,19 @@ export default function VaultPage() {
   }
 
   // ---------------------------------------------------------------- vaults
+  useEffect(() => {
+    function protectInventory() {
+      if (homeOpen || emergencyView?.items.some(i => i.value.type === "homenet") ||
+          (state.kind === "unlocked" && state.items.some(i => i.value.type === "homenet"))) lock();
+    }
+    window.addEventListener("pagehide", protectInventory);
+    window.addEventListener("aegis:auth-changed", protectInventory);
+    return () => {
+      window.removeEventListener("pagehide", protectInventory);
+      window.removeEventListener("aegis:auth-changed", protectInventory);
+    };
+  }, [homeOpen, state, emergencyView, lock]);
+
   async function switchTo(id: string) {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
     const v = state.vaults.find((x) => x.info.id === id);
@@ -364,6 +383,20 @@ export default function VaultPage() {
   // ---------------------------------------------------------------- render
   const prfMethods = state.kind === "unlocked" || state.kind === "locked" ? state.methods.filter((m) => m.type === "prf") : [];
   const currentVault = state.kind === "unlocked" ? state.vaults.find((v) => v.info.id === state.vaultId) : undefined;
+  const targets: Target[] = state.kind !== "unlocked" ? [] : state.vaults.map(({ info, name, key }) => ({
+    id: info.id, name, family: info.kind === "family",
+    readers: async () => info.kind === "family"
+      ? familyReaders(await vaultApi.members(info.id))
+      : personalReaders(await emergencyApi.mine(), info.id),
+    save: async value => {
+      const sealed = await sealNewItem(key, info.id, value);
+      const saved = await vaultApi.create(info.id, sealed, info.key_epoch);
+      const { itemKey } = await openItem(key, info.id, saved);
+      const item = { id: saved.id, version: saved.version, updatedAt: saved.updated_at, itemKey, value };
+      setState(s => s.kind === "unlocked" && s.vaultId === info.id
+        ? { ...s, items: [...s.items, item] } : s);
+    },
+  }));
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       {notice && (
@@ -371,6 +404,11 @@ export default function VaultPage() {
           {notice.text}
         </p>
       )}
+      {state.kind !== "loading" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
+        <button className="font-semibold text-indigo-800" aria-expanded={homeOpen}
+          onClick={() => setHomeOpen(!homeOpen)}>{homeOpen ? "Close Home Net and discard draft" : "Home Net · New inventory"}</button>
+        {homeOpen && <HomeNet targets={targets} />}
+      </section>}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
       {state.kind === "setup" && (
         <VaultSetup userId={state.me.id} username={state.me.username} save={vaultApi.setup}
@@ -404,7 +442,7 @@ export default function VaultPage() {
             </>
           ) : (<>
           <VaultSwitcher vaults={state.vaults} current={state.vaultId} onSelect={switchTo} onCreate={newFamily} />
-          <VaultView title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
+          <VaultView key={state.vaultId} homeTarget={targets.find(t => t.id === state.vaultId)} title={currentVault?.name ?? "Vault"} items={state.items} lockInSeconds={lockIn} onLock={lock} onCreate={create} onUpdate={update} onDelete={remove}
             files={state.files} usage={state.usage} onAttach={attach} onOpenFile={openFile} onDeleteFile={removeFile} />
           {currentVault?.info.kind === "family" && (
             <FamilyPanel key={`${currentVault.info.id}:${currentVault.info.key_epoch}`} vault={currentVault.info} name={currentVault.name}

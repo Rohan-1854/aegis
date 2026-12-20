@@ -3,6 +3,7 @@ import { emergencyMac, newEmergencyInvite, openReleasedKey, verifyEmergency, wra
 import { openFileMeta } from "@/lib/crypto/files";
 import { openItem, openVaultKey, type UnlockedIdentity } from "@/lib/crypto/keyring";
 import { emergencyApi, type TrustedGrant, type VaultInfo } from "./api";
+import { displayItem } from "./home";
 import { ITEM_TYPES, type ItemValue, type OpenFile, type OpenItem } from "./items";
 
 export async function makeContactLink(vaultKey: CryptoKey, waitHours: number) {
@@ -45,7 +46,8 @@ export async function openReleased(identity: UnlockedIdentity, g: TrustedGrant) 
   let unreadable = 0;
   for (const it of await emergencyApi.items(g.id)) {
     try {
-      const { value, itemKey } = await openItem<ItemValue>(key, vaultId, it);
+      const { value: raw, itemKey } = await openItem<unknown>(key, vaultId, it);
+      const value = displayItem(raw) as ItemValue;
       if (!value || typeof value.title !== "string" || !(value.type in ITEM_TYPES)) throw new Error();
       items.push({ id: it.id, version: it.version, updatedAt: it.updated_at, itemKey, value });
     } catch {
