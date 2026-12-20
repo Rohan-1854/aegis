@@ -1,6 +1,7 @@
 # AI Guard v1
 
-Proposed for review. Implementation and browser behaviour are UNVERIFIED.
+Design agreed. The editor and detectors are implemented on the review branch.
+Production browser privacy remains UNVERIFIED and blocks release.
 Scope agreed in `chat.md:440,471,491,508`. The goal is to help someone review a
 prompt before sharing it elsewhere. Aegis cannot determine whether it is safe to send.
 
@@ -84,10 +85,14 @@ Before merge, require synthetic fixtures only and evidence for each check below.
   near-match and worst-size inputs in CI before choosing a time budget.
 - Component tests cover keyboard use, accessible errors, denied clipboard access,
   review invalidation and clear. Render pasted HTML and instructions literally.
-- In a production build, exercise review, errors, copy, navigation, history and
+- CI verified the production routes and response headers in PR #67 using Node
+  over HTTP (`apps/web/scripts/prod-smoke.mjs:27-50,110-136`). Checks include
+  a fresh nonce and `connect-src 'self'`. Same-origin requests remain possible.
+  The origin comparison and simulated component tests cannot establish what
+  a running browser sends, stores or restores.
+- Pending browser check (UNVERIFIED). Exercise review, errors, copy, navigation, history and
   logout with a synthetic unique marker. Inspect requests, storage, console and
   error-reporting hooks for the marker or derived content. Verify no review
   events leave the page and no draft returns. Compare the effective CSP
-  `connect-src` against the existing app and allow no new origin. Verify whether
-  a baseline policy exists and report gaps. Record any untested device paths
+  `connect-src` against the existing app and allow no new origin. Record any untested device paths
   as UNVERIFIED. Block release on a leak or restored draft.
