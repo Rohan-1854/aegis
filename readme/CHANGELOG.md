@@ -8,6 +8,12 @@ Newest first. Each entry matches a commit on GitHub.
   carries it, and that no new outside web address has appeared in the code sent to browsers. No
   browser is used; what a browser actually does at runtime is still marked unverified.
 
+## Design: Home Net (branch `docs/homenet`)
+- Plan for the home network page: you list your devices and work through a router checklist
+  (default passwords, updates, Wi-Fi encryption, WPS, UPnP, remote management), each with a link
+  to official advice. Aegis never scans your network or asks for router passwords. Saving is
+  optional, encrypted in your Vault, and shows who can read it first.
+
 ## Front entry point: load test and stricter checks (PR #59)
 - CI now sends a burst of 512 requests through the front entry point and checks that each one gets
   either a normal answer or a "busy", that at least some succeed, and that everything works again
