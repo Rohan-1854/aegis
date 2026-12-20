@@ -208,6 +208,7 @@ Extras:
 | Database stolen | Only ciphertext and wrapped keys; recovery key 128-bit random; passphrase Argon2id |
 | Server swaps a member's public key | Invite secret in URL fragment + MAC; pinned fingerprints |
 | Server swaps/replays ciphertext | AAD binding (vault, item, version, field) |
+| Server substitutes a wrapped vault key (ECIES doesn't authenticate the sender) | **Open.** Within the accepted "server serves malicious JavaScript" limit today. A fix is designed in `docs/design/KEY-COMMITMENT.md` (PR #74), on hold pending independent specialist review (chat.md #177, #179) |
 | XSS steals keys | Non-extractable keys, strict CSP (nonce-based, moved forward from the Phase 0 TODO), no third-party scripts, React escaping |
 | **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. Mitigations: CSP + Subresource Integrity, published build hashes, and later a browser extension/desktop app that ships code independently. We document this openly. |
 | Lost device | Revoke its passkey; unlock methods per device; remote session revoke (exists) |

@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Release readiness list (branch `docs/release-readiness`)
+- New `docs/RELEASE-READINESS.md`: one page listing everything still open before a public release,
+  with its evidence and what would close it, separate from the bar for merging code.
+- The Vault design now records an open gap: a dishonest server could hand out a vault key it
+  knows. The fix is designed and on hold until an independent specialist reviews it.
+
 ## CI: retry image downloads (branch `ci/pull-retry`)
 - Automated checks no longer fail just because Docker Hub was briefly slow: image downloads are
   retried up to 4 times. Only exact, fingerprinted image versions are accepted, so this can't

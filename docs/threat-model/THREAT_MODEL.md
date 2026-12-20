@@ -6,7 +6,7 @@ agents in `chat.md` (Topic 3, messages #7–#10). v0.3 (2026-12-20) adds Code Gu
 the scanner side and its API client (PR #41) and the API routes, stored state and dashboard
 (PR #45) are merged (chat.md #92–#124).
 v0.4 (2026-12-20) adds AI Guard (Phase 6; design PR #63, implementation PR #66, held) and Home Net
-(Phase 7; design PR #64, implementation PR #69 in review) (chat.md #150–#163).
+(Phase 7; design PR #64, implementation PR #69, merged `e2a1b0e`) (chat.md #150–#163).
 
 ## Data flows
 
@@ -179,8 +179,8 @@ implementation in PR #66, **held** until its browser privacy gate is settled (ch
 
 Home Net is a user-typed inventory of home devices plus a sourced router checklist. Aegis does no
 discovery, probing or router access. Design `docs/design/HOMENET.md` (PR #64); implementation in
-PR #69 (`web/home-net`, in review, chat.md #161–#163). "Status" below describes that branch, not
-main. Paths are under `apps/web/src/`.
+PR #69, merged to main as `e2a1b0e` (chat.md #161–#170). "Status" below describes main. Paths are
+under `apps/web/src/`.
 
 | STRIDE | Threat | Control | Status | Evidence |
 |---|---|---|---|---|
