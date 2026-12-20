@@ -56,14 +56,16 @@ for test in vault family emergency; do
     | tee -a "$WORK/vitest.log" || status=1
 done
 
+# Vitest colours its output in CI; the colour codes split test names, so strip them first.
+sed 's/\x1b\[[0-9;]*m//g' "$WORK/vitest.log" >"$WORK/vitest.txt"
 # Every test must have run and passed, by name. The only allowed skip is the live breach check,
 # which calls a third-party API (set E2E_LIVE_BREACH=1 and run the scanner to include it).
 for name in "vault end-to-end > setup, unlock, create, update, read back" \
             "family vault end-to-end > create, invite, verify, share, edit together, remove with re-key" \
             "emergency access + breach check end-to-end > invite, verify, request, wait, release read-only"; do
-  grep -F "✓" "$WORK/vitest.log" | grep -qF "$name" || { echo "did not pass: $name" >&2; status=1; }
+  grep -F "✓" "$WORK/vitest.txt" | grep -qF "$name" || { echo "did not pass: $name" >&2; status=1; }
 done
-skips="$(grep -F "↓" "$WORK/vitest.log" | grep -vF "breach check via k-anonymity through the live relay" || true)"
+skips="$(grep -F "↓" "$WORK/vitest.txt" | grep -vF "breach check via k-anonymity through the live relay" || true)"
 if [ -n "$skips" ]; then echo "unexpected skipped tests:" >&2; echo "$skips" >&2; status=1; fi
 if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" >&2; fi
 exit "$status"
