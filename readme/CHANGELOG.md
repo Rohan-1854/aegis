@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## CI: production smoke test for the web app (branch `test/web-prod-smoke`)
+- After every web build, CI now starts the real production app and checks it over plain HTTP: the
+  exact security headers, a fresh Content-Security-Policy nonce on every page, that every script
+  carries it, and that no new outside web address has appeared in the code sent to browsers. No
+  browser is used; what a browser actually does at runtime is still marked unverified.
+
 ## Front entry point: load test and stricter checks (PR #59)
 - CI now sends a burst of 512 requests through the front entry point and checks that each one gets
   either a normal answer or a "busy", that at least some succeed, and that everything works again
