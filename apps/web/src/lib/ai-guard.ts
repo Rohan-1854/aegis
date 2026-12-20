@@ -53,6 +53,7 @@ function labelled(s: string, add: Add) {
 
 function tokens(s: string, add: Add) {
   for (let i = 0; i < s.length; i++) {
+    // A copied credential may be joined to surrounding text without a delimiter.
     const prefix = prefixes.find(p => s.startsWith(p, i));
     if (prefix && word(s[i + prefix.length])) {
       let end = i + prefix.length;
@@ -88,6 +89,7 @@ export function review(text: string): Review {
       }
     } else if (s.startsWith("-----BEGIN ") && s.endsWith("PRIVATE KEY-----") && s[11] !== " ") {
       const hit = { start: offset, end: text.length, category: credential, line };
+      // One block per opening line. The shared line-end cap below includes it.
       hits.push(hit);
       pem = { marker: "-----END " + s.slice(11), hit };
     } else {

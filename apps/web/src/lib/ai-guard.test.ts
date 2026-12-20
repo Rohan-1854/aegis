@@ -36,6 +36,9 @@ it("tracks only the matching key terminator", () => {
   expect(matches(open+"rest")).toEqual([[1,open+"rest"]]);
 });
 it("rejects excess input and findings without returning partial results", () => {
+  const block = ["-----BEGIN ", "PRIVATE KEY-----\n-----END ", "PRIVATE KEY-----\n"].join("");
+  expect(review(block.repeat(101))).toHaveProperty("error");
+  expect(matches("xghp_fixture")).toEqual([[1,"ghp_fixture"]]);
   expect(matches("@".repeat(INPUT_LIMIT))).toEqual([]);
   expect(review("x".repeat(INPUT_LIMIT+1))).toHaveProperty("error");
   expect(review("  ")).toHaveProperty("error");
