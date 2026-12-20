@@ -8,6 +8,7 @@ covers setup; [docs/](../docs) holds the design docs and threat model.
 | [CHANGELOG.md](CHANGELOG.md) | What changed, phase by phase |
 | [scam-check.md](scam-check.md) | Checking messages, links, emails and QR codes |
 | [vault.md](vault.md) | The encrypted vault: unlocking, recovery, files, family, emergency access, health |
+| [home-net.md](home-net.md) | List devices, review router settings and choose who can read a saved inventory |
 | [site-scan.md](site-scan.md) | Website report card and ownership verification |
 | [security-score.md](security-score.md) | How the 0–100 Security Score is calculated |
 | [alerts.md](alerts.md) | What you get alerted about and where |
