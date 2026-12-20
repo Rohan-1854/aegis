@@ -8,7 +8,7 @@ RUN npm run build
 # The runtime stage copies this tree directly. Keep build and test tools out of it.
 # CONTROL (do not merge): a nested copy of a production package, and a dev-only transitive package.
 RUN cp -a node_modules/@babel/core /tmp/babel-core && npm prune --omit=dev --ignore-scripts \
-    && cp -a node_modules/scheduler node_modules/next/node_modules/scheduler \
+    && mkdir -p node_modules/next/node_modules && cp -a node_modules/scheduler node_modules/next/node_modules/scheduler \
     && cp -a /tmp/babel-core node_modules/@babel/core
 
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
