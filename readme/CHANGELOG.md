@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Private staging guide (PR #95)
+- Added a [loopback staging rehearsal](../docs/PRIVATE-STAGING.md) for synthetic
+  data with TLS and SSH forwarding. Execution on a staging host remains UNVERIFIED.
+
 ## Rate limits after a Redis crash (branch `ci/limiter-crash-test`)
 - CI now kills the rate limiter's Redis abruptly, as in a crash, three times in a row, and
   checks after each restart that the newest limit (set at least two seconds before the
