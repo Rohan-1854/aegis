@@ -12,9 +12,13 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 API_PID=""; WEB_PID=""
 cleanup() {
-  [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null || true
-  [ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null || true
-  rm -rf "$WORK"
+  # Cleanup must never change the result: wait for both servers to exit (so the database file is
+  # closed, which Windows requires before deletion), then remove the temp folder best-effort.
+  set +e
+  [ -n "$WEB_PID" ] && kill "$WEB_PID" 2>/dev/null && wait "$WEB_PID" 2>/dev/null
+  [ -n "$API_PID" ] && kill "$API_PID" 2>/dev/null && wait "$API_PID" 2>/dev/null
+  rm -rf "$WORK" 2>/dev/null
+  return 0
 }
 trap cleanup EXIT
 
@@ -67,5 +71,9 @@ for name in "vault end-to-end > setup, unlock, create, update, read back" \
 done
 skips="$(grep -F "↓" "$WORK/vitest.txt" | grep -vF "breach check via k-anonymity through the live relay" || true)"
 if [ -n "$skips" ]; then echo "unexpected skipped tests:" >&2; echo "$skips" >&2; status=1; fi
+# Evidence for green runs too: every API request the tests made, as method, path and status only
+# (uvicorn access-log lines; no bodies, cookies or headers are logged there).
+echo "--- API requests made by the e2e tests (method path status) ---"
+sed -nE 's/.*"([A-Z]+) ([^ ]+) HTTP\/[0-9.]+" ([0-9]{3}).*/\1 \2 \3/p' "$WORK/api.log"
 if [ "$status" != 0 ]; then tail -n 40 "$WORK/api.log" >&2; fi
 exit "$status"
