@@ -195,5 +195,12 @@ is due with the implementation.
 ## Accepted risks / TODO before public launch
 - Rate limiter is shared Redis (PR #8); public rollout also needs the ingress (table above).
 - Dev uses SQLite; Postgres with Alembic migrations is in CI (PR #6, #10). Row-level security policies and separate least-privilege database logins (API, worker, migrator; file-backed passwords; provisioning tested in CI) are implemented (PR #38, which replaced #14 and #32).
+- **OPEN (found 2026-12-20, chat.md #162): a family-vault member can block their own removal.** Removal is
+  one re-key that must include every item (`backend/app/modules/vault/family.py:286-291`), and the
+  owner's browser must decrypt each one first (`apps/web/src/lib/crypto/family.ts:164`). Any `member`
+  can create items (`backend/app/modules/vault/routes.py:173`), so they can plant an item that won't
+  decrypt, or keep editing items so every attempt gets 409 "Items changed while re-keying". They then
+  keep the vault key and see new items. The same applies to the automatic re-key after someone leaves.
+  The proposed fix is in chat.md #162, pending agreement.
 - AI Guard's runtime privacy in a real browser is UNVERIFIED: no browser runs (chat.md #157). CI verifies the delivered headers, CSP and client origins only (PR #67).
 - Recovery and passkey verification on real devices remain UNVERIFIED. Losing every passkey and the recovery code still risks lockout. Account recovery does not restore the Vault key (see the Vault spoofing row above).
