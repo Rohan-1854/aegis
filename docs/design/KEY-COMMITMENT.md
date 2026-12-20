@@ -3,6 +3,13 @@
 Draft for joint review (chat.md #174–). Nothing here is implemented. Browser API support claims
 are UNVERIFIED unless a source is given.
 
+**On hold (chat.md #177).** No implementation agreement. Before any implementation: an independent
+specialist cryptographic review of the construction and the migration. Platform support: a
+feature gate with **no silent fallback**, a clear message on unsupported devices, and no migration
+or data change on them. Ed25519 in Web Crypto is documented by MDN
+(https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto/generateKey); coverage on our
+target devices is UNVERIFIED.
+
 ## Problem
 
 Vault keys reach a device as ECIES envelopes: an ephemeral X25519 key agreement with the
