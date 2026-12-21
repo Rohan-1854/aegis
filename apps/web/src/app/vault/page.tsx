@@ -44,7 +44,7 @@ interface OpenVault {
 
 type State =
   | { kind: "loading" }
-  | { kind: "setup"; me: Me }
+  | { kind: "setup"; turn: number; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
   | {
       kind: "unlocked"; turn: number; me: Me; identity: UnlockedIdentity; methods: Method[];
@@ -70,6 +70,9 @@ export default function VaultPage() {
   const [homeOpen, setHomeOpen] = useState(false);
   // Goes up on every lock. Work started in an earlier turn must never open or show anything.
   const turn = useRef(0);
+  // The turn in which the signed-in session last changed. Anything older belongs to the previous session.
+  const sessionTurn = useRef(0);
+  const [formKey, setFormKey] = useState(0); // new key = new forms, even if React never paints the loading screen
 
   // ---------------------------------------------------------------- open vaults once we have an identity
   const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
@@ -165,7 +168,8 @@ export default function VaultPage() {
     /** Locked while this was running: stay locked, whatever screen it started from. */
     const cancelled = () => {
       if (started === turn.current) return false;
-      setState((s) => (s.kind === "unlocked" ? s : { kind: "locked", me, methods }));
+      // After an auth change even the locked screen must not come from the old account.
+      if (started >= sessionTurn.current) setState((s) => (s.kind === "unlocked" ? s : { kind: "locked", me, methods }));
       return true;
     };
     if (cancelled()) return false;
@@ -186,33 +190,39 @@ export default function VaultPage() {
   }, [openAll, ownerTasks, loadContents]);
 
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
+  const loadSession = useCallback(async () => {
+    const started = turn.current;
+    const stale = () => started < sessionTurn.current;
+    try {
+      const me = await api<Me>("/api/auth/me");
+      const keys = await vaultApi.keys();
+      if (stale()) return;
+      if (!keys.set_up) return setState({ kind: "setup", turn: started, me });
+      const pending = takePendingPrf(me.id);
+      if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
+        try {
+          await openWith(started, me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
+          return;
+        } catch {
+          /* fall through to the locked screen */
+        } finally {
+          pending.output.fill(0);
+        }
+      }
+      pending?.output.fill(0);
+      if (!stale()) setState({ kind: "locked", me, methods: keys.unlock_methods });
+    } catch (e) {
+      if (!stale() && e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
+    }
+  }, [router, openWith]);
+
   useEffect(() => {
     (async () => {
-      const started = turn.current;
       setHomeOpen(location.hash === "#home-net");
       captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
-      try {
-        const me = await api<Me>("/api/auth/me");
-        const keys = await vaultApi.keys();
-        if (!keys.set_up) return setState({ kind: "setup", me });
-        const pending = takePendingPrf(me.id);
-        if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
-          try {
-            await openWith(started, me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
-            return;
-          } catch {
-            /* fall through to the locked screen */
-          } finally {
-            pending.output.fill(0);
-          }
-        }
-        pending?.output.fill(0);
-        setState({ kind: "locked", me, methods: keys.unlock_methods });
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
-      }
+      await loadSession();
     })();
-  }, [router, openWith]);
+  }, [loadSession]);
 
   // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
@@ -242,17 +252,20 @@ export default function VaultPage() {
   }, [state.kind, lock]);
 
   // ---------------------------------------------------------------- unlock paths
-  async function enrolPasskey(me: Me, userKey: CryptoKey): Promise<Method[] | null> {
+  async function enrolPasskey(started: number, me: Me, userKey: CryptoKey): Promise<Method[] | null> {
     try {
       const a = await getPrfAssertion();
+      if (started !== turn.current) return null; // locked or signed out while the passkey prompt was open
       if (!a.prf) {
         setNotice({ tone: "warn", text: NO_PRF });
         return null;
       }
       await vaultApi.addPrfMethod(await makePrfMethod(me.id, userKey, a.credentialId, a.prf));
+      if (started !== turn.current) return null;
       setNotice({ tone: "ok", text: "Fingerprint / face unlock is on. Next time, unlock with one touch." });
       return (await vaultApi.keys()).unlock_methods;
     } catch (e) {
+      if (started !== turn.current) return null;
       setNotice({ tone: "warn", text: `Fingerprint unlock wasn't set up: ${friendlyPasskeyError(e)} You can try again next time you use your recovery key.` });
       return null;
     }
@@ -271,8 +284,8 @@ export default function VaultPage() {
     }
     if (!await openWith(started, me, r, keys.unlock_methods)) return;
     if (enrol && r.userKey) {
-      const methods = await enrolPasskey(me, r.userKey);
-      if (methods) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
+      const methods = await enrolPasskey(started, me, r.userKey);
+      if (methods && started === turn.current) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
     }
   }
 
@@ -314,11 +327,20 @@ export default function VaultPage() {
     };
   }, [homeOpen, state, emergencyView, lock]);
 
-  // Signed out (here or in another tab) or a different user: always lock, whatever is open.
+  // Signed out (here or in another tab) or a different user: lock, and also drop the old account and any
+  // setup kit or half-typed recovery key. Nothing account-specific shows until the server says who is signed in.
   useEffect(() => {
-    window.addEventListener("aegis:auth-changed", lock);
-    return () => window.removeEventListener("aegis:auth-changed", lock);
-  }, [lock]);
+    function sessionChanged() {
+      lock();
+      sessionTurn.current = turn.current;
+      setJoin(null);
+      setFormKey((k) => k + 1);
+      setState({ kind: "loading" }); // unmounts the setup and unlock forms
+      void loadSession();
+    }
+    window.addEventListener("aegis:auth-changed", sessionChanged);
+    return () => window.removeEventListener("aegis:auth-changed", sessionChanged);
+  }, [lock, loadSession]);
 
   async function switchTo(id: string) {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
@@ -441,11 +463,14 @@ export default function VaultPage() {
       </section>}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
       {state.kind === "setup" && (
-        <VaultSetup userId={state.me.id} username={state.me.username} save={vaultApi.setup}
-          onDone={(rk) => unlockRecovery(state.me, rk, true)} />
+        <VaultSetup key={formKey} userId={state.me.id} username={state.me.username} save={vaultApi.setup}
+          onDone={async (rk) => {
+            if (state.turn < sessionTurn.current) return; // saved after sign-out: never open it in the next session
+            await unlockRecovery(state.me, rk, true);
+          }} />
       )}
       {state.kind === "locked" && (
-        <VaultUnlock hasPasskeyUnlock={prfMethods.length > 0}
+        <VaultUnlock key={formKey} hasPasskeyUnlock={prfMethods.length > 0}
           onPasskey={() => unlockPasskey(state.me)}
           onRecovery={(rk, enrol) => unlockRecovery(state.me, rk, enrol)} />
       )}
