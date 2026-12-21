@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Signing out locks the Vault in every tab (branch `fix/vault-lock-on-sign-out`)
+- Signing out in one tab now locks an unlocked Vault, and closes an emergency view, in this
+  browser's other Aegis tabs. Before, it stayed open for up to 15 minutes without activity.
+- An unlock or emergency load still in progress when you sign out can no longer reopen it.
+- A new recovery key on screen, or one you were typing, is removed too.
+
 ## Signing out clears your other tabs (branch `fix/cross-tab-sign-out`)
 - Signing out in one tab now also clears an open Home Net draft in this browser's other Aegis tabs.
   AI Guard drafts will clear the same way once AI Guard is merged. Before, they stayed on screen.
