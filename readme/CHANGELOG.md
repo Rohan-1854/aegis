@@ -3,9 +3,10 @@
 Newest first. Each entry matches a commit on GitHub.
 
 ## Browser privacy check (branch `docs/browser-privacy-evidence`)
-- Recorded one [desktop Chrome run](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
-  Net with synthetic text: no leak found and no draft restored. Both release checks stay open;
-  other browsers, phones and signing out with a draft open are untested.
+- Recorded two runs of a [desktop Chrome check](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
+  Net with synthetic text: no draft was sent or restored, but drafts stayed visible after
+  signing out in another tab (fixed separately). Both release checks stay open; other browsers and
+  phones are untested.
 - Release gate 9 now records the script-integrity and repeat-build findings. It stays open.
 
 ## Private staging guide (PR #95)

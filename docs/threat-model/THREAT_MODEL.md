@@ -218,6 +218,6 @@ under `apps/web/src/`.
   couldn't do by deleting ciphertext directly, except an owner-approved record. A fix needs an
   authenticated commitment to each epoch's key (for example signed by the owner's identity key);
   not designed yet (chat.md #174).
-- AI Guard's runtime privacy: one desktop Chrome run found no leak or restored draft
+- AI Guard's runtime privacy: desktop Chrome checks found no leaked draft, but one stayed visible after sign-out in another tab
   ([evidence and gaps](../security/BROWSER-PRIVACY-CHECK.md)). Other browsers and phones are UNVERIFIED. CI verifies the delivered headers, CSP and client origins only (PR #67).
 - Recovery and passkey verification on real devices remain UNVERIFIED. Losing every passkey and the recovery code still risks lockout. Account recovery does not restore the Vault key (see the Vault spoofing row above).

@@ -1,7 +1,8 @@
 # Browser privacy check: AI Guard and Home Net
 
-One run on 2026-12-21, in one browser. It supports release gates 1 and 2 in
-[RELEASE-READINESS.md](../RELEASE-READINESS.md) but does not close them: see "Not covered".
+Two runs on 2026-12-21, in one browser. They support release gates 1 and 2 in
+[RELEASE-READINESS.md](../RELEASE-READINESS.md) but do not close them: see "Not covered". The setup and first table
+describe run 1; run 2 is under "Follow-up".
 
 ## Setup
 
@@ -47,12 +48,30 @@ before the final Home Net leave and sign-out steps, showed only the app's own or
 - **Home Net:** saving stayed disabled until the audience was shown and confirmed. The saved item
   reopened after locking and unlocking, and deleting it removed it.
 
+## Follow-up: signing out with a draft still open
+
+Same browser and kind of setup, with `main` at `f4dc15e` and #66 at `5583722`. Unlike "leave, sign
+out" above, the drafts stayed open in their own tabs while a third tab signed out. The "after"
+column adds the fix on branch `fix/cross-tab-sign-out`.
+
+| Check | Before the fix | After the fix |
+| --- | --- | --- |
+| AI Guard, sign-out in another tab | **Failed:** draft and findings stayed visible, also after a simulated refocus | Cleared, editor disabled |
+| Home Net, sign-out in another tab | **Failed:** draft stayed visible, also after a simulated refocus | Cleared |
+| AI Guard, session ended without the signal, then tab shown again (simulated event) | Not tested | Cleared; still gone after Back |
+| Home Net, reload | Not tested | Draft gone |
+| Home Net, keyboard entry | Worked | Worked |
+| Unlocked Vault with no Home Net item, sign-out signal received | Not tested | **Still unlocked.** Not addressed by this fix |
+
+None of the 247 requests in this run contained a marker.
+
 ## Not covered (UNVERIFIED)
 
-- Signing out while a draft is still open, including from another tab.
+- A tab Chrome really suspended or discarded; the return to a tab was simulated with an event.
+- Home Net returning to a tab that missed the signal, and Back after a cross-tab sign-out in Home Net.
 - Back/forward cache restore. Chrome reported `response-cache-control-no-store` for `/ai-guard` and
   reloaded the page instead.
 - A real paste, the real clipboard and a real passkey.
-- Keyboard entry in Home Net (its fields were filled by script), family vaults and emergency contacts.
+- Family vaults and emergency contacts.
 - Any other browser, any phone, and a production-mode API over HTTPS.
 - What extensions, keyboards or the operating system can read.
