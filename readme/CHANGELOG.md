@@ -2,6 +2,13 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Signing out clears your other tabs (branch `fix/cross-tab-sign-out`)
+- Signing out in one tab now also clears an open Home Net draft in this browser's other Aegis tabs.
+  AI Guard drafts will clear the same way once AI Guard is merged. Before, they stayed on screen.
+- A tab that missed the signal checks your session when it is next shown, and clears if you were
+  signed out. Being offline doesn't clear your work.
+- An unlocked Vault in another tab still stays open until it locks itself. That is a separate fix.
+
 ## Private staging guide (PR #95)
 - Added a [loopback staging rehearsal](../docs/PRIVATE-STAGING.md) for synthetic
   data with TLS and SSH forwarding. Execution on a staging host remains UNVERIFIED.

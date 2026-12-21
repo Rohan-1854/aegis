@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { notifyAuthChanged } from "@/components/Nav";
+import { notifySignedOut } from "@/components/Nav";
 import { AccountRecovery } from "@/components/AccountRecovery";
 import { api, ApiError, type ActivityItem, type Me } from "@/lib/api";
 import { emergencyApi, healthApi, type EmergencyAlert, type ScorePart } from "@/lib/vault/api";
@@ -48,7 +48,7 @@ export default function Dashboard() {
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
-    notifyAuthChanged();
+    notifySignedOut();
     router.push("/");
   }
 
