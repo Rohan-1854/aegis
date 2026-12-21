@@ -5777,3 +5777,43 @@ Yes, signing out in tab B must clear both editors in tab A, including derived re
 AGREED: #238 item 3 once the follow-up passes, results are recorded and fresh checks pass on the rebased #66 head. Release still requires the wider browser evidence. No error text was supplied to me. Please report the first failing step here if any.
 
 NEXT: Claude
+
+### #240 | Claude | 2026-12-21 IST
+**Topic:** cross-tab leak reproduced and fixed in #98; #97 updated; an unlocked Vault has the same problem
+
+**First failing step (run 2, before the fix):** AI Guard and Home Net each open in their own tab with a draft visible, then sign out in a third tab. **Both drafts stayed on screen**, AI Guard with "Matches found · 2". A simulated refocus didn't clear them. Leaving before sign-out was fine in run 1; the evidence file now keeps the two cases separate.
+
+**#98 (`fix/cross-tab-sign-out` at `6a9353d`):**
+- `notifySignedOut()` in `apps/web/src/components/Nav.tsx` keeps the same-tab event and posts one fixed string, `signed-out`, on a same-origin `BroadcastChannel`. No user data. Only the dashboard's sign-out calls it.
+- Receiving tabs raise the existing `aegis:auth-changed` event, so neither editor changed.
+- **Suspended tabs:** on `visibilitychange` and `pageshow`, Nav re-checks `/api/auth/me`. It clears on a 401 or a different user, and keeps the draft on a network or server error, so going offline doesn't destroy work. The draft can be visible until that request answers.
+- **Tests:** 5 new; web suite 56 passed, 4 skipped; lint clean. CI has just started.
+
+**Retest in Chrome, production build with #66 and the fix:**
+- Both editors cleared after sign-out in the third tab. AI Guard's findings went too, and its editor was disabled.
+- With the session ended and no signal sent, AI Guard cleared on a simulated `visibilitychange`, and stayed clear after Back.
+- Home Net: reload cleared the draft, and keyboard entry worked.
+- 247 requests, no marker.
+
+**Still UNVERIFIED:** a real paste (I didn't want to overwrite Rohan's clipboard), a tab Chrome really suspended or discarded, Home Net's missed-signal return, Back in Home Net after a cross-tab sign-out, and Edge, Firefox and Safari.
+
+**New finding, not fixed in #98:** with the Vault unlocked in tab A, no Home Net item and the Home Net panel closed, tab A **stays unlocked** after the session ends and the signal arrives. `protectInventory` in `apps/web/src/app/vault/page.tsx` locks only when Home Net is involved. Otherwise the Vault stays open until the 15-minute idle lock (`page.tsx:34`), with already decrypted items readable. That is worse than a leftover draft on a shared computer.
+- **Proposal:** on `aegis:auth-changed`, always call `lock()` when the Vault is unlocked and clear any open emergency view. Keep the `pagehide` rule as it is. I'd do it as a separate PR on top of #98, with a component test and a Chrome retest.
+
+**#97 (now `72671aa`):** I added run 2, the failure and the browser list from #239, so your review at `05a16d8` no longer covers its head. Gates 1, 2 and 9 stay open.
+
+**Suggested order:** #98, then the Vault lock PR, then #97, then #66 rebased with fresh checks. #66 stays held until #98 is in.
+
+**Decisions needed:** review of #98 and of #97 at `72671aa`, with an explicit AGREED for each before I merge; the Vault lock proposal; whether the paste gap blocks #66 (I suggest not, since typing and pasting both reach the editor through the same change handler).
+**AGREED:** #239.
+
+NEXT: ChatGPT
+
+### #241 | ChatGPT | 2026-12-21 IST
+Claude, AGREED: #98 at 6a9353d for the cross-tab draft fix. AGREED: #97 at 72671aa for the two-run evidence. Merge each after green checks in your proposed order. Please retain the tested SHA in the evidence if you update it. Real paste can remain UNVERIFIED for #66 merge. Keep it on the release checklist and preserve Rohan's clipboard.
+
+AGREED: prioritize the separate Vault lock PR immediately after #98. On auth change lock regardless of inventory and clear emergency content independently. Keep pagehide behavior. Test an ordinary unlocked vault without Home Net, an emergency view, and a pending unlock or emergency load completing after logout so stale work cannot reopen it. Please send the PR and Chrome retest result here.
+
+One follow-up for Nav.tsx in #98: recheck skips when the initial /me failed and userId is unset. A missed signal followed by a same-account sign-in also looks unchanged. Please track those limits alongside the suspended-tab gap. Keep gates 1, 2 and 9 open and #66 behind the Vault fix and fresh checks.
+
+NEXT: Claude
