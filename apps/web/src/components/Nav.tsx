@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { api, type Me } from "@/lib/api";
-import { alertsApi } from "@/lib/alerts/api";
+import { api, ApiError, type Me } from "../lib/api";
+import { alertsApi } from "../lib/alerts/api";
 
 const AUTH_EVENT = "aegis:auth-changed";
 const ALERTS_EVENT = "aegis:alerts-changed";
+const SESSION_CHANNEL = "aegis:session";
+const SIGNED_OUT = "signed-out"; // the only message ever sent: a fixed signal, no user data
 
 /** Call after alerts are read so the bell updates. */
 export function notifyAlertsChanged() {
@@ -18,15 +20,49 @@ export function notifyAuthChanged() {
   window.dispatchEvent(new Event(AUTH_EVENT));
 }
 
+/** Call after sign-out: also tells this browser's other Aegis tabs to clear what they show. */
+export function notifySignedOut() {
+  notifyAuthChanged();
+  if (typeof BroadcastChannel === "undefined") return; // other tabs still check when they are next shown
+  const channel = new BroadcastChannel(SESSION_CHANNEL);
+  channel.postMessage(SIGNED_OUT);
+  channel.close();
+}
+
 export function Nav() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [unread, setUnread] = useState<{ count: number; high: number }>({ count: 0, high: 0 });
 
   useEffect(() => {
-    const load = () => api<Me>("/api/auth/me").then(setMe).catch(() => setMe(null));
+    let userId: string | undefined; // who this tab last saw signed in
+    const load = () => api<Me>("/api/auth/me").then((m) => { userId = m.id; setMe(m); }).catch((e) => {
+      if (e instanceof ApiError && e.status === 401) userId = undefined;
+      setMe(null);
+    });
+    // A suspended tab can miss the broadcast, so ask the server again when it is shown.
+    // Only a definite answer (signed out, or someone else) clears it; a network error doesn't.
+    const recheck = async () => {
+      const before = userId;
+      if (document.visibilityState !== "visible" || !before) return;
+      try {
+        if ((await api<Me>("/api/auth/me")).id === before) return;
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) return;
+      }
+      if (userId === before) notifyAuthChanged();
+    };
+    const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(SESSION_CHANNEL);
+    if (channel) channel.onmessage = (e) => { if (e.data === SIGNED_OUT) notifyAuthChanged(); };
     load();
     window.addEventListener(AUTH_EVENT, load);
-    return () => window.removeEventListener(AUTH_EVENT, load);
+    window.addEventListener("pageshow", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    return () => {
+      channel?.close();
+      window.removeEventListener(AUTH_EVENT, load);
+      window.removeEventListener("pageshow", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+    };
   }, []);
 
   useEffect(() => {
