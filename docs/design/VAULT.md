@@ -58,6 +58,12 @@ Why this many layers:
 
 Keys live only in memory as non-extractable WebCrypto keys, never in localStorage. The vault
 auto-locks after 15 minutes idle and on sign-out.
+Sign-out in one tab locks the Vault and closes any emergency view in this browser's other tabs.
+Locking also cancels an unlock or emergency load still running, so it can't reopen the Vault.
+Known limits (chat.md #241): a tab that misses the sign-out message re-checks the session only when
+it is next shown. It skips that check if its first session check failed, and it can't notice if
+the same account signed in again meanwhile. Suspended and discarded tabs are UNVERIFIED. The idle
+lock still applies.
 
 ## 4. Encryption format
 

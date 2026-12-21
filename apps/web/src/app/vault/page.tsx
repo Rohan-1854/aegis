@@ -47,7 +47,7 @@ type State =
   | { kind: "setup"; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
   | {
-      kind: "unlocked"; me: Me; identity: UnlockedIdentity; methods: Method[];
+      kind: "unlocked"; turn: number; me: Me; identity: UnlockedIdentity; methods: Method[];
       vaults: OpenVault[]; vaultId: string; vaultKey: CryptoKey; epoch: number;
       items: OpenItem[]; files: OpenFile[]; usage: Usage | null; unreadable: number;
     };
@@ -68,6 +68,8 @@ export default function VaultPage() {
   const [emergencyView, setEmergencyView] = useState<{ grantId: string; owner: string; vaultId: string; items: OpenItem[]; files: OpenFile[]; unreadable: number } | null>(null);
   const lastActivity = useRef(0);
   const [homeOpen, setHomeOpen] = useState(false);
+  // Goes up on every lock. Work started in an earlier turn must never open or show anything.
+  const turn = useRef(0);
 
   // ---------------------------------------------------------------- open vaults once we have an identity
   const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
@@ -159,23 +161,34 @@ export default function VaultPage() {
     return { vaultId: id, vaultKey: v.key, epoch: v.info.key_epoch, items, files, usage, unreadable };
   }, []);
 
-  const openWith = useCallback(async (me: Me, identity: UnlockedIdentity, methods: Method[], prefer?: string, extra: string[] = []) => {
+  const openWith = useCallback(async (started: number, me: Me, identity: UnlockedIdentity, methods: Method[], prefer?: string, extra: string[] = []) => {
+    /** Locked while this was running: stay locked, whatever screen it started from. */
+    const cancelled = () => {
+      if (started === turn.current) return false;
+      setState((s) => (s.kind === "unlocked" ? s : { kind: "locked", me, methods }));
+      return true;
+    };
+    if (cancelled()) return false;
     let { vaults, problems } = await openAll(me, identity);
+    if (cancelled()) return false;
     const { news, changed } = await ownerTasks(identity, vaults);
     if (changed) ({ vaults, problems } = await openAll(me, identity));
     const current = vaults.find((v) => v.info.id === prefer) ?? vaults.find((v) => v.info.kind === "personal");
     if (!current) throw new Error("Vault not found.");
     const contents = await loadContents(current);
+    if (cancelled()) return false;
     const messages = [...extra, ...news, ...problems];
     setNotice(messages.length ? { tone: messages.some((m) => m.startsWith("⚠️") || problems.includes(m)) ? "warn" : "ok", text: messages.join(" ") } : null);
     setLockIn(AUTO_LOCK_SECONDS);
     setJoin(pendingJoin());
-    setState({ kind: "unlocked", me, identity, methods, vaults, ...contents });
+    setState({ kind: "unlocked", turn: started, me, identity, methods, vaults, ...contents });
+    return true;
   }, [openAll, ownerTasks, loadContents]);
 
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
   useEffect(() => {
     (async () => {
+      const started = turn.current;
       setHomeOpen(location.hash === "#home-net");
       captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
       try {
@@ -185,7 +198,8 @@ export default function VaultPage() {
         const pending = takePendingPrf(me.id);
         if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
           try {
-            return await openWith(me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
+            await openWith(started, me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
+            return;
           } catch {
             /* fall through to the locked screen */
           } finally {
@@ -202,6 +216,7 @@ export default function VaultPage() {
 
   // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
+    turn.current++;
     setHomeOpen(false);
     // Dropping every reference lets the CryptoKeys be garbage-collected.
     setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
@@ -244,6 +259,7 @@ export default function VaultPage() {
   }
 
   async function unlockRecovery(me: Me, recoveryKey: string, enrol: boolean) {
+    const started = turn.current;
     const keys = await vaultApi.keys();
     let r;
     try {
@@ -253,7 +269,7 @@ export default function VaultPage() {
       if (e instanceof DecryptionError) throw new Error("That recovery key doesn't match this vault.");
       throw e;
     }
-    await openWith(me, r, keys.unlock_methods);
+    if (!await openWith(started, me, r, keys.unlock_methods)) return;
     if (enrol && r.userKey) {
       const methods = await enrolPasskey(me, r.userKey);
       if (methods) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
@@ -261,6 +277,7 @@ export default function VaultPage() {
   }
 
   async function unlockPasskey(me: Me) {
+    const started = turn.current;
     const keys = await vaultApi.keys();
     const ids = keys.unlock_methods.filter((m) => m.type === "prf" && m.credential_id).map((m) => m.credential_id!);
     let a;
@@ -271,7 +288,7 @@ export default function VaultPage() {
     }
     if (!a.prf) throw new Error(NO_PRF);
     try {
-      await openWith(me, await unlockWithPrf(me.id, keys, a.credentialId, a.prf), keys.unlock_methods);
+      await openWith(started, me, await unlockWithPrf(me.id, keys, a.credentialId, a.prf), keys.unlock_methods);
     } catch (e) {
       if (e instanceof DecryptionError) throw new Error("This passkey couldn't unlock the Vault. Use your recovery key and set up fingerprint unlock again.");
       throw e;
@@ -292,24 +309,29 @@ export default function VaultPage() {
           (state.kind === "unlocked" && state.items.some(i => i.value.type === "homenet"))) lock();
     }
     window.addEventListener("pagehide", protectInventory);
-    window.addEventListener("aegis:auth-changed", protectInventory);
     return () => {
       window.removeEventListener("pagehide", protectInventory);
-      window.removeEventListener("aegis:auth-changed", protectInventory);
     };
   }, [homeOpen, state, emergencyView, lock]);
+
+  // Signed out (here or in another tab) or a different user: always lock, whatever is open.
+  useEffect(() => {
+    window.addEventListener("aegis:auth-changed", lock);
+    return () => window.removeEventListener("aegis:auth-changed", lock);
+  }, [lock]);
 
   async function switchTo(id: string) {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
     const v = state.vaults.find((x) => x.info.id === id);
     if (!v) return;
     const contents = await loadContents(v);
+    if (state.turn !== turn.current) return;
     setState((s) => (s.kind === "unlocked" ? { ...s, ...contents } : s));
   }
 
   async function refresh(prefer?: string, message?: string) {
-    if (state.kind !== "unlocked") return;
-    await openWith(state.me, state.identity, state.methods, prefer, message ? [message] : []);
+    if (state.kind !== "unlocked" || state.turn !== turn.current) return;
+    await openWith(state.turn, state.me, state.identity, state.methods, prefer, message ? [message] : []);
   }
 
   async function newFamily(name: string) {
@@ -321,6 +343,7 @@ export default function VaultPage() {
   async function openEmergency(g: TrustedGrant) {
     if (state.kind !== "unlocked") return;
     const r = await openReleased(state.identity, g);
+    if (state.turn !== turn.current) return;
     setEmergencyView({ grantId: g.id, owner: g.owner, ...r });
     window.scrollTo(0, 0);
   }
