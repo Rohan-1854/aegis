@@ -1,0 +1,58 @@
+# Browser privacy check: AI Guard and Home Net
+
+One run on 2026-12-21, in one browser. It supports release gates 1 and 2 in
+[RELEASE-READINESS.md](../RELEASE-READINESS.md) but does not close them: see "Not covered".
+
+## Setup
+
+- **Code:** `main` at `2d99216` with `web/ai-guard` (PR #66) at `5583722` merged locally and not
+  pushed. The only merge conflict was in `readme/CHANGELOG.md`.
+- **Browser:** Chrome 159.0.8154.108 on Windows 11, in Rohan's normal profile with his permission.
+  At least one third-party extension was active on the page.
+- **App:** `next build` and `next start`, with the API in development mode on a throwaway SQLite
+  database. All data was synthetic. Loopback HTTP only.
+- **Recording:** a local proxy between the browser and the app searched every request's URL,
+  headers and body for the markers as text, URL-encoded, UTF-16, base64 and hex. Before the run it
+  flagged planted text, URL-encoded and base64 markers; UTF-16 and hex detection were not
+  exercised. Wrappers added to the page after load recorded fetch, XHR, `sendBeacon`, storage,
+  console and error events for part of the run.
+- **Replaced with stand-ins:** the clipboard, the passkey prompt and the delete confirmation.
+
+## Results
+
+222 requests reached the proxy. None contained a marker. Chrome's request list for the tab, read
+before the final Home Net leave and sign-out steps, showed only the app's own origin and `data:` URLs.
+
+| Check | AI Guard | Home Net |
+| --- | --- | --- |
+| Requests while editing | None at all during typing, review, redaction, copy and the oversized-input error | No marker |
+| Request bodies | 0 bytes across the whole AI Guard part | Saved item sent as a 43,928-byte body with no marker |
+| Storage, IndexedDB, Cache Storage | No marker | No marker |
+| Console | No marker | No marker |
+| In-app leave, then Back | Draft gone | Draft gone |
+| Full page leave, then Back | Draft gone | Draft gone |
+| Reload | Draft gone | Not tested |
+| Leave, sign out, then Back | Draft gone, editor disabled | Draft gone, sent to sign-in |
+| Markup in the text | Shown as text | Shown as text |
+| Marker in the test database and server logs | None | None |
+
+- **Derived content and review events (AI Guard):** nothing was sent during the review session, so no
+  finding, category or count left the page in that session.
+- **Error reporting:** the source has no error-reporting client or CSP report endpoint. No page
+  error occurred, so a crash with a draft open was not exercised.
+- **CSP:** `/ai-guard` returned `connect-src 'self'` with the other directives from
+  `apps/web/src/proxy.ts`. PR #66 does not change that file or `next.config.ts`, so it adds no
+  origin. Read with curl; other routes' headers were not compared in this run (PR #67's CI check
+  covers those).
+- **Home Net:** saving stayed disabled until the audience was shown and confirmed. The saved item
+  reopened after locking and unlocking, and deleting it removed it.
+
+## Not covered (UNVERIFIED)
+
+- Signing out while a draft is still open, including from another tab.
+- Back/forward cache restore. Chrome reported `response-cache-control-no-store` for `/ai-guard` and
+  reloaded the page instead.
+- A real paste, the real clipboard and a real passkey.
+- Keyboard entry in Home Net (its fields were filled by script), family vaults and emergency contacts.
+- Any other browser, any phone, and a production-mode API over HTTPS.
+- What extensions, keyboards or the operating system can read.
