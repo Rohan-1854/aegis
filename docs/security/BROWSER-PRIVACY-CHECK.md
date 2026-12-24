@@ -1,8 +1,8 @@
-# Browser privacy check: AI Guard and Home Net
+# Browser privacy check: AI Guard, Home Net and Vault sign-out
 
-Two runs on 2026-12-21, in one browser. They support release gates 1 and 2 in
+Three runs on 2026-12-21, in one browser. They support release gates 1 and 2 in
 [RELEASE-READINESS.md](../RELEASE-READINESS.md) but do not close them: see "Not covered". The setup and first table
-describe run 1; run 2 is under "Follow-up".
+describe run 1; runs 2 and 3 are under "Follow-up" and "Vault lock".
 
 ## Setup
 
@@ -52,7 +52,7 @@ before the final Home Net leave and sign-out steps, showed only the app's own or
 
 Same browser and kind of setup, with `main` at `f4dc15e` and #66 at `5583722`. Unlike "leave, sign
 out" above, the drafts stayed open in their own tabs while a third tab signed out. The "after"
-column adds the fix on branch `fix/cross-tab-sign-out`.
+column adds the fix from PR #98 at `6a9353d`, since merged as `12337a8`.
 
 | Check | Before the fix | After the fix |
 | --- | --- | --- |
@@ -61,9 +61,23 @@ column adds the fix on branch `fix/cross-tab-sign-out`.
 | AI Guard, session ended without the signal, then tab shown again (simulated event) | Not tested | Cleared; still gone after Back |
 | Home Net, reload | Not tested | Draft gone |
 | Home Net, keyboard entry | Worked | Worked |
-| Unlocked Vault with no Home Net item, sign-out signal received | Not tested | **Still unlocked.** Not addressed by this fix |
+| Unlocked Vault with no Home Net item, sign-out signal received | Not tested | **Still unlocked.** Fixed separately in PR #99, see run 3 |
 
 None of the 247 requests in this run contained a marker.
+
+## Vault lock: signing out with the Vault open (run 3)
+
+Same browser and kind of setup, with a production build of PR #99 at `9ba6657`, without #66.
+
+| Check | Result |
+| --- | --- |
+| Ordinary Vault with one note and no Home Net item, sign-out in another tab | Locked; the note was gone from the page |
+| Unlock held at the items response, sign-out in another tab, then released | Stayed locked. Weak evidence: the session had ended, so the next request would have failed anyway |
+
+None of the 132 requests in this run contained a marker.
+
+PR #99 changed after this run and merged as `e518d95` from `59095f4`. The final version has component
+tests but was not rerun in Chrome.
 
 ## Not covered (UNVERIFIED)
 
@@ -72,6 +86,7 @@ None of the 247 requests in this run contained a marker.
 - Back/forward cache restore. Chrome reported `response-cache-control-no-store` for `/ai-guard` and
   reloaded the page instead.
 - A real paste, the real clipboard and a real passkey.
-- Family vaults and emergency contacts.
+- Family vaults and emergency contacts, including an open emergency view at sign-out (component tests only).
+- A setup kit on screen, or a half-typed recovery key, at sign-out (component tests only).
 - Any other browser, any phone, and a production-mode API over HTTPS.
 - What extensions, keyboards or the operating system can read.

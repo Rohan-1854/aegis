@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Browser privacy check, third run (branch `docs/browser-privacy-run3`)
+- Added the Chrome result for the Vault: it locked when signing out in another tab. The final version
+  of that fix has component tests only.
+- The release checklist now asks for a real paste, which hasn't been tried yet.
+
 ## Browser privacy check (branch `docs/browser-privacy-evidence`)
 - Recorded two runs of a [desktop Chrome check](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
   Net with synthetic text: no draft was sent or restored, but drafts stayed visible after
