@@ -14,6 +14,13 @@ Newest first. Each entry matches a commit on GitHub.
 - New dependency: `three` 0.188.0 (MIT), served from Aegis itself. The Archivo font is self-hosted too.
 - UNVERIFIED: real phones, Safari, Firefox and screen readers.
 
+## Browser privacy check (branch `docs/browser-privacy-evidence`)
+- Recorded two runs of a [desktop Chrome check](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
+  Net with synthetic text: no draft was sent or restored, but drafts stayed visible after
+  signing out in another tab (fixed separately). Both release checks stay open; other browsers and
+  phones are untested.
+- Release gate 9 now records the script-integrity and repeat-build findings. It stays open.
+
 ## Signing out locks the Vault in every tab (branch `fix/vault-lock-on-sign-out`)
 - Signing out in one tab now locks an unlocked Vault, and closes an emergency view, in this
   browser's other Aegis tabs. Before, it stayed open for up to 15 minutes without activity.
