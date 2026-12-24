@@ -4,7 +4,8 @@ An end-to-end encrypted place for passwords, cards, notes, emergency info, ID do
 Your browser encrypts item contents before upload. The server still sees metadata such as
 item IDs, versions and timestamps.
 
-- **Unlock:** fingerprint or face (passkey), or your recovery key. Auto-locks after inactivity.
+- **Unlock:** fingerprint or face (passkey), or your recovery key. Auto-locks after inactivity, and when you sign
+  out in any tab of the same browser.
 - **Recovery key:** printed in your Emergency Kit at setup. If you lose every passkey *and* the
   recovery key, nobody (including us) can open the vault.
 - **Files:** up to 25 MB each, 1 GB per family, encrypted before upload.

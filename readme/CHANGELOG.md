@@ -9,6 +9,19 @@ Newest first. Each entry matches a commit on GitHub.
   phones are untested.
 - Release gate 9 now records the script-integrity and repeat-build findings. It stays open.
 
+## Signing out locks the Vault in every tab (branch `fix/vault-lock-on-sign-out`)
+- Signing out in one tab now locks an unlocked Vault, and closes an emergency view, in this
+  browser's other Aegis tabs. Before, it stayed open for up to 15 minutes without activity.
+- An unlock or emergency load still in progress when you sign out can no longer reopen it.
+- A new recovery key on screen, or one you were typing, is removed too.
+
+## Signing out clears your other tabs (branch `fix/cross-tab-sign-out`)
+- Signing out in one tab now also clears an open Home Net draft in this browser's other Aegis tabs.
+  AI Guard drafts will clear the same way once AI Guard is merged. Before, they stayed on screen.
+- A tab that missed the signal checks your session when it is next shown, and clears if you were
+  signed out. Being offline doesn't clear your work.
+- An unlocked Vault in another tab still stays open until it locks itself. That is a separate fix.
+
 ## Private staging guide (PR #95)
 - Added a [loopback staging rehearsal](../docs/PRIVATE-STAGING.md) for synthetic
   data with TLS and SSH forwarding. Execution on a staging host remains UNVERIFIED.
