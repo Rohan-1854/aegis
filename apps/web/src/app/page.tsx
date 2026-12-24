@@ -91,6 +91,12 @@ export default function Home() {
     }
   }
 
+  function skipFilm(e: React.MouseEvent) {
+    e.preventDefault(); // following the link would drop the focus set here
+    document.getElementById("check")?.scrollIntoView();
+    document.getElementById("content")?.focus({ preventScroll: true });
+  }
+
   const edit = (e: React.ChangeEvent<HTMLTextAreaElement>) => { setContent(e.target.value); setSource("paste"); };
   const submit = (e: React.FormEvent) => { e.preventDefault(); check(); };
   const options = (
@@ -139,7 +145,7 @@ export default function Home() {
           <button id="pp" type="button">Play</button>
           <button id="snd" type="button" aria-pressed="false">Turn sound on</button>
           <div className="ch" id="ch" role="group" aria-label="Chapters" />
-          <a href="#check">Skip to the checker</a>
+          <a href="#check" onClick={skipFilm}>Skip to the checker</a>
         </div>
       </section>
 

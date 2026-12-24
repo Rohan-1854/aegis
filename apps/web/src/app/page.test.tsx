@@ -76,6 +76,12 @@ it("sends the visitor's online-checks choice from the first screen", async () =>
   expect(JSON.parse(sent[0]).online).toBe(false);
 });
 
+it("moves to the message field when the film is skipped", async () => {
+  await render();
+  await act(async () => { document.querySelector<HTMLAnchorElement>("#ctl a")!.click(); });
+  expect(document.activeElement?.id).toBe("content");
+});
+
 it("stops the film when leaving the page", async () => {
   await render();
   const signal = createFilm.mock.calls[0][1];

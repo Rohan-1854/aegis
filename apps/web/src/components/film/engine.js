@@ -1053,6 +1053,7 @@ export async function createFilm(family, signal) {
         lv = ck.top < innerHeight * 0.55;
       const goal = lv ? END : target();
       T = rm || force ? goal : dmp(T, goal, 7, dt);
+      if (rm) auto = 0; // reduced motion can be switched on mid-film; never scroll for the visitor then
       if (auto && !force) {
         const m = $("track").offsetHeight - innerHeight;
         auto = Math.min(1, auto + Math.min(0.5, gapS) / 40);
@@ -1417,10 +1418,14 @@ export async function createFilm(family, signal) {
     },
     { passive: true },
   );
+  // Anything the visitor does outside the film's own buttons ends autoplay, or it would pull them back.
+  // Clicks count too: Skip is a link, and assistive tech can click without a pointer or key event.
+  // Capture runs this before a story button starts the film.
   const stop = (e) => {
-    if (e.target.closest && e.target.closest(".ctl")) return;
+    if (e.target.closest?.(e.type === "click" ? ".ctl button" : ".ctl")) return;
     auto = 0;
   };
+  on(window, "click", stop, { capture: true });
   ["wheel", "touchstart", "keydown", "pointerdown"].forEach((e) => on(window, e, stop, { passive: true }));
   const span = () => $("track").offsetHeight - innerHeight;
   const playFrom = () => {
@@ -1437,7 +1442,15 @@ export async function createFilm(family, signal) {
     active = performance.now();
     size();
   };
-  on(q, "change", mode);
+  on(q, "change", () => {
+    // The film's track changes height here: keep the checker where it was, or go back to the opening.
+    const top = () => $("check").getBoundingClientRect().top,
+      was = top();
+    auto = 0;
+    mode();
+    if (was < innerHeight) scrollBy(0, top() - was);
+    else scrollTo(0, 0);
+  });
   mode();
   // Slow devices get a softer picture; a scene nobody has touched for 5 seconds stops moving, so it
   // doesn't distract from reading or drain a battery.
