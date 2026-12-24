@@ -249,12 +249,12 @@ export async function createFilm(family, signal) {
     const H = 170,
       c = document.createElement("canvas"),
       x = c.getContext("2d", { willReadFrequently: true });
-    x.font = font.replace("$", H);
+    x.font = font.replace(/\$/g, H);
     const cap = x.measureText("H").actualBoundingBoxAscent;
     const W = Math.ceil(x.measureText(txt).width) + 24;
     c.width = W;
     c.height = H + 50;
-    x.font = font.replace("$", H);
+    x.font = font.replace(/\$/g, H);
     x.fillStyle = "#fff";
     x.fillText(txt, 10, H + 10);
     const D = x.getImageData(0, 0, W, c.height).data,
