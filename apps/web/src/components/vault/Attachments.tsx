@@ -124,7 +124,7 @@ export function Attachments({ readOnly = false, files, usage, onAttach, onOpen, 
         </ul>
       )}
 
-      {busy && <p role="status" className="mt-3 text-sm text-indigo-700">{busy}</p>}
+      {busy && <p role="status" className="mt-3 text-sm text-brand-700">{busy}</p>}
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
       {preview && (

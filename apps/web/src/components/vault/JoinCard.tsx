@@ -41,36 +41,36 @@ export function JoinCard({ invite, identity, onDone }: Props) {
 
   const unusable = info && (info.expired || info.status === "accepted" || info.status === "member");
   return (
-    <div className="mb-6 rounded-2xl border border-indigo-200 bg-indigo-50 p-5">
+    <div className="mb-6 rounded-2xl border border-brand-200 bg-brand-50 p-5">
       {state === "sent" || info?.status === "accepted_by_you" ? (
         <>
-          <p className="font-semibold text-indigo-900">Request sent ✓</p>
-          <p className="mt-1 text-sm text-indigo-800">
+          <p className="font-semibold text-brand-900">Request sent ✓</p>
+          <p className="mt-1 text-sm text-brand-800">
             You&apos;ll get access to {info?.inviter ?? "their"}&apos;s family vault the next time they open Aegis. It will then show up here automatically.
           </p>
-          <button onClick={dismiss} className="mt-3 text-sm text-indigo-700 hover:underline">OK</button>
+          <button onClick={dismiss} className="mt-3 text-sm text-brand-700 hover:underline">OK</button>
         </>
       ) : (
         <>
-          <p className="font-semibold text-indigo-900">
+          <p className="font-semibold text-brand-900">
             {info ? `${info.inviter} invited you to a family vault` : error ? "Invite" : "Checking invite…"}
           </p>
-          {info?.status === "member" && <p className="mt-1 text-sm text-indigo-800">You&apos;re already in this vault.</p>}
-          {info?.expired && <p className="mt-1 text-sm text-indigo-800">This invite has expired. Ask {info.inviter} for a new one.</p>}
-          {info?.status === "accepted" && <p className="mt-1 text-sm text-indigo-800">This invite was already used by someone else.</p>}
+          {info?.status === "member" && <p className="mt-1 text-sm text-brand-800">You&apos;re already in this vault.</p>}
+          {info?.expired && <p className="mt-1 text-sm text-brand-800">This invite has expired. Ask {info.inviter} for a new one.</p>}
+          {info?.status === "accepted" && <p className="mt-1 text-sm text-brand-800">This invite was already used by someone else.</p>}
           {info && !unusable && (
-            <p className="mt-1 text-sm text-indigo-800">
+            <p className="mt-1 text-sm text-brand-800">
               Joining lets everyone in it see and edit what&apos;s shared there. Your personal vault stays private.
             </p>
           )}
           {error && <p role="alert" className="mt-2 rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
           <div className="mt-3 flex gap-3">
             {info && !unusable && (
-              <button disabled={state === "busy"} onClick={join} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+              <button disabled={state === "busy"} onClick={join} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
                 {state === "busy" ? "Joining…" : "Join"}
               </button>
             )}
-            <button onClick={dismiss} className="rounded-lg border border-indigo-300 px-4 py-2 text-sm text-indigo-800 hover:bg-indigo-100">
+            <button onClick={dismiss} className="rounded-lg border border-brand-300 px-4 py-2 text-sm text-brand-800 hover:bg-brand-100">
               {unusable || error ? "Close" : "Not now"}
             </button>
           </div>

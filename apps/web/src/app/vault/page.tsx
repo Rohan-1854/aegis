@@ -457,7 +457,7 @@ export default function VaultPage() {
         </p>
       )}
       {state.kind !== "loading" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
-        <button className="font-semibold text-indigo-800" aria-expanded={homeOpen}
+        <button className="font-semibold text-brand-800" aria-expanded={homeOpen}
           onClick={() => setHomeOpen(!homeOpen)}>{homeOpen ? "Close Home Net and discard draft" : "Home Net · New inventory"}</button>
         {homeOpen && <HomeNet targets={targets} />}
       </section>}
@@ -571,7 +571,7 @@ function VaultSwitcher({ vaults, current, onSelect, onCreate }: {
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Vaults">
         {vaults.map((v) => (
           <button key={v.info.id} role="tab" aria-selected={v.info.id === current} onClick={() => onSelect(v.info.id)}
-            className={`rounded-full border px-4 py-1.5 text-sm ${v.info.id === current ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}>
+            className={`rounded-full border px-4 py-1.5 text-sm ${v.info.id === current ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}>
             {v.info.kind === "personal" ? "🔒" : "👨‍👩‍👧"} {v.name}
             {v.info.kind === "family" && <span className="ml-1 opacity-75">· {v.info.member_count}</span>}
           </button>
@@ -585,8 +585,8 @@ function VaultSwitcher({ vaults, current, onSelect, onCreate }: {
       {adding && (
         <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2">
           <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sharma family"
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-indigo-500" />
-          <button disabled={busy || !name.trim()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
+          <button disabled={busy || !name.trim()} className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Creating…" : "Create"}
           </button>
           <button type="button" onClick={() => setAdding(false)} className="text-sm text-slate-500 hover:underline">Cancel</button>

@@ -2,6 +2,16 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## New look: the signal film (branch `design/signal-film`)
+- The home page has a new red, black and white design. The checker is on the first screen, and you
+  can play a short 3D film about a bank, parcel or refund scam. It only plays when you ask.
+- The film draws built-in, made-up messages only. Your own message is never passed to it.
+- With reduced motion, or if 3D isn't available, you get a still page with the same checker.
+- A clean result no longer shows a green tick or "Looks OK". It says "No warning signs found".
+- The other pages use the same colours and type, without animation.
+- New dependency: `three` 0.188.0 (MIT), served from Aegis itself. The Archivo font is self-hosted too.
+- UNVERIFIED: real phones, Safari, Firefox and screen readers.
+
 ## Signing out locks the Vault in every tab (branch `fix/vault-lock-on-sign-out`)
 - Signing out in one tab now locks an unlocked Vault, and closes an emergency view, in this
   browser's other Aegis tabs. Before, it stayed open for up to 15 minutes without activity.
