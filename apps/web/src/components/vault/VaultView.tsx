@@ -77,7 +77,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
       <div className="mt-6 grid gap-6 md:grid-cols-[280px_1fr]">
         <aside>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
           <div className="mt-3 flex flex-wrap gap-2">
             {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).filter(t => t !== "homenet").map((t) => (
               <button key={t} onClick={() => setMode({ kind: "new", type: t })}
@@ -89,7 +89,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
             {filtered.map((i) => (
               <li key={i.id}>
                 <button onClick={() => setMode({ kind: "view", id: i.id })}
-                  className={`flex w-full items-center gap-3 p-3 text-left hover:bg-slate-50 ${selected?.id === i.id ? "bg-indigo-50" : ""}`}>
+                  className={`flex w-full items-center gap-3 p-3 text-left hover:bg-slate-50 ${selected?.id === i.id ? "bg-brand-50" : ""}`}>
                   <span aria-hidden>{ITEM_TYPES[i.value.type].icon}</span>
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{i.value.title}</span>
@@ -154,7 +154,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
                       <dt className="text-xs font-medium text-slate-500">{f.label}</dt>
                       <dd className="mt-1 flex items-start gap-2">
                         <span className={`min-w-0 flex-1 break-words ${f.multiline ? "whitespace-pre-wrap" : "font-mono"}`}>
-                          {hidden ? "••••••••••••" : href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:underline">{v}</a> : v}
+                          {hidden ? "••••••••••••" : href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-brand-600 hover:underline">{v}</a> : v}
                         </span>
                         {f.secret && (
                           <button onClick={() => setRevealed((r) => ({ ...r, [key]: !r[key] }))} className="rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100">

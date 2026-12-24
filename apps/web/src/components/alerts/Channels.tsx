@@ -103,7 +103,7 @@ export function Channels() {
                   className="w-36 rounded-lg border border-slate-300 px-3 py-1.5 tracking-widest" />
                 <button disabled={busy || (codes[c.id] ?? "").length !== 10} className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Verify</button>
                 <button type="button" disabled={busy} onClick={() => run(() => alertsApi.resend(c.id), "A new code is on its way. Use the newest email.")}
-                  className="text-sm text-indigo-700 hover:underline">Send a new code</button>
+                  className="text-sm text-brand-700 hover:underline">Send a new code</button>
               </form>
             )}
           </li>
@@ -140,7 +140,7 @@ export function Channels() {
           {cfg && !cfg.telegram ? <p className="mt-3 text-xs text-slate-500">Telegram isn&apos;t set up on this server yet.</p>
             : tgLink ? (
               <p className="mt-3 text-sm">
-                <a href={tgLink} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-700 hover:underline">Open Telegram and press Start →</a>
+                <a href={tgLink} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-700 hover:underline">Open Telegram and press Start →</a>
                 <span className="my-2 block text-xs text-slate-600">Open the link within 15 minutes. Enter the code from your private chat within 10 minutes of receiving it.</span>
                 <input aria-label="Telegram confirmation code" inputMode="numeric" autoComplete="one-time-code"
                   placeholder="8-digit code" maxLength={8} value={tgCode}

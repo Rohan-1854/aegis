@@ -2,6 +2,18 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## New look: the signal film (branch `design/signal-film`)
+- The home page has a new red, black and white design. The checker is on the first screen, and you
+  can play a short 3D film about a bank, parcel or refund scam. It only plays when you ask.
+- The film draws built-in, made-up messages only. Your own message is never passed to it.
+- With reduced motion, or if 3D isn't available, you get a still page with the same checker.
+- "Skip to the checker" ends the film and puts you in the message field. Turning on reduced motion
+  while it plays also stops it, and the page never scrolls by itself after that.
+- A clean result no longer shows a green tick or "Looks OK". It says "No warning signs found".
+- The other pages use the same colours and type, without animation.
+- New dependency: `three` 0.188.0 (MIT), served from Aegis itself. The Archivo font is self-hosted too.
+- UNVERIFIED: real phones, Safari, Firefox and screen readers.
+
 ## Browser privacy check (branch `docs/browser-privacy-evidence`)
 - Recorded two runs of a [desktop Chrome check](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
   Net with synthetic text: no draft was sent or restored, but drafts stayed visible after

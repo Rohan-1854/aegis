@@ -33,7 +33,7 @@ export function AccountRecovery({ setup = false }: { setup?: boolean }) {
 
   const button = "rounded-lg bg-slate-900 px-4 py-2 font-medium text-white disabled:opacity-50";
   if (issued) return (
-    <section className="mt-5 space-y-3 rounded-xl bg-indigo-50 p-4 text-sm">
+    <section className="mt-5 space-y-3 rounded-xl bg-brand-50 p-4 text-sm">
       <h2 className="font-semibold">{setup ? "Save your account recovery code" : "Account recovered"}</h2>
       {!setup && <p>All previous passkeys and sessions have been retired. Unlock your Vault with your separate Vault recovery key, then enable fingerprint unlock with the new passkey.</p>}
       <p>Keep this new code offline. Anyone with it can take over your account. It appears only once.</p>
@@ -47,7 +47,7 @@ export function AccountRecovery({ setup = false }: { setup?: boolean }) {
 
   return (
     <details className="mt-4 text-sm">
-      <summary className="cursor-pointer font-medium text-indigo-700">
+      <summary className="cursor-pointer font-medium text-brand-700">
         {setup ? "Account recovery code" : "Lost every passkey?"}
       </summary>
       <form className="mt-3 space-y-3" autoComplete="off" onSubmit={(event) => {

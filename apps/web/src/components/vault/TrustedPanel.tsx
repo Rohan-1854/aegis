@@ -52,7 +52,7 @@ export function TrustedPanel({ onOpen }: { onOpen: (g: TrustedGrant) => Promise<
               </span>
             </span>
             {g.status === "active" && <button onClick={() => request(g)} className="rounded-lg border border-red-200 px-3 py-1 text-red-700 hover:bg-red-50">Request access</button>}
-            {g.status === "released" && <button onClick={() => open(g)} className="rounded-lg bg-indigo-600 px-3 py-1 font-medium text-white hover:bg-indigo-500">Open</button>}
+            {g.status === "released" && <button onClick={() => open(g)} className="rounded-lg bg-brand-600 px-3 py-1 font-medium text-white hover:bg-brand-500">Open</button>}
           </li>
         ))}
       </ul>

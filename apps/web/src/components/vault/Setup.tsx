@@ -88,7 +88,7 @@ export function VaultSetup({ userId, username, onDone, save }: Props) {
             <li>🧾 You&apos;ll get a <b>recovery key</b>. It&apos;s the only way back in if you lose your passkeys, and we can&apos;t reset it for you.</li>
           </ul>
           <button onClick={begin} disabled={busy}
-            className="mt-6 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="mt-6 w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Creating keys…" : "Create my Vault"}
           </button>
         </>
@@ -98,8 +98,8 @@ export function VaultSetup({ userId, username, onDone, save }: Props) {
         <>
           <h1 className="text-2xl font-bold">Save your Emergency Kit</h1>
           <p className="mt-2 text-slate-600">This recovery key is shown <b>only once</b>. Save it before continuing.</p>
-          <div id="emergency-kit" className="mt-5 rounded-xl border-2 border-dashed border-indigo-300 bg-indigo-50 p-5 print:border-black print:bg-white">
-            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700 print:text-black">Aegis Emergency Kit · {username}</p>
+          <div id="emergency-kit" className="mt-5 rounded-xl border-2 border-dashed border-brand-300 bg-brand-50 p-5 print:border-black print:bg-white">
+            <p className="text-xs font-semibold uppercase tracking-wide text-brand-700 print:text-black">Aegis Emergency Kit · {username}</p>
             <p className="mt-3 select-all break-all font-mono text-xl font-bold tracking-wider text-slate-900">{kit.recoveryKey}</p>
             <p className="mt-3 text-xs text-slate-600">Unlocks your vault if you lose your passkeys. Aegis cannot reset it. Never share it.</p>
           </div>
@@ -107,12 +107,12 @@ export function VaultSetup({ userId, username, onDone, save }: Props) {
             <button onClick={download} className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-100">Download</button>
             <button onClick={() => { window.print(); setSaved(true); }} className="rounded-xl border border-slate-300 bg-white px-4 py-2 font-medium hover:bg-slate-100">Print</button>
             <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="h-4 w-4 accent-indigo-600" />
+              <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="h-4 w-4 accent-brand-600" />
               I wrote it down / saved it
             </label>
           </div>
           <button onClick={() => { setStep("confirm"); setError(null); }} disabled={!saved}
-            className="mt-6 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50 print:hidden">
+            className="mt-6 w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50 print:hidden">
             Continue
           </button>
         </>
@@ -123,11 +123,11 @@ export function VaultSetup({ userId, username, onDone, save }: Props) {
           <h1 className="text-2xl font-bold">Check you saved it</h1>
           <p className="mt-2 text-slate-600">Type the <b>last 4 characters</b> of your recovery key, from your saved copy.</p>
           <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={4} autoComplete="off" spellCheck={false}
-            className="mt-4 w-40 rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-xl uppercase tracking-widest outline-none focus:border-indigo-500" />
+            className="mt-4 w-40 rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-xl uppercase tracking-widest outline-none focus:border-brand-500" />
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setStep("kit")} className="rounded-xl border border-slate-300 px-4 py-3 font-medium hover:bg-slate-100">Back</button>
             <button type="submit" disabled={busy || confirm.length !== 4}
-              className="flex-1 rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+              className="flex-1 rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
               {busy ? "Creating vault…" : "Create Vault"}
             </button>
           </div>

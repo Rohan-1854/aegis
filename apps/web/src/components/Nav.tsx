@@ -29,6 +29,8 @@ export function notifySignedOut() {
   channel.close();
 }
 
+const LINK = "inline-flex min-h-11 items-center underline-offset-8 hover:underline";
+
 export function Nav() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   const [unread, setUnread] = useState<{ count: number; high: number }>({ count: 0, high: 0 });
@@ -76,33 +78,33 @@ export function Nav() {
   }, [me]);
 
   return (
-    <header className="border-b border-slate-200 bg-white print:hidden">
-      <nav className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-        <Link href="/" className="flex items-center gap-2 font-semibold text-slate-900">
-          <span aria-hidden className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-600 text-white">◆</span>
+    <header className="site-nav bg-ink text-white print:hidden">
+      <nav className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-6 px-4 py-2">
+        <Link href="/" className="flex min-h-11 items-center gap-2 text-xl font-bold">
+          <svg aria-hidden="true" width="26" height="26" viewBox="0 0 26 26"><path d="M8 0h10l8 8v10l-8 8H8l-8-8V8z" fill="currentColor" /></svg>
           Aegis
         </Link>
-        <div className="flex items-center gap-4 text-sm">
-          <Link href="/" className="text-slate-600 hover:text-slate-900">Scam Check</Link>
-          {me && <Link href="/vault" className="text-slate-600 hover:text-slate-900">Vault</Link>}
-          {me && <Link href="/sites" className="text-slate-600 hover:text-slate-900">Site Scan</Link>}
-          {me && <Link href="/code" className="text-slate-600 hover:text-slate-900">Code Guard</Link>}
+        <div className="flex flex-wrap items-center gap-x-5 text-base font-semibold">
+          <Link href="/" className={LINK}>Scam Check</Link>
+          {me && <Link href="/vault" className={LINK}>Vault</Link>}
+          {me && <Link href="/sites" className={LINK}>Site Scan</Link>}
+          {me && <Link href="/code" className={LINK}>Code Guard</Link>}
           {me && (
-            <Link href="/alerts" aria-label={`Alerts${unread.count ? `, ${unread.count} unread` : ""}`} className="relative text-slate-600 hover:text-slate-900">
-              <span aria-hidden>🔔</span>
+            <Link href="/alerts" aria-label={`Alerts${unread.count ? `, ${unread.count} unread` : ""}`} className={`relative ${LINK}`}>
+              <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M6 17V10a6 6 0 0 1 12 0v7l2 2H4zM10 22h4" /></svg>
               {unread.count > 0 && (
-                <span className={`absolute -right-2.5 -top-2 min-w-4 rounded-full px-1 text-center text-[10px] font-bold leading-4 text-white ${unread.high ? "bg-red-600" : "bg-indigo-600"}`}>
+                <span className={`absolute -right-2.5 top-0.5 min-w-5 px-1 text-center text-xs font-bold leading-5 ${unread.high ? "bg-signal text-white" : "bg-white text-ink"}`}>
                   {unread.count > 9 ? "9+" : unread.count}
                 </span>
               )}
             </Link>
           )}
           {me ? (
-            <Link href="/dashboard" className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-700">
+            <Link href="/dashboard" className="inline-flex min-h-11 items-center bg-white px-4 text-ink hover:bg-brand-100">
               {me.display_name}
             </Link>
           ) : me === null ? (
-            <Link href="/login" className="rounded-lg bg-slate-900 px-3 py-1.5 font-medium text-white hover:bg-slate-700">
+            <Link href="/login" className="inline-flex min-h-11 items-center bg-white px-4 text-ink hover:bg-brand-100">
               Sign in
             </Link>
           ) : null}

@@ -89,7 +89,7 @@ export default function Dashboard() {
       ))}
 
       <section className="mt-8 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-2xl bg-indigo-600 p-6 text-white sm:col-span-1">
+        <div className="rounded-2xl bg-brand-600 p-6 text-white sm:col-span-1">
           <p className="text-sm opacity-80">Security Score</p>
           <p className="mt-2 text-5xl font-bold">{score ? score.score : "—"}<span className="text-xl opacity-70"> / 100</span></p>
           <ul className="mt-3 space-y-1 text-xs opacity-90">
@@ -104,7 +104,7 @@ export default function Dashboard() {
             {score?.parts.filter((p) => p.tip).map((p) => (
               <li key={p.id} className="flex items-start gap-2">
                 <span className="text-amber-500">!</span>
-                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : "/vault"} className="text-indigo-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link>}</span>
+                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : "/vault"} className="text-brand-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link>}</span>
               </li>
             ))}
             {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}
@@ -117,7 +117,7 @@ export default function Dashboard() {
       <section className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {MODULES.map((m) => {
           const card = (
-            <div className={`h-full rounded-2xl border p-5 ${m.status === "live" ? "border-indigo-300 bg-white hover:shadow" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
+            <div className={`h-full rounded-2xl border p-5 ${m.status === "live" ? "border-brand-300 bg-white hover:shadow" : "border-slate-200 bg-slate-100 text-slate-500"}`}>
               <div className="flex items-center justify-between">
                 <p className="font-semibold">{m.name}</p>
                 <span className={`rounded-full px-2 py-0.5 text-xs ${m.status === "live" ? "bg-emerald-100 text-emerald-800" : "bg-slate-200"}`}>{m.status === "live" ? "Live" : m.status}</span>
@@ -133,7 +133,7 @@ export default function Dashboard() {
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Recent activity</h2>
-            <button onClick={revokeOthers} className="text-sm text-indigo-600 hover:underline">Sign out other devices</button>
+            <button onClick={revokeOthers} className="text-sm text-brand-600 hover:underline">Sign out other devices</button>
           </div>
           {notice && <p className="mt-2 text-sm text-emerald-700">{notice}</p>}
           <ul className="mt-4 divide-y divide-slate-100 text-sm">
