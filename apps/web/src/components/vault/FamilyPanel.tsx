@@ -135,7 +135,7 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
     <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">👨‍👩‍👧 People in this vault</h2>
-        {owner && !vault.needs_rotation && <button disabled={!!busy} onClick={invite} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50">+ Invite someone</button>}
+        {owner && !vault.needs_rotation && <button disabled={!!busy} onClick={invite} className="rounded-lg bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-500 disabled:opacity-50">+ Invite someone</button>}
       </div>
 
       {owner && vault.needs_rotation && <div className="mt-4 space-y-3 rounded-lg bg-amber-50 p-4">
@@ -156,14 +156,14 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
       </div>}
 
       {link && !vault.needs_rotation && (
-        <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-          <p className="font-medium text-indigo-900">Send this link to the person you&apos;re inviting</p>
-          <p className="mt-1 text-indigo-800">Send it privately (in person, WhatsApp, SMS). It works once and expires {new Date(link.expiresAt).toLocaleDateString()}. The secret part after &quot;#&quot; never reaches our servers.</p>
+        <div className="mt-4 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <p className="font-medium text-brand-900">Send this link to the person you&apos;re inviting</p>
+          <p className="mt-1 text-brand-800">Send it privately (in person, WhatsApp, SMS). It works once and expires {new Date(link.expiresAt).toLocaleDateString()}. The secret part after &quot;#&quot; never reaches our servers.</p>
           <div className="mt-3 flex gap-2">
-            <input readOnly value={link.url} onFocus={(e) => e.target.select()} className="w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 font-mono text-xs" />
-            <button onClick={copyLink} className="whitespace-nowrap rounded-lg bg-indigo-600 px-3 text-white hover:bg-indigo-500">{copied ? "Copied ✓" : "Copy"}</button>
+            <input readOnly value={link.url} onFocus={(e) => e.target.select()} className="w-full rounded-lg border border-brand-200 bg-white px-3 py-2 font-mono text-xs" />
+            <button onClick={copyLink} className="whitespace-nowrap rounded-lg bg-brand-600 px-3 text-white hover:bg-brand-500">{copied ? "Copied ✓" : "Copy"}</button>
           </div>
-          <p className="mt-2 text-xs text-indigo-700">After they accept, they get access the next time you open your vault. Aegis checks the link&apos;s secret first, so nobody else can sneak in.</p>
+          <p className="mt-2 text-xs text-brand-700">After they accept, they get access the next time you open your vault. Aegis checks the link&apos;s secret first, so nobody else can sneak in.</p>
         </div>
       )}
 
@@ -202,7 +202,7 @@ export function FamilyPanel({ vault, name, vaultKey, identity, onChanged, onGone
         </>
       )}
 
-      {busy && <p role="status" className="mt-3 text-indigo-700">{busy}</p>}
+      {busy && <p role="status" className="mt-3 text-brand-700">{busy}</p>}
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-red-700">{error}</p>}
 
       <div className="mt-5 border-t border-slate-100 pt-4">

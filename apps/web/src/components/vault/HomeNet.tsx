@@ -13,7 +13,7 @@ export type Target = {
 };
 type Props = { targets: Target[]; item?: ItemValue; readOnly?: boolean };
 const input = "min-w-0 rounded-lg border border-slate-300 bg-white p-2 text-sm";
-const button = "rounded-lg border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-800 disabled:opacity-50";
+const button = "rounded-lg border border-brand-200 px-3 py-2 text-sm font-semibold text-brand-800 disabled:opacity-50";
 
 export function HomeNet({ targets, item, readOnly }: Props) {
   const initial = item ? parseHome(item) : empty();
@@ -145,13 +145,13 @@ function InventoryEditor({ initial, targets, readOnly, editing }: Omit<Props,"it
             {answers.map(a => <option key={a}>{a}</option>)}
           </select>
         </label>
-        <a className="text-sm text-indigo-700 underline" href={url} target="_blank" rel="noreferrer">
+        <a className="text-sm text-brand-700 underline" href={url} target="_blank" rel="noreferrer">
           {url.includes("cisa.gov") ? "CISA (archived)" : "NCSC"}</a>
       </div>)}
       <p>Not yet or not sure · {outstanding.length}. Unanswered · {checks.length - Object.keys(data.checklist).length}.</p>
       {outstanding.map(([id,text,url]) => <a key={id} className="block text-sm underline" href={url} target="_blank" rel="noreferrer">{text}</a>)}
     </fieldset>
-    {!readOnly && <fieldset disabled={saving} className="space-y-3 rounded-xl bg-indigo-50 p-4">
+    {!readOnly && <fieldset disabled={saving} className="space-y-3 rounded-xl bg-brand-50 p-4">
       <legend className="font-semibold">Optional encrypted save</legend>
       {targets.length ? <label className="grid gap-2">Destination
         <select className={input} value={targetId} onChange={e => void choose(e.target.value)}>

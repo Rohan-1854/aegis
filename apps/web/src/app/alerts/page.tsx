@@ -48,7 +48,7 @@ export default function AlertsPage() {
       <section className="mt-6">
         <div className="flex items-center justify-between">
           <h2 className="text-xl font-semibold">Recent {unread > 0 && <span className="text-base font-normal text-slate-500">({unread} unread)</span>}</h2>
-          {unread > 0 && <button onClick={markAll} className="text-sm text-indigo-700 hover:underline">Mark all as read</button>}
+          {unread > 0 && <button onClick={markAll} className="text-sm text-brand-700 hover:underline">Mark all as read</button>}
         </div>
         <ul className="mt-3 space-y-2">
           {items?.map((a) => (
@@ -56,7 +56,7 @@ export default function AlertsPage() {
               <button onClick={() => open(a)} className={`w-full rounded-xl border p-4 text-left hover:shadow-sm ${TONE[a.severity]} ${a.read ? "opacity-70" : ""}`}>
                 <div className="flex items-start justify-between gap-3">
                   <p className={a.read ? "font-medium" : "font-semibold"}>
-                    {!a.read && <span aria-label="unread" className="mr-2 inline-block h-2 w-2 rounded-full bg-indigo-600 align-middle" />}
+                    {!a.read && <span aria-label="unread" className="mr-2 inline-block h-2 w-2 rounded-full bg-brand-600 align-middle" />}
                     {a.severity === "high" && "⚠️ "}{a.title}
                   </p>
                   <time className="shrink-0 text-xs text-slate-500">{new Date(a.at).toLocaleString()}</time>
@@ -70,7 +70,7 @@ export default function AlertsPage() {
           ))}
           {items && !items.length && (
             <li className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-slate-500">
-              No alerts yet. That&apos;s good news. Set up where to get them below, then <Link href="/dashboard" className="text-indigo-700 hover:underline">back to the dashboard</Link>.
+              No alerts yet. That&apos;s good news. Set up where to get them below, then <Link href="/dashboard" className="text-brand-700 hover:underline">back to the dashboard</Link>.
             </li>
           )}
         </ul>

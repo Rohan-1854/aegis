@@ -36,7 +36,7 @@ export function VaultUnlock({ hasPasskeyUnlock, onPasskey, onRecovery }: Props) 
         <>
           <p className="mt-2 text-slate-600">Unlock with the same fingerprint, face or PIN you use to sign in.</p>
           <button onClick={() => run(onPasskey)} disabled={busy}
-            className="mt-6 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="mt-6 w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Waiting for your passkey…" : "Unlock with fingerprint / face"}
           </button>
           <button onClick={() => { setMode("recovery"); setError(null); }} className="mt-4 w-full text-sm text-slate-500 hover:underline">
@@ -49,13 +49,13 @@ export function VaultUnlock({ hasPasskeyUnlock, onPasskey, onRecovery }: Props) 
           <label htmlFor="rk" className="sr-only">Recovery key</label>
           <input id="rk" autoFocus value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" spellCheck={false}
             placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-            className="mt-4 w-full rounded-lg border border-slate-300 px-3 py-3 font-mono uppercase tracking-wider outline-none focus:border-indigo-500" />
+            className="mt-4 w-full rounded-lg border border-slate-300 px-3 py-3 font-mono uppercase tracking-wider outline-none focus:border-brand-500" />
           <label className="mt-3 flex items-start gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={enrol} onChange={(e) => setEnrol(e.target.checked)} className="mt-0.5 h-4 w-4 accent-indigo-600" />
+            <input type="checkbox" checked={enrol} onChange={(e) => setEnrol(e.target.checked)} className="mt-0.5 h-4 w-4 accent-brand-600" />
             <span>Also set up <b>fingerprint / face unlock</b> on this device, so I won&apos;t need this key next time</span>
           </label>
           <button type="submit" disabled={busy || key.trim().length < 32}
-            className="mt-4 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="mt-4 w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Unlocking…" : "Unlock"}
           </button>
           {hasPasskeyUnlock && (

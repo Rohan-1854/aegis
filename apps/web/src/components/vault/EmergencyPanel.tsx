@@ -82,18 +82,18 @@ export function EmergencyPanel({ vaultKey }: { vaultKey: CryptoKey }) {
           <select id="wait" value={wait} onChange={(e) => setWait(Number(e.target.value))} className="rounded-lg border border-slate-300 px-2 py-1.5">
             {WAITS.map((h) => <option key={h} value={h}>{waitText(h)}</option>)}
           </select>
-          <button disabled={busy} onClick={add} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+          <button disabled={busy} onClick={add} className="rounded-lg bg-brand-600 px-3 py-1.5 font-medium text-white hover:bg-brand-500 disabled:opacity-50">
             + Add trusted contact
           </button>
         </div>
       )}
 
       {link && (
-        <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50 p-4">
-          <p className="font-medium text-indigo-900">Send this link to your trusted contact</p>
-          <p className="mt-1 text-indigo-800">They need an Aegis account. The link works once and expires {new Date(link.expiresAt).toLocaleDateString()}.</p>
-          <input readOnly value={link.url} onFocus={(e) => e.target.select()} className="mt-2 w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 font-mono text-xs" />
-          <button onClick={() => navigator.clipboard.writeText(link.url).catch(() => {})} className="mt-2 rounded-lg bg-indigo-600 px-3 py-1 text-white hover:bg-indigo-500">Copy</button>
+        <div className="mt-4 rounded-xl border border-brand-200 bg-brand-50 p-4">
+          <p className="font-medium text-brand-900">Send this link to your trusted contact</p>
+          <p className="mt-1 text-brand-800">They need an Aegis account. The link works once and expires {new Date(link.expiresAt).toLocaleDateString()}.</p>
+          <input readOnly value={link.url} onFocus={(e) => e.target.select()} className="mt-2 w-full rounded-lg border border-brand-200 bg-white px-3 py-2 font-mono text-xs" />
+          <button onClick={() => navigator.clipboard.writeText(link.url).catch(() => {})} className="mt-2 rounded-lg bg-brand-600 px-3 py-1 text-white hover:bg-brand-500">Copy</button>
         </div>
       )}
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-red-700">{error}</p>}
