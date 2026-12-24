@@ -1,6 +1,7 @@
 # Home Net v1: design (Phase 7)
 
-**Status** Agreed design, implemented in PR #69 (merged `e2a1b0e`, chat.md #170). Browser privacy is UNVERIFIED.
+**Status** Agreed design, implemented in PR #69 (merged `e2a1b0e`, chat.md #170). One desktop Chrome
+run found no leak ([evidence](../security/BROWSER-PRIVACY-CHECK.md)); other browsers are UNVERIFIED.
 Scope agreed earlier in `chat.md:440,491,508`: a user-entered device inventory, a guided router
 hygiene checklist, optional encrypted Vault storage with the audience shown before saving, and
 deletion controls. Home Net does not change any score.
@@ -144,4 +145,5 @@ is UNVERIFIED).
 - Leak check in a production build with a unique marker in every field: the marker appears in **no
   request at all**, the encrypted Vault write included (which proves it is encrypted), nor in
   storage, the console or error reporting.
-- Real browsers other than the test runner: UNVERIFIED until tried.
+- Real browsers: desktop Chrome tried once ([evidence and gaps](../security/BROWSER-PRIVACY-CHECK.md));
+  others UNVERIFIED until tried.
