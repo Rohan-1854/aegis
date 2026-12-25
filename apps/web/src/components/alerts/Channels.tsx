@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { alertsApi, currentEndpoint, disablePushHere, enablePush, pushSupported, type AlertConfig, type Channel, type Severity } from "@/lib/alerts/api";
 
 const LEVELS: { value: Severity; label: string }[] = [
@@ -10,7 +10,11 @@ const LEVELS: { value: Severity; label: string }[] = [
 ];
 const ICON = { email: "✉️", telegram: "✈️", push: "🔔" } as const;
 
+const never = () => () => {}; // browser support doesn't change while the page is open
+
 export function Channels() {
+  // null on the server and in the first render, which must match; then the real answer.
+  const push = useSyncExternalStore<boolean | null>(never, pushSupported, () => null);
   const [cfg, setCfg] = useState<AlertConfig | null>(null);
   const [list, setList] = useState<Channel[]>([]);
   const [here, setHere] = useState<string | null>(null);
@@ -115,9 +119,9 @@ export function Channels() {
         <div className="rounded-xl bg-slate-50 p-4">
           <p className="font-medium">🔔 This browser or phone</p>
           <p className="mt-1 text-xs text-slate-600">Pop-up notifications, even when Aegis isn&apos;t open.</p>
-          {!pushSupported() ? <p className="mt-3 text-xs text-slate-500">Not supported here. On iPhone, add Aegis to your Home Screen first.</p>
+          {push === false ? <p className="mt-3 text-xs text-slate-500">Not supported here. On iPhone, add Aegis to your Home Screen first.</p>
             : pushHere ? <p className="mt-3 text-sm text-emerald-700">✓ On for this browser</p>
-            : <button disabled={busy || !cfg} onClick={() => run(() => enablePush(cfg!.push_key), "Notifications are on for this browser.")}
+            : <button disabled={busy || !cfg || !push} onClick={() => run(() => enablePush(cfg!.push_key), "Notifications are on for this browser.")}
                 className="mt-3 rounded-lg bg-slate-900 px-3 py-1.5 text-sm text-white disabled:opacity-50">Turn on</button>}
         </div>
         <form className="rounded-xl bg-slate-50 p-4" onSubmit={(e) => {
