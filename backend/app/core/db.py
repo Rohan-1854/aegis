@@ -141,6 +141,22 @@ _connect_args = {"check_same_thread": False} if _database_url.drivername.startsw
 engine = create_engine(_database_url, connect_args=_connect_args, pool_pre_ping=True, hide_parameters=True)
 
 if _settings.database_url.startswith("sqlite"):
+    from sqlalchemy.dialects.sqlite import DATETIME
+
+    class _UtcDateTime(DATETIME):
+        """SQLite forgets the time zone. Everything is stored in UTC, so say so when reading it back:
+        otherwise the browser shows UTC as if it were local time. PostgreSQL keeps the zone itself."""
+
+        def result_processor(self, dialect, coltype):
+            parse = super().result_processor(dialect, coltype)
+
+            def process(value):
+                dt = parse(value) if parse else value
+                return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+            return process
+
+    engine.dialect.colspecs = {**engine.dialect.colspecs, DateTime: _UtcDateTime}
+
     @event.listens_for(engine, "connect")
     def _sqlite_pragmas(dbapi_conn, _):  # pragma: no cover - trivial
         cur = dbapi_conn.cursor()

@@ -16,6 +16,9 @@
   --color-brand-800: #1d1719;
   --color-brand-900: #0a0607;
   --color-brand-950: #0a0607;
+  /* Dark enough to read on paper (4.5:1), and ink instead of navy. */
+  --color-slate-500: #596579;
+  --color-slate-900: #0a0607;
   --radius-sm: 0;
   --radius-md: 0;
   --radius-lg: 0;
@@ -33,6 +36,16 @@
 
 body {
   font-family: var(--font-archivo), system-ui, sans-serif;
+}
+
+/* Fingers need about 44px. A mouse can manage with less. */
+@media (max-width: 767px), (pointer: coarse) {
+  main :is(button, select, input:not([type="checkbox"], [type="radio"], [type="file"])) {
+    min-height: 2.75rem;
+  }
+  main summary {
+    padding-block: 0.75rem;
+  }
 }
 
 :focus-visible {

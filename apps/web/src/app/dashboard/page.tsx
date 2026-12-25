@@ -107,15 +107,15 @@ export default function Dashboard() {
         <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:col-span-2">
           <p className="font-semibold">Things to do</p>
           <ul className="mt-3 space-y-2 text-sm">
-            <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Account protected by a passkey</li>
+            <li className="flex items-center gap-2"><span className="text-emerald-700">✓</span> Account protected by a passkey</li>
             {score?.parts.filter((p) => p.tip).map((p) => (
               <li key={p.id} className="flex items-start gap-2">
-                <span className="text-amber-500">!</span>
+                <span className="text-amber-700">!</span>
                 <span>{p.tip} <Link href={p.id === "passkeys" ? "#passkeys" : p.id === "site" ? "/sites" : "/vault"} className="text-brand-600 hover:underline">{p.id === "passkeys" ? "Go to Your passkeys →" : p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link></span>
               </li>
             ))}
-            {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}
-            <li className="flex items-center gap-2"><span className="text-slate-400">○</span> Try Scam Check on a message you weren&apos;t sure about</li>
+            {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-700">✓</span> Everything we can check looks good.</li>}
+            <li className="flex items-center gap-2"><span className="text-slate-500">○</span> Try Scam Check on a message you weren&apos;t sure about</li>
           </ul>
         </div>
       </section>
@@ -150,7 +150,7 @@ export default function Dashboard() {
                   <span className={a.outcome === "failure" ? "text-red-600" : ""}>{a.description}{a.outcome === "failure" ? " (failed)" : ""}</span>
                   <span className="block text-xs text-slate-500">{describeDevice(a.user_agent)} · {a.ip}</span>
                 </span>
-                <time className="shrink-0 text-xs text-slate-500">{new Date(a.at + (a.at.endsWith("Z") || a.at.includes("+") ? "" : "Z")).toLocaleString()}</time>
+                <time className="shrink-0 text-xs text-slate-500">{new Date(a.at).toLocaleString()}</time>
               </li>
             ))}
           </ul>

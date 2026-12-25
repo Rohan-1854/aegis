@@ -249,6 +249,11 @@ async function journey() {
   await sees("Fingerprint / face unlock is on");
   step("lost every passkey, recovered the account, and opened the Vault with its own recovery key");
 
+  expected.push({ path: "/no-such-page", status: 404 });
+  await open("/no-such-page");
+  await sees("This page doesn't exist"); // blocked styles would show up in `problems`
+  step("a wrong link gets a proper page");
+
   const sent = bodies.map((b) => b.url + b.text).join("\n");
   for (const [what, value] of [["the saved password", SECRET], ["the Vault recovery key", vaultKey], ["the Vault recovery key", vaultKey.replaceAll("-", "")]])
     check(!sent.includes(value), `${what} was sent to the server`);

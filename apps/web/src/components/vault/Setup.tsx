@@ -122,7 +122,7 @@ export function VaultSetup({ userId, username, onDone, save }: Props) {
         <form onSubmit={(e) => { e.preventDefault(); finish(); }}>
           <h1 className="text-2xl font-bold">Check you saved it</h1>
           <p className="mt-2 text-slate-600">Type the <b>last 4 characters</b> of your recovery key, from your saved copy.</p>
-          <input autoFocus value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={4} autoComplete="off" spellCheck={false}
+          <input autoFocus aria-label="Last 4 characters of your recovery key" value={confirm} onChange={(e) => setConfirm(e.target.value)} maxLength={4} autoComplete="off" spellCheck={false}
             className="mt-4 w-40 rounded-lg border border-slate-300 px-3 py-2 text-center font-mono text-xl uppercase tracking-widest outline-none focus:border-brand-500" />
           <div className="mt-6 flex gap-3">
             <button type="button" onClick={() => setStep("kit")} className="rounded-xl border border-slate-300 px-4 py-3 font-medium hover:bg-slate-100">Back</button>
