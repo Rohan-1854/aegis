@@ -20,6 +20,10 @@ PUMPS = {
     "spaces": " ", "tabs_nl": "\t\n", "digits": "1", "unicode_label": "\u00e9", "unicode_dot": "\u00e9.",
     "www": "www.", "scheme": "http://", "hxxp": "hxxp://", "brackets": "[.]", "upi": "upi://pay?",
     "account": "account ", "href": "href=", "at": "a@", "pay": "pay ", "parcel": "parcel ",
+    # Words from patterns.py that start a bounded gap or a "these near each other" rule.
+    "otp": "otp ", "otp_share": "otp share ", "do_not": "do not ", "is_your": "is your ", "apk": "a.apk ", "vip": "vip a ",
+    "will_be": "will be a ", "or_we_will": "or we will ", "power_cut": "power disconnect ", "call": "call ", "phone": "9876543210 ",
+    "i_am": "i am a ", "press": "press 1 ", "mistake": "by mistake send back ", "hindi_cut": "बिजली काट ", "hindi_otp": "ओटीपी साझा ",
 }
 END = "\x00!"
 EMAIL_HEAD = ("From: Bank <alerts@example.com>\nTo: you@example.org\nSubject: notice\n"

@@ -85,7 +85,7 @@ export function ScamResult({ result }: { result: ScanResult }) {
         </span>
         <div className="flex-1">
           <p className="text-sm font-semibold text-slate-700">
-            {v.label} · risk {result.score}/100 · {{ email: "email", message: "message", qr: "QR code" }[result.input_kind]} checked
+            {result.verdict === "no_red_flags" && result.signals.length > 0 ? "Something to check" : v.label} · risk {result.score}/100 · {{ email: "email", message: "message", qr: "QR code" }[result.input_kind]} checked
           </p>
           <h2 className="mt-1 text-3xl leading-none font-bold tracking-tight">{result.headline}</h2>
           <p className="mt-1 text-slate-700">{result.summary}</p>
@@ -94,7 +94,7 @@ export function ScamResult({ result }: { result: ScanResult }) {
 
       {result.signals.length > 0 && (
         <div className="mt-6">
-          <h3 className="font-semibold">Why we think so</h3>
+          <h3 className="font-semibold">{result.verdict === "no_red_flags" ? "What we noticed" : "Why we think so"}</h3>
           <ul className="mt-3 space-y-3">
             {result.signals.map((s) => (
               <li key={s.id} className="rounded-xl bg-white p-4 shadow-sm">

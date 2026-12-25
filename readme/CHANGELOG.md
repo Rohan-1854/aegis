@@ -2,6 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Scam Check catches far more scams, with fewer false alarms (branch `fix/scam-coverage`)
+- Tests with realistic messages showed that Scam Check missed many common Indian scams. It now knows fake
+  power cuts, "my new number", WhatsApp jobs, guaranteed profits, blackmail, APK files, customs gifts and more,
+  including common Hindi and Hinglish wording.
+- It no longer calls real bank addresses such as `sbi.bank.in` fake, or real sites such as finance.com.
+- A normal OTP message ("482913 is your OTP, do not share it") is no longer marked suspicious.
+- It still misses some scams. On messages it had never seen, it caught 10 of 16 in the last round. The result
+  screen now says it can miss things, and [scam-check.md](scam-check.md) has all the numbers.
+
 ## Screen review: phones, contrast and error pages (branch `fix/screen-review`)
 - Every screen was checked at phone, tablet and desktop widths. Buttons and fields are now big enough
   to tap on a phone, faint grey text is darker, and two Vault fields have names for screen readers.
