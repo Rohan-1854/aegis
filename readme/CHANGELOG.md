@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Alerts page error on load (branch `fix/alerts-hydration`)
+- The Alerts page no longer logs a React error each time it loads. The server guessed that
+  notifications weren't supported; now the page waits until your browser can answer.
+
 ## New look: the signal film (branch `design/signal-film`)
 - The home page has a new red, black and white design. The checker is on the first screen, and you
   can play a short 3D film about a bank, parcel or refund scam. It only plays when you ask.
