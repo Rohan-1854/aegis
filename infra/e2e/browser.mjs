@@ -45,7 +45,10 @@ chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
       const i = expected.findIndex((e) => url.endsWith(e.path) && text.includes(String(e.status)));
       if (i >= 0) expected.splice(i, 1); else problems.push(`${text} ${url.replace(BASE, "")}`);
     } else if (m.method === "Runtime.consoleAPICalled" && ["error", "warning"].includes(m.params.type)) {
-      problems.push(`console: ${m.params.args.map((a) => a.value ?? a.description).join(" ").slice(0, 300)}`);
+      const text = m.params.args.map((a) => a.value ?? a.description).join(" ");
+      // CI machines have no graphics chip. The home page then shows its still version, by design.
+      if (/^THREE\.WebGLRenderer: .*(context could not be created|Error creating WebGL context)/.test(text)) continue;
+      problems.push(`console: ${text.slice(0, 300)}`);
     } else if (m.method === "Network.requestWillBeSent") {
       const { url, method, postData = "" } = m.params.request;
       if (!url.startsWith(BASE) && !/^(data|blob|about):/.test(url)) problems.push(`outside request: ${url}`);
