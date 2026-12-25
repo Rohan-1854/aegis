@@ -31,16 +31,3 @@ export function generatePassword({ length, symbols }: GenOptions = { length: 20,
   }
   return chars.join("");
 }
-
-/** Rough strength estimate for feedback (bits of entropy for random-looking strings). */
-export function strength(pw: string): { label: "Weak" | "Okay" | "Strong" | "Excellent"; bits: number } {
-  let pool = 0;
-  if (/[a-z]/.test(pw)) pool += 26;
-  if (/[A-Z]/.test(pw)) pool += 26;
-  if (/[0-9]/.test(pw)) pool += 10;
-  if (/[^a-zA-Z0-9]/.test(pw)) pool += 20;
-  const unique = new Set(pw).size;
-  const bits = Math.round(Math.min(pw.length, unique * 1.5) * Math.log2(Math.max(pool, 1)));
-  const label = bits < 40 ? "Weak" : bits < 65 ? "Okay" : bits < 90 ? "Strong" : "Excellent";
-  return { label, bits };
-}

@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Weak passwords are called weak (branch `fix/password-strength`)
+- The Vault called passwords like `Password@123` "Strong" because it only counted kinds of characters. It now
+  sees common words, names, years, keyboard runs and swaps like `@` for `a`.
+- Your Security Score may drop if you have saved passwords like that. Use the generator to replace them.
+- AI Guard has its own [guide](ai-guard.md).
+
 ## AI Guard spots more private details (branch `fix/ai-guard-coverage`)
 - It now also points out phone, card, Aadhaar and PAN-like numbers, UPI IDs, passwords inside links, more kinds
   of AI and payment keys, and passwords written as `DB_PASSWORD=...` or "my password is ...".

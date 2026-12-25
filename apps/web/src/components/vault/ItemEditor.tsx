@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { generatePassword, strength } from "@/lib/vault/generator";
+import { generatePassword } from "@/lib/vault/generator";
+import { strength } from "@/lib/vault/strength";
 import { ITEM_TYPES, type ItemType, type ItemValue } from "@/lib/vault/items";
 
 interface Props {
