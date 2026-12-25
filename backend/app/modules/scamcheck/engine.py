@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 import tldextract
 
-from app.modules.scamcheck import data
+from app.modules.scamcheck import data, patterns
 
 _extract = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)  # bundled PSL snapshot, offline
 
@@ -134,7 +134,15 @@ def _scripts(s: str) -> set[str]:
     return out
 
 
+def _reserved(host: str) -> bool:
+    """Names that scammers can't register: .bank.in is issued only to banks, by IDRBT for the RBI
+    (circular RBI/2025-26/28), and .gov.in / .nic.in only to government bodies."""
+    return host.lower().rstrip(".").endswith((".bank.in", ".gov.in", ".nic.in"))
+
+
 def registered_domain(host: str) -> str:
+    if host.lower().rstrip(".").endswith(".bank.in"):  # newer than the bundled suffix list
+        return ".".join(host.lower().rstrip(".").split(".")[-3:])
     ext = _extract(host)
     return ".".join(p for p in (ext.domain, ext.suffix) if p).lower()
 
@@ -142,12 +150,15 @@ def registered_domain(host: str) -> str:
 def impersonated_brand(host: str) -> str | None:
     """Return the brand this host pretends to be, if it isn't that brand's real domain."""
     host = host.lower().rstrip(".")
+    if _reserved(host):
+        return None
     reg = registered_domain(host)
     ext = _extract(host)
     sld = ext.domain
     labels = [l for l in host.split(".") if l]
     # Computed once (not per brand): a pasted "host" can hold tens of thousands of labels.
     sub_labels = set(labels[: max(0, len(labels) - len(reg.split(".")))])
+    sub_words = {w for l in sub_labels if "-" in l for w in l.split("-")}
     for brand, official in data.BRANDS.items():
         if reg in official:
             return None  # it IS an official domain
@@ -160,10 +171,12 @@ def impersonated_brand(host: str) -> str | None:
         if not exact_only:
             if brand in stripped and len(brand) >= 4:
                 return brand  # e.g. paypal-secure-login
-            if len(brand) >= 5 and levenshtein(stripped, brand) == 1:
+            if len(brand) >= 5 and any(w not in data.NOT_LOOKALIKES and levenshtein(w, brand) == 1
+                                       for w in {stripped, *cand.split("-")[:8]}):
                 return brand  # e.g. paypai, amazn
         # brand used as a subdomain of someone else's domain: paypal.com.evil.xyz
-        if brand in sub_labels or any(o.split(".")[0] in sub_labels for o in official):
+        # or as a word in one: netflix-billing.support-center.info
+        if brand in sub_labels or brand in sub_words or any(o.split(".")[0] in sub_labels for o in official):
             return brand
     return None
 
@@ -270,53 +283,18 @@ def deconfuse_unicode(s: str) -> str:
 
 
 # ---------------------------------------------------------------- text analysis
-TEXT_RULES: list[tuple[str, str, str, str, re.Pattern]] = [
-    ("txt_credentials", "high", "Asks for your OTP, PIN or password",
-     "No bank, app or government office will ever ask you to share an OTP, PIN, CVV or password by message or call.",
-     re.compile(r"\b(otp|one[- ]time (pass(word|code)|code)|cvv|upi pin|atm pin|\bpin\b|password|passcode|verification code|login details|security code)\b", re.I)),
-    ("txt_threat", "medium", "Threatens you with a penalty",
-     "Scammers scare you (account blocked, police, power cut) so you act before thinking.",
-     re.compile(r"(account|card|sim|number|service)s?\s+(will\s+be\s+|has\s+been\s+|is\s+)?(suspend|block|lock|clos|deactivat|terminat|disconnect)\w*"
-                r"|legal action|arrest(ed)?|warrant|police case|fir (has been )?(filed|registered)|penalty|electricity (will be |connection )?(cut|disconnect)", re.I)),
-    ("txt_urgency", "medium", "Pressures you to act fast",
-     "Short deadlines ('within 24 hours', 'today only') are designed to stop you from checking.",
-     re.compile(r"\b(urgent(ly)?|immediately|act now|right away|asap|last chance|final (notice|warning|reminder)|within \d+\s*(hours?|hrs?|minutes?|mins?)|expires? (today|tonight|soon)|today only)\b", re.I)),
-    ("txt_prize", "medium", "Promises a prize, refund or free money",
-     "Unexpected winnings, refunds or cashback that need you to act are a classic hook.",
-     re.compile(r"\b(you('ve| have)? won|winner|lottery|jackpot|lucky draw|prize|claim your|cash ?back|reward points?|free gift|refund (of|is) (pending|approved))\b", re.I)),
-    ("txt_payment", "high", "Asks for an unusual payment",
-     "Gift cards, crypto, or a 'fee' to receive money are payment methods scammers prefer because they can't be reversed.",
-     re.compile(r"\b(gift ?cards?|itunes card|google play card|bitcoin|btc|usdt|crypto(currency)?|wire transfer|western union|processing fee|registration fee|customs (fee|duty|charge)|pay .{0,30}to (receive|claim|release|unlock))\b", re.I)),
-    ("txt_kyc", "medium", "Asks you to 'update KYC' or ID details",
-     "Fake 'KYC update' and PAN/Aadhaar messages are among the most common banking scams.",
-     re.compile(r"\b(kyc|pan card|aadhaar|aadhar|update your (details|pan|kyc|account)|re-?verify)\b", re.I)),
-    ("txt_remote", "high", "Asks you to install a remote-control app",
-     "Apps like AnyDesk or TeamViewer give a stranger full control of your phone or computer.",
-     re.compile(r"\b(" + "|".join(data.REMOTE_ACCESS_APPS) + r")\b", re.I)),
-    ("txt_job", "medium", "Too-good-to-be-true job or task offer",
-     "'Earn daily from home by liking videos' offers usually end with you paying a 'deposit' you never get back.",
-     re.compile(r"\b(work from home|part[- ]?time job|daily (income|earning|salary)|earn (rs\.?|₹|\$)\s?\d+|like (videos|youtube)|simple tasks?|telegram task)\b", re.I)),
-    ("txt_secrecy", "medium", "Tells you to keep it secret",
-     "Being told not to tell family or the bank is a strong scam sign: they don't want anyone to warn you.",
-     re.compile(r"\b((don'?t|do not|never) (tell|inform) (anyone|anybody|your (family|bank|parents))|keep (this|it) (confidential|secret)|(don'?t|do not) (share|discuss) (this|with))\b", re.I)),
-    ("txt_digital_arrest", "high", "'Digital arrest' or fake officer",
-     "Police, CBI, customs or courts never 'arrest' anyone over a video call or ask for money to clear your name.",
-     re.compile(r"\b(digital arrest|cbi officer|customs officer|narcotics|money laundering case|your (parcel|package) (contains|had) (drugs|illegal))\b", re.I)),
-    ("txt_delivery", "low", "Delivery problem message",
-     "Fake 'your parcel is held' messages lead to small payment pages that steal card details.",
-     re.compile(r"\b(parcel|package|shipment|delivery)\b.{0,40}\b(held|pending|failed|unsuccessful|on hold|redeliver|reschedule|address (is )?incomplete)\b", re.I)),
-    ("txt_generic_greeting", "low", "Generic greeting",
-     "Real companies usually use your name. 'Dear customer' is common in mass scam messages.",
-     re.compile(r"\bdear (customer|user|client|valued|account holder|sir/madam|beneficiary)\b", re.I)),
-]
-
-
 def analyse_text(text: str) -> list[Signal]:
     sigs = []
-    for id_, sev, title, expl, rx in TEXT_RULES:
-        m = rx.search(text)
-        if m:
-            sigs.append(Signal(id_, sev, title, expl, m.group(0)[:80]))
+    if secret := patterns.secret_request(text):
+        severity, evidence = secret
+        if severity == "high":
+            title, why = ("Asks for your OTP, PIN or password",
+                          "No bank, app or government office will ever ask you to share an OTP, PIN, CVV or password by message or call.")
+        else:
+            title, why = ("Mentions an OTP, PIN or password",
+                          "Never pass one on. Anyone who asks for it, whatever the reason, is trying to get into your account.")
+        sigs.append(Signal("txt_credentials", severity, title, why, evidence[:80]))
+    sigs += [Signal(r.id, r.severity, r.title, r.explanation, hit[:80]) for r, hit in patterns.matches(text)]
     return sigs
 
 
@@ -461,7 +439,7 @@ def collect(text: str, source: str = "paste") -> Collected:
 
 
 def _known_good(reg: str) -> bool:
-    return reg in data.URL_SHORTENERS or any(reg in official for official in data.BRANDS.values())
+    return _reserved("." + reg) or reg in data.URL_SHORTENERS or any(reg in official for official in data.BRANDS.values())
 
 
 def online_targets(c: Collected) -> dict:
@@ -515,7 +493,10 @@ def online_signals(c: Collected, online: dict) -> list[Signal]:
 def _advice(verdict: str, ids: set[str], kind: str) -> list[str]:
     out: list[str] = []
     if verdict == "no_red_flags":
-        out.append("We didn't find common scam signs, but no tool can be 100% sure. If it asks for money or codes, check with the sender through a number or app you already trust.")
+        out.append(("There is something to check here, and no tool can be 100% sure." if ids else
+                    "We didn't find common scam signs, but no tool can be 100% sure.") +
+                   " If it asks for money or codes, check with the sender through a number or app you already trust.")
+        out.append("This check looks for known tricks. It can miss new ones, and friendly chats that only ask for money later.")
         if kind == "qr":
             out.append("QR codes in public places (parking, posters) can be stickers placed over the real one. Check the address before paying.")
         return out
@@ -525,9 +506,17 @@ def _advice(verdict: str, ids: set[str], kind: str) -> list[str]:
         out.append("To receive money you never scan a QR code or enter your UPI PIN. Entering your PIN always sends money.")
     if ids & {"txt_credentials"}:
         out.append("Never share an OTP, PIN, CVV or password with anyone, even if they say they're from your bank.")
+    if ids & {"txt_new_number", "txt_emergency", "txt_boss_payment"}:
+        out.append("Call the person on the number you already have. If you can't reach them, ask something only they would know.")
+    if "txt_utility" in ids:
+        out.append("Check your bill in the company's own app, or call the number printed on an old bill. Not the number in this message.")
+    if "txt_blackmail" in ids:
+        out.append("Don't pay and don't reply. Keep screenshots, tell someone you trust, and report it. Paying usually brings more demands.")
+    if "txt_investment" in ids:
+        out.append("Before investing, look the adviser up on SEBI's own website. Never send money to a personal account or UPI ID.")
     if ids & {"txt_payment", "txt_job", "txt_prize"}:
         out.append("Don't pay any 'fee' to receive money, a prize or a job. Real ones never ask for this.")
-    if ids & {"txt_remote", "url_download"}:
+    if ids & {"txt_remote", "url_download", "txt_apk", "txt_tech_support"}:
         out.append("Don't install any app they suggest. If you already did, uninstall it and disconnect from the internet.")
     if any(i.startswith("url_impersonation") or i.startswith("email_") for i in ids):
         out.append("To check your account, open the official app or type the company's website yourself.")
@@ -566,7 +555,8 @@ def finalize(c: Collected, online: dict | None = None, online_status: dict | Non
     elif score >= 25:
         verdict, headline = "suspicious", "Be careful: this is suspicious"
     else:
-        verdict, headline = "no_red_flags", "No obvious scam signs found"
+        verdict = "no_red_flags"
+        headline = "Check before you act" if signals else "No obvious scam signs found"
 
     n_high = sum(1 for s in signals if s.severity == "high")
     if signals:

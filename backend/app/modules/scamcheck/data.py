@@ -28,6 +28,8 @@ BRANDS: dict[str, set[str]] = {
     "sbi": {"onlinesbi.sbi", "sbi.co.in", "sbicard.com", "sbi"},
     "hdfcbank": {"hdfcbank.com"},
     "icicibank": {"icicibank.com"},
+    "hdfc": {"hdfcbank.com", "hdfc.com", "hdfclife.com", "hdfcergo.com", "hdfcfund.com", "hdfcsec.com"},
+    "icici": {"icicibank.com", "icicidirect.com", "iciciprulife.com", "icicilombard.com"},
     "axisbank": {"axisbank.com"},
     "kotak": {"kotak.com"},
     "paytm": {"paytm.com"},
@@ -38,6 +40,10 @@ BRANDS: dict[str, set[str]] = {
     "incometax": {"incometax.gov.in"},
     "indiapost": {"indiapost.gov.in"},
     "flipkart": {"flipkart.com"},
+    "parivahan": {"parivahan.gov.in"},
+    "echallan": {"parivahan.gov.in"},
+    "pmkisan": {"pmkisan.gov.in"},
+    "uidai": {"uidai.gov.in"},
     "coinbase": {"coinbase.com"},
     "binance": {"binance.com"},
     "metamask": {"metamask.io"},
@@ -49,17 +55,21 @@ BRANDS: dict[str, set[str]] = {
 }
 
 BRAND_LABELS = {
-    "sbi": "SBI", "onlinesbi": "SBI", "hdfcbank": "HDFC Bank", "icicibank": "ICICI Bank", "axisbank": "Axis Bank",
+    "sbi": "SBI", "onlinesbi": "SBI", "hdfcbank": "HDFC Bank", "icicibank": "ICICI Bank", "hdfc": "HDFC", "icici": "ICICI", "axisbank": "Axis Bank",
     "paypal": "PayPal", "icloud": "iCloud", "linkedin": "LinkedIn", "whatsapp": "WhatsApp", "dhl": "DHL",
     "fedex": "FedEx", "usps": "USPS", "wellsfargo": "Wells Fargo", "bankofamerica": "Bank of America",
     "hsbc": "HSBC", "phonepe": "PhonePe", "irctc": "IRCTC", "incometax": "Income Tax Dept.",
-    "indiapost": "India Post", "metamask": "MetaMask", "docusign": "DocuSign", "office365": "Office 365",
+    "indiapost": "India Post", "metamask": "MetaMask", "parivahan": "Parivahan (traffic fines)", "echallan": "e-Challan",
+    "pmkisan": "PM-KISAN", "uidai": "UIDAI (Aadhaar)", "docusign": "DocuSign", "office365": "Office 365",
     "youtube": "YouTube", "jio": "Jio",
 }
 
 # Single words that are also common English words: only match on exact label,
 # never as substrings, to avoid false alarms ("chase" in "purchase").
-EXACT_ONLY_BRANDS = {"chase", "apple", "steam", "jio", "dhl", "adobe", "sbi"}
+EXACT_ONLY_BRANDS = {"chase", "apple", "steam", "jio", "dhl", "adobe", "sbi", "hdfc", "icici"}
+
+# Ordinary words and unrelated companies one letter away from a brand (binance, gmail, icloud, kotak, google).
+NOT_LOOKALIKES = {"finance", "email", "cloud", "kodak", "goggle", "boogle"}
 
 URL_SHORTENERS = {
     "bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "shorturl.at",
