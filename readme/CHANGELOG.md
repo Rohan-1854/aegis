@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Real copy and paste checked in four browsers (branch `docs/real-clipboard-check`)
+- AI Guard and Home Net were tested with a real clipboard in Chrome, Edge, Brave and Firefox on
+  Windows. Pasted text was not sent or stored, and drafts cleared after leaving or signing out.
+- Safari and phones are still untested, so those release checks stay open.
+
 ## AI Guard: review a prompt on your device (branch `web/ai-guard`)
 - Paste text you plan to give an AI tool. Aegis points out email addresses, keys and labelled secrets,
   and you choose what to redact. The checks run on your device, and Aegis doesn't save or send your draft.
