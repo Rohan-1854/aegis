@@ -132,7 +132,7 @@ function InventoryEditor({ initial, targets, readOnly, editing }: Omit<Props,"it
       </fieldset>)}
       {!readOnly && <button className={button} disabled={data.devices.length >= 100}
         onClick={() => setData({ ...data, devices: [...data.devices, { name: "", kind: "other", location: "", updates: "don't know" }] })}>Add device</button>}
-      <h3 className="font-semibold">Router checklist</h3>
+      <h2 className="font-semibold">Router checklist</h2>
       {checks.map(([id, text, url]) => <div key={id} className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 py-2">
         <label className="flex flex-1 flex-wrap items-center justify-between gap-2 text-sm">{text}
           <select className={input} value={data.checklist[id] ?? ""} onChange={e => {

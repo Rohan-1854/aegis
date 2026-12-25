@@ -99,7 +99,7 @@ export function EmergencyPanel({ vaultKey }: { vaultKey: CryptoKey }) {
       {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-red-700">{error}</p>}
       <p className="mt-4 text-xs text-slate-500">
         The waiting time is enforced by our server. It can&apos;t read your vault, but a hacked server could release access early.
-        Email/phone alerts arrive with the Alerts module; for now requests show on your dashboard and here.
+        Requests show on your dashboard and here, and go to any email, Telegram or phone alerts you turned on under Alerts.
       </p>
     </section>
   );

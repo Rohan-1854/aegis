@@ -76,7 +76,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
 
       <div className="mt-6 grid gap-6 md:grid-cols-[280px_1fr]">
         <aside>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search…"
+          <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this vault" placeholder="Search…"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
           <div className="mt-3 flex flex-wrap gap-2">
             {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).filter(t => t !== "homenet").map((t) => (
@@ -169,7 +169,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
               </dl>
               {selected.value.type !== "homenet" && <Attachments key={selected.id} readOnly={readOnly} files={files.filter((f) => f.itemId === selected.id)} usage={usage}
                 onAttach={(file, progress) => onAttach(selected, file, progress)} onOpen={onOpenFile} onDelete={onDeleteFile} />}
-              <p className="mt-6 text-xs text-slate-400">Last changed {new Date(selected.updatedAt).toLocaleString()} · version {selected.version}</p>
+              <p className="mt-6 text-xs text-slate-500">Last changed {new Date(selected.updatedAt).toLocaleString()} · version {selected.version}</p>
             </>
           )}
         </section>

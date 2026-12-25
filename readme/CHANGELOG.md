@@ -2,6 +2,14 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Screen review: phones, contrast and error pages (branch `fix/screen-review`)
+- Every screen was checked at phone, tablet and desktop widths. Buttons and fields are now big enough
+  to tap on a phone, faint grey text is darker, and two Vault fields have names for screen readers.
+- A wrong link now shows a proper page with a way back. Before, our own security policy blocked its
+  styling. If a page crashes, it says so plainly and offers to try again.
+- Times were shown in the wrong time zone when running Aegis locally. Fixed.
+- The Vault no longer says that email and phone alerts are still to come. They already work.
+
 ## Add and remove passkeys (branch `test/passkey-e2e`)
 - Aegis told people to add a second passkey and to remove ones they didn't recognise, but had no way
   to do either. Both are now on the dashboard under **Your passkeys**.
