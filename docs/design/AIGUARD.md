@@ -1,7 +1,8 @@
 # AI Guard v1
 
-Design agreed. The editor and detectors are implemented on the review branch.
-Production browser privacy remains UNVERIFIED and blocks release.
+Design agreed and implemented in PR #66. Desktop Chrome checks found no leak on the final code
+([evidence and gaps](../security/BROWSER-PRIVACY-CHECK.md)). A real paste, other browsers and phones
+are UNVERIFIED and still block release.
 Scope agreed in `chat.md:440,471,491,508`. The goal is to help someone review a
 prompt before sharing it elsewhere. Aegis cannot determine whether it is safe to send.
 
@@ -90,7 +91,7 @@ Before merge, require synthetic fixtures only and evidence for each check below.
   a fresh nonce and `connect-src 'self'`. Same-origin requests remain possible.
   The origin comparison and simulated component tests cannot establish what
   a running browser sends, stores or restores.
-- Pending browser check (UNVERIFIED). Exercise review, errors, copy, navigation, history and
+- Browser check, done in desktop Chrome only. Exercise review, errors, copy, navigation, history and
   logout with a synthetic unique marker. Inspect requests, storage, console and
   error-reporting hooks for the marker or derived content. Verify no review
   events leave the page and no draft returns. Compare the effective CSP

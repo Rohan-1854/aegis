@@ -1,8 +1,8 @@
 # Browser privacy check: AI Guard, Home Net and Vault sign-out
 
-Three runs on 2026-12-21, in one browser. They support release gates 1 and 2 in
+Three runs on 2026-12-21 and a fourth on 2026-12-25, all in desktop Chrome. They support release gates 1 and 2 in
 [RELEASE-READINESS.md](../RELEASE-READINESS.md) but do not close them: see "Not covered". The setup and first table
-describe run 1; runs 2 and 3 are under "Follow-up" and "Vault lock".
+describe run 1; runs 2 to 4 have their own sections below.
 
 ## Setup
 
@@ -78,6 +78,27 @@ None of the 132 requests in this run contained a marker.
 
 PR #99 changed after this run and merged as `e518d95` from `59095f4`. The final version has component
 tests but was not rerun in Chrome.
+
+## AI Guard on its final code (run 4, 2026-12-25)
+
+Production build of PR #66 at `8f5d9a2`, which includes #98, #99 and the redesign (#100). Headless Chrome
+with a fresh profile and no extensions; API in development mode, synthetic data, loopback HTTP. A
+recording proxy searched every request for two markers as text, URL-encoded, JSON-escaped, UTF-16, hex
+and base64, and flagged all 16 planted samples first. The clipboard was a stand-in.
+
+| Check | Result |
+| --- | --- |
+| Requests while typing, reviewing, redacting, clearing and hitting the size limit | None |
+| Marker in any of the 132 requests, or in the API log, web log or test database | None |
+| Storage, cookies, URL, history state, console, IndexedDB, Cache Storage | No marker; no databases or caches |
+| In-app leave then Back; full leave then Back; reload | Draft gone each time |
+| Sign-out in another tab with a draft on screen | Draft gone, editor disabled, marker not on the page |
+| Markup in the text | Shown as text, did not run |
+| Copy with matches left | Blocked until the confirmation is ticked, then copied (checked in a separate short session) |
+| 360 px wide | No sideways scroll |
+
+One `/api/auth/me` request failed with a dropped local connection just after the servers started, before
+AI Guard was opened. It did not recur.
 
 ## Not covered (UNVERIFIED)
 

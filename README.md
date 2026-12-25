@@ -14,7 +14,7 @@ for open checks, including the privacy review for AI Guard.
 | 3 | Site Scan: TLS, headers, email spoofing (SPF/DMARC/DKIM), CAA, exposed files for verified owners; feeds the Security Score ([design](docs/design/SITESCAN.md)) | **Done** |
 | 4 | Alerts: in-app bell, browser/phone push, email and Telegram; new-device sign-ins, emergency access, breached passwords, website regressions; weekly site rescans ([design](docs/design/ALERTS.md)) | **Done** |
 | 5 | Code Guard: security check-up for a public GitHub repository you prove you control (leaked-secret indicators, vulnerable dependencies via optional OSV.dev, GitHub Actions risks, housekeeping) ([guide](readme/code-guard.md)) | **Done** (PR #41, #45) |
-| 6 | [AI Guard](docs/design/AIGUARD.md) | PR #66 held pending browser privacy verification |
+| 6 | [AI Guard](docs/design/AIGUARD.md) | Built (PR #66); desktop Chrome check passed, other browsers and phones untested |
 | 7 | [Home Net](readme/home-net.md) | Merged in PR #69. Browser privacy remains UNVERIFIED. |
 | 8 | Hardening | [Implemented controls and open release checks](docs/threat-model/THREAT_MODEL.md) |
 
