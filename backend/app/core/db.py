@@ -98,7 +98,7 @@ class Challenge(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
     challenge: Mapped[bytes] = mapped_column(LargeBinary(64))
-    purpose: Mapped[str] = mapped_column(String(16))  # register | login
+    purpose: Mapped[str] = mapped_column(String(16))  # register | login | recovery_issue | passkey_*
     user_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     pending_username: Mapped[str | None] = mapped_column(String(64), nullable=True)
     pending_display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)

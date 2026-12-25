@@ -51,6 +51,34 @@ export async function issueRecoveryCode() {
   });
 }
 
+async function confirmWithPasskey(path: string) {
+  const { challenge_id, options } = await api<Options>(path, { method: "POST" });
+  const credential = await startAuthentication({ optionsJSON: options });
+  delete (credential.clientExtensionResults as Record<string, unknown>).prf;
+  return JSON.stringify({ challenge_id, credential });
+}
+
+/** Step 1 of adding a passkey: confirm with one you already have. The result is only good for step 2. */
+export async function confirmForNewPasskey(): Promise<Options> {
+  const body = await confirmWithPasskey("/api/auth/passkeys/add/options");
+  return api<Options>("/api/auth/passkeys/add/confirm", { method: "POST", body });
+}
+
+/** Step 2: create the new passkey. A separate click, because browsers may refuse a second prompt without one. */
+export async function addPasskey({ challenge_id, options }: Options, nickname: string) {
+  const credential = await createPasskey(options);
+  return api<{ id: string }>("/api/auth/passkeys/add/finish", {
+    method: "POST", body: JSON.stringify({ challenge_id, credential, nickname }),
+  });
+}
+
+/** Remove a passkey, confirmed with a different one. */
+export async function removePasskey(id: string) {
+  const path = `/api/auth/passkeys/${encodeURIComponent(id)}/remove`;
+  const body = await confirmWithPasskey(`${path}/options`);
+  return api<{ ok: true }>(path, { method: "POST", body });
+}
+
 export async function recoverAccount(code: string) {
   const { challenge_id, options } = await api<Options>("/api/auth/recovery/options", {
     method: "POST", body: JSON.stringify({ code }),

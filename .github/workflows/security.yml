@@ -245,7 +245,8 @@ jobs:
         run: npm audit --audit-level=high --omit=dev
 
   web-e2e:
-    # The web end-to-end tests (real crypto code, real API, built Next.js app, no browser) used to be
+    # The web end-to-end tests (real crypto code, real API, built Next.js app) and the passkey journey
+    # in the runner's own Chrome (infra/e2e/browser.mjs). The first kind used to be
     # skipped in CI because nothing set E2E_BASE_URL/E2E_SESSION (chat.md #162). Throwaway SQLite
     # database and users; the job fails if any of them is skipped, except the live HIBP check.
     runs-on: ubuntu-latest

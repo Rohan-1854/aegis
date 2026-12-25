@@ -31,7 +31,7 @@ See `backend/app/modules/auth/recovery.py:52-74` and `backend/app/core/config.py
 3. Bind a server-generated ceremony ID to a fresh WebAuthn registration challenge. Reserve the matching unconsumed digest with a conditional update only when unreserved or expired. Set reserved_ceremony_id and reserved_until using database time plus ten minutes. Cancellation leaves the code reusable after expiry. Grant no session.
 4. After verifying the challenge, origin, RP and user verification, atomically consume the digest only if its reservation still matches and is live. In that transaction retire all old passkeys, add the replacement, revoke all sessions, invalidate outstanding ceremonies, rotate the recovery digest and record a minimal audit event. Roll back everything on failure. Only after commit establish a fresh session and display the replacement code once.
 5. Send a generic account-recovered notice after commit to every previously verified external channel (push, Telegram and email). Delivery failure cannot undo recovery. Email here is only an alert. No cancellation window in v1. Accepted risk is full takeover by a code thief even when no notification channel exists.
-6. The success screen must explain that the new passkey lacks a Vault key wrap. Unlock with the separate Vault recovery key and then enrol the new passkey's PRF.
+6. Recovery also deletes the retired passkeys' Vault key wraps. The success screen must explain that the new passkey lacks a Vault key wrap. Unlock with the separate Vault recovery key and then enrol the new passkey's PRF.
 
 ```mermaid
 sequenceDiagram

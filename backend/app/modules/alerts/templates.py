@@ -42,6 +42,14 @@ ALERT_TEMPLATES: dict[str, tuple[str, str, str]] = {
         "A device can now unlock your Vault",
         "Fingerprint/face unlock was turned on for your Vault. If this wasn't you, remove it under Unlock "
         "settings in the Vault and sign out of other devices.", "/vault"),
+    "auth.passkey_added": (
+        "A passkey was added to your account",
+        "It can sign in to your account. If this wasn't you, open Aegis, remove it under Your passkeys, then "
+        "create a new account recovery code.", "/dashboard"),
+    "auth.passkey_removed": (
+        "A passkey was removed from your account",
+        "It can no longer sign in, and your other devices were signed out. If this wasn't you, open Aegis and "
+        "check Your passkeys.", "/dashboard"),
     "auth.sessions_revoked": (
         "Signed out of other devices", "All your other sessions were ended.", "/dashboard"),
     "vault.family_deleted": (

@@ -223,6 +223,103 @@ def test_recovery_gate_and_session_retirement(runtime, worker_login):
             "SELECT has_function_privilege(current_user,'aegis_reserve_recovery(text,text)','EXECUTE')"))
 
 
+def test_passkey_removal_gate(runtime, worker_login):
+    from app.core.db import Challenge
+    from app.core.security import _hash_token
+
+    def account(name):
+        uid, token = make_user(name)
+        with SessionLocal() as admin:
+            sid = admin.scalar(sa.select(WebSession.id).where(WebSession.token_hash == _hash_token(token)))
+            admin.add(WebSession(token_hash=secrets.token_hex(32), user_id=uid,
+                                 expires_at=utcnow() + timedelta(hours=1)))
+            keys = [Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"k") for _ in range(2)]
+            admin.add_all(keys)
+            admin.commit()
+            return uid, sid, [k.id for k in keys]
+
+    uid, sid, (lost, kept) = account("retire")
+    other, other_sid, (theirs, _) = account("bystander")
+
+    def retire(target, keep, session_id, as_uid=uid):
+        with Session(runtime) as api:
+            bind_identity(api, as_uid)
+            done = api.scalar(sa.select(sa.func.aegis_retire_passkey(target, keep, session_id)))
+            api.commit()
+            return done
+
+    # The API still cannot delete a passkey by itself, only through the checked function.
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        with pytest.raises(sa.exc.ProgrammingError):
+            api.execute(sa.delete(Credential).where(Credential.id == lost))
+    assert not retire(lost, lost, sid)            # not with itself
+    assert not retire(lost, theirs, sid)          # not with someone else's
+    assert not retire(theirs, kept, sid)          # not someone else's
+    assert not retire(lost, kept, other_sid)      # not from someone else's session
+    with Session(runtime) as nobody:
+        assert not nobody.scalar(sa.select(sa.func.aegis_retire_passkey(lost, kept, sid)))
+    assert retire(lost, kept, sid)
+    assert not retire(kept, lost, sid)            # the last one stays
+    with SessionLocal() as admin:
+        assert admin.scalars(sa.select(Credential.id).where(Credential.user_id == uid)).all() == [kept]
+        assert admin.scalars(sa.select(WebSession.id).where(
+            WebSession.user_id == uid, WebSession.revoked.is_(False))).all() == [sid]
+        assert len(admin.scalars(sa.select(WebSession.id).where(
+            WebSession.user_id == other, WebSession.revoked.is_(False))).all()) == 2
+        admin.execute(sa.update(WebSession).where(WebSession.id == sid).values(revoked=True))
+        extra = Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"k")
+        admin.add(extra)
+        admin.commit()
+        extra_id = extra.id
+    assert not retire(extra_id, kept, sid)        # an ended session can do nothing
+
+    # Challenges are stored for the current account only.
+    with Session(runtime) as api:
+        bind_identity(api, uid)
+        api.add(Challenge(challenge=b"c", purpose="passkey_add", user_id=other, expires_at=utcnow()))
+        with pytest.raises(sa.exc.ProgrammingError):
+            api.flush()
+    with Session(worker_login) as worker:
+        assert not worker.scalar(sa.text(
+            "SELECT has_function_privilege(current_user,'aegis_retire_passkey(text,text,text)','EXECUTE')"))
+
+
+def test_two_passkeys_cannot_remove_each_other(runtime):
+    from threading import Barrier
+
+    from app.core.security import _hash_token
+
+    uid, token = make_user("mutual")
+    with SessionLocal() as admin:
+        sid = admin.scalar(sa.select(WebSession.id).where(WebSession.token_hash == _hash_token(token)))
+        keys = [Credential(user_id=uid, credential_id=secrets.token_bytes(32), public_key=b"k") for _ in range(2)]
+        admin.add_all(keys)
+        admin.commit()
+        a, b = (k.id for k in keys)
+    barrier = Barrier(2)
+
+    def attempt(item):
+        engine_, target, keep = item
+        with Session(engine_) as api:
+            bind_identity(api, uid)
+            api.connection()
+            barrier.wait(timeout=10)
+            done = api.scalar(sa.select(sa.func.aegis_retire_passkey(target, keep, sid)))
+            api.commit()
+            return done
+
+    second = sa.create_engine(runtime.url)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, [(runtime, a, b), (second, b, a)]))
+    finally:
+        second.dispose()
+    assert sorted(results) == [False, True]
+    with SessionLocal() as admin:
+        assert len(admin.scalars(sa.select(Credential.id).where(Credential.user_id == uid)).all()) == 1
+
+
 def test_grants_and_no_escalation(runtime):
     with runtime.connect() as conn:
         assert conn.exec_driver_sql("SELECT NOT rolsuper AND NOT rolbypassrls AND NOT rolcreaterole "
@@ -234,7 +331,8 @@ def test_grants_and_no_escalation(runtime):
                                     "AND relrowsecurity AND relforcerowsecurity").scalar() >= 8
         assert conn.exec_driver_sql("SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace "
                                     "AND prosecdef AND (proowner <> CASE WHEN proname IN "
-                                    "('aegis_issue_recovery','aegis_reserve_recovery','aegis_consume_recovery') "
+                                    "('aegis_issue_recovery','aegis_reserve_recovery','aegis_consume_recovery',"
+                                    "'aegis_retire_passkey') "
                                     "THEN 'aegis_recovery_owner'::regrole ELSE 'aegis_gate'::regrole END OR "
                                     "NOT coalesce('search_path=pg_catalog, pg_temp' = ANY(proconfig), false) "
                                     "OR has_function_privilege('aegis_worker', oid, 'EXECUTE') "

@@ -6,6 +6,9 @@ item IDs, versions and timestamps.
 
 - **Unlock:** fingerprint or face (passkey), or your recovery key. Auto-locks after inactivity, and when you sign
   out in any tab of the same browser.
+- **New passkey?** Unlock once with your recovery key and keep "Also set up fingerprint / face unlock"
+  ticked. Removing a passkey from your account, or recovering your account, also stops the old one
+  opening the Vault.
 - **Recovery key:** printed in your Emergency Kit at setup. If you lose every passkey *and* the
   recovery key, nobody (including us) can open the vault.
 - **Files:** up to 25 MB each, 1 GB per family, encrypted before upload.

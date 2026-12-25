@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Run the web end-to-end tests (apps/web/src/lib/crypto/*.e2e.test.ts) against a real API and the
 # built web app, so they stop being skipped in CI (chat.md #162). Everything is throwaway: a fresh
-# SQLite database and storage directory in a temp folder, two test users with 2-hour sessions, and
-# no browser (the tests use Node fetch through the Next.js /api proxy, like the browser would).
+# SQLite database and storage directory in a temp folder, and two test users with 2-hour sessions.
+# These tests use Node fetch through the Next.js /api proxy, like the browser would. browser.mjs then
+# walks through sign-up, passkeys, the Vault and account recovery in real Chrome.
 #
-# Needs: backend Python deps installed; `npm ci` and `npm run build` done in apps/web.
+# Needs: backend Python deps installed; `npm ci` and `npm run build` done in apps/web; Chrome.
 # Usage (from the repo root): bash infra/e2e/ci.sh
 set -euo pipefail
 
@@ -28,7 +29,10 @@ export AEGIS_ENV=development
 NATIVE="$WORK"; command -v cygpath >/dev/null && NATIVE="$(cygpath -m "$WORK")"
 export AEGIS_DATABASE_URL="sqlite:///$NATIVE/e2e.db"
 export AEGIS_STORAGE_DIR="$NATIVE/storage"
+export AEGIS_OUTBOX_DIR="$NATIVE/outbox"
 mkdir -p "$AEGIS_STORAGE_DIR"
+# The browser journey signs in far more often than a person would. The limits have their own tests.
+export AEGIS_RATE_LIMIT_AUTH=200
 
 (cd "$ROOT/backend" && exec "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port 8000 >"$WORK/api.log" 2>&1) &
 API_PID=$!
@@ -63,6 +67,8 @@ for test in vault family emergency; do
   (cd "$ROOT/apps/web" && npx vitest run --reporter=verbose "src/lib/crypto/$test.e2e.test.ts") 2>&1 \
     | tee -a "$WORK/vitest.log" || status=1
 done
+
+node "$ROOT/infra/e2e/browser.mjs" "$E2E_BASE_URL" || status=1
 
 # Vitest colours its output in CI; the colour codes split test names, so strip them first.
 sed 's/\x1b\[[0-9;]*m//g' "$WORK/vitest.log" >"$WORK/vitest.txt"

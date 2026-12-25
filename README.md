@@ -1,8 +1,8 @@
 # Aegis
 
 One security app for families and small businesses: Scam Check, an encrypted Vault, Site Scan,
-Alerts, Code Guard and Home Net. See [release readiness](docs/RELEASE-READINESS.md)
-for open checks, including the privacy review for AI Guard.
+Alerts, Code Guard, AI Guard and Home Net. See [release readiness](docs/RELEASE-READINESS.md)
+for the checks still open before a public release.
 
 ## Status
 
@@ -15,7 +15,7 @@ for open checks, including the privacy review for AI Guard.
 | 4 | Alerts: in-app bell, browser/phone push, email and Telegram; new-device sign-ins, emergency access, breached passwords, website regressions; weekly site rescans ([design](docs/design/ALERTS.md)) | **Done** |
 | 5 | Code Guard: security check-up for a public GitHub repository you prove you control (leaked-secret indicators, vulnerable dependencies via optional OSV.dev, GitHub Actions risks, housekeeping) ([guide](readme/code-guard.md)) | **Done** (PR #41, #45) |
 | 6 | [AI Guard](docs/design/AIGUARD.md) | Built (PR #66); checked in Chrome, Edge, Brave and Firefox; Safari and phones untested |
-| 7 | [Home Net](readme/home-net.md) | Merged in PR #69. Browser privacy remains UNVERIFIED. |
+| 7 | [Home Net](readme/home-net.md) | Merged in PR #69; checked in Chrome, Edge, Brave and Firefox; Safari and phones untested |
 | 8 | Hardening | [Implemented controls and open release checks](docs/threat-model/THREAT_MODEL.md) |
 
 More: [readme/](readme/README.md) has a guide per module and the [changelog](readme/CHANGELOG.md).
@@ -49,6 +49,9 @@ Open **http://localhost:3000**. Use `localhost`, not `127.0.0.1`, or passkeys wo
 
 Tests: `cd backend; .venv\Scripts\python -m pytest -q` and `cd apps\web; npm test`
 
+The passkey and recovery journey in real Chrome: `bash infra/e2e/ci.sh` after `npm run build` (set `PYTHON` to
+the backend's Python). It starts its own throwaway servers on ports 3000 and 8000.
+
 Vault end-to-end test against the running stack (dev DB only):
 `python backend\scripts\e2e_session.py <token-file>`, then set `E2E_BASE_URL=http://localhost:3000` and `E2E_SESSION` from that file and run `npm test` in apps\web.
 
@@ -58,6 +61,13 @@ local role-password files with `python infra/postgres/create_secrets.py`, then r
 credentials belong in the corresponding files under `infra/secrets/`; the VAPID public key goes in
 `infra/.env`. Keep those files and `infra/.env` private and untracked. Role provisioning runs on
 each Compose startup, including when the Postgres data volume already exists.
+
+### Passkeys
+
+Keep at least two. **Dashboard → Your passkeys → Add a passkey** asks you to confirm with one you
+already have, then creates the new one. **Remove** asks you to confirm with a different passkey, so
+the last one can't be removed. Removing a passkey signs out your other devices and stops it opening
+the Vault. Both send an alert. Migration 0014 adds the database rules for this.
 
 ### Account recovery
 
