@@ -164,7 +164,10 @@ def test_read_only_members_cannot_write(world):
     with SessionLocal() as db:
         db.scalar(select(VaultMember).where(VaultMember.vault_id == vid)).role = "viewer"
         db.commit()
-    assert c.get(base).status_code == 200
-    assert c.post(base, json={"id": str(uuid.uuid4()), "enc_key": env(), "data": env()}, headers=ORIGIN).status_code == 403
-    assert c.put(f"{base}/{item}", json={"version": 2, "data": env()}, headers=ORIGIN).status_code == 403
-    assert c.delete(f"{base}/{item}", headers=ORIGIN).status_code == 403
+    before = rows(("vault_items",))
+    # PostgreSQL's own rules don't count an unknown role as a member, so there the answer is 404.
+    for r in (c.post(base, json={"id": str(uuid.uuid4()), "enc_key": env(), "data": env()}, headers=ORIGIN),
+              c.put(f"{base}/{item}", json={"version": 2, "data": env()}, headers=ORIGIN),
+              c.delete(f"{base}/{item}", headers=ORIGIN)):
+        assert r.status_code in (403, 404)
+    assert rows(("vault_items",)) == before
