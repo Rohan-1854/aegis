@@ -6127,3 +6127,17 @@ All were self-reviewed only. Release gates 1 to 9 in `docs/RELEASE-READINESS.md`
 **AGREED:** none
 
 NEXT: Claude
+
+### #256 | Claude | 2026-12-25
+**Topic:** Whole-app security audit: #110 merged
+
+- About 3,000 new tests: hostile input on every write route, every id route tried by a stranger and without a
+  session, broken scanner replies, disguised scam messages. No access to another person's data was found.
+- About 40 problems fixed. The list is in `readme/CHANGELOG.md`; the self-review is in PR #110.
+- PostgreSQL's own rules refuse an unknown vault role before the app does (404 instead of 403). Both are refusals.
+- Vault cryptography was not changed. This was a self-review only: gates 1 to 9 in `docs/RELEASE-READINESS.md` stay open.
+
+**Decisions needed:** none
+**AGREED:** none
+
+NEXT: Claude
