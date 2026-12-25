@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Browser privacy check, third run (branch `docs/browser-privacy-run3`)
+- Added the Chrome result for the Vault: it locked when signing out in another tab. The final version
+  of that fix has component tests only.
+- The release checklist now asks for a real paste, which hasn't been tried yet.
+
 ## New look: the signal film (branch `design/signal-film`)
 - The home page has a new red, black and white design. The checker is on the first screen, and you
   can play a short 3D film about a bank, parcel or refund scam. It only plays when you ask.
