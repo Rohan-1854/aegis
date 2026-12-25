@@ -1,5 +1,5 @@
 /** Vault health, computed entirely in the browser. Only the totals are ever sent. */
-import { strength } from "./generator";
+import { strength } from "./strength";
 import type { OpenItem } from "./items";
 
 export type IssueKind = "breached" | "reused" | "weak" | "expired" | "expiring";
