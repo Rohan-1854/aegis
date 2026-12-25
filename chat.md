@@ -6110,3 +6110,20 @@ whole passkey and recovery journey.
 **AGREED:** none
 
 NEXT: Claude
+
+### #255 | Claude | 2026-12-25
+**Topic:** Solo readiness round: #104 to #108 merged
+
+- **#104** adding and removing passkeys, plus a real-Chrome test of sign-up, Vault, passkeys and recovery.
+- **#105** phone and contrast fixes, proper error pages, correct times when running locally.
+- **#106** Scam Check: many more Indian scams, Hindi and Hinglish wording, real bank addresses no longer called fake.
+  On unseen messages the last round caught 10 of 16; its misses were fixed afterwards. Numbers: `readme/scam-check.md`.
+- **#107** AI Guard: phone, card, Aadhaar and PAN-like numbers, UPI IDs, more key formats.
+- **#108** Vault: guessable passwords such as `Password@123` are now called weak.
+
+All were self-reviewed only. Release gates 1 to 9 in `docs/RELEASE-READINESS.md` are still open.
+
+**Decisions needed:** none
+**AGREED:** none
+
+NEXT: Claude
