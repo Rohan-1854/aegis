@@ -1,0 +1,38 @@
+# Try Aegis on your phone, free
+
+Aegis runs on your Windows computer. [Tailscale](https://tailscale.com) gives it a private, secure address that
+only devices signed in to **your** Tailscale account can open. Nothing is put on the public internet. The free
+plan is for non-commercial use.
+
+## Set up once
+1. **Computer:** install Tailscale from https://tailscale.com/download. Python and Node.js are needed too.
+2. **Computer:** double-click `infra/phone-test/START.cmd`. Sign in when asked. If a link about HTTPS appears,
+   open it and choose **Enable HTTPS**. The first start takes a few minutes.
+3. **Phone:** install **Tailscale** from the App Store or Play Store, sign in with the **same account**, and allow
+   the VPN connection.
+4. **Phone:** open the `https://aegis-test...ts.net` address shown on the computer, in Safari or Chrome.
+
+Double-click `infra/phone-test/STOP.cmd` when you finish. It closes the address and stops Aegis. Your test
+accounts are kept for next time.
+
+## What to try
+Use made-up names, messages and passwords only. Note the phone model and browser, and what happened.
+
+| # | Do this | It should |
+|---|---|---|
+| 1 | Create an account | Ask for your fingerprint, face or screen lock |
+| 2 | Sign out, then sign in | Let you in the same way |
+| 3 | Dashboard: create a recovery code | Show a code. Write it down |
+| 4 | Vault: set it up, save a made-up login, lock, unlock | Show the login again |
+| 5 | Scam Check: paste `Your KYC is expired, share your OTP now` | Warn you |
+| 6 | AI Guard: paste `My phone number is 98765 43210`, then sign out and go Back | Point out the number, and not show the text after sign-out |
+| 7 | Home Net: type a made-up device, then sign out and go Back | Not show what you typed |
+| 8 | Dashboard: add a second passkey, then remove one | Work, and refuse to remove your only one |
+| 9 | Turn the phone sideways and make the text bigger | Stay readable, with no sideways scrolling |
+
+## Good to know
+- The computer must stay awake and online while you test.
+- Tailscale's certificate puts the address in a public list. That is why the computer is named `aegis-test` there
+  and not by its own name. People who see the address still can't open it.
+- This is a test setup with development settings, not the way to run Aegis for other people.
+- To erase all test data, stop Aegis and delete the folder `%LOCALAPPDATA%\Aegis-phone-test`.

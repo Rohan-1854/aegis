@@ -149,6 +149,12 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.env == "production"
 
+    @property
+    def secure_cookies(self) -> bool:
+        """HTTPS-only session cookie: always in production, and wherever every allowed origin is HTTPS."""
+        return self.is_production or (
+            bool(self.allowed_origins) and all(o.startswith("https://") for o in self.allowed_origins))
+
 
 @lru_cache
 def get_settings() -> Settings:

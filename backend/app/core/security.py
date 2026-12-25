@@ -172,7 +172,7 @@ def create_session(db: Session, response: Response, user: User, request: Request
         settings.cookie_name,
         token,
         httponly=True,
-        secure=settings.is_production,
+        secure=settings.secure_cookies,
         samesite="strict",
         max_age=settings.session_ttl_minutes * 60,
         path="/",

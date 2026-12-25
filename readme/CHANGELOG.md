@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Try Aegis on your own phone, free (branch `feat/phone-test`)
+- One double-click runs Aegis on your computer and opens it to your own phones through Tailscale, with real
+  HTTPS and nothing public. Another double-click stops it. [Guide and checklist](phone-test.md).
+- The sign-in cookie is now HTTPS-only wherever Aegis is set up for HTTPS only, not just in production.
+
 ## Weak passwords are called weak (branch `fix/password-strength`)
 - The Vault called passwords like `Password@123` "Strong" because it only counted kinds of characters. It now
   sees common words, names, years, keyboard runs and swaps like `@` for `a`.

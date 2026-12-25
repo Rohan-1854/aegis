@@ -84,8 +84,8 @@ be readable by the container users (`infra/postgres/create_secrets.py:7-26`,
 The ingress key stays on the VM. Stop at certificate expiry and replace the certificate
 and key together before resuming. The API uses development settings for this isolated
 rehearsal (`infra/docker-compose.yml:91-109`). Never expose this configuration publicly.
-The API omits the Secure flag on its session cookie and skips its own HSTS header
-(`backend/app/core/security.py:44-45,171-178`). It registers docs and schema routes
+The API skips its own HSTS header (`backend/app/core/security.py:44-45`). Its session cookie
+is Secure here because the only allowed origin is HTTPS (`Settings.secure_cookies`). It registers docs and schema routes
 and skips production host validation. CORS still uses configured origins
 (`backend/app/main.py:41-58`). These are API settings. Route exposure through nginx
 and any other development differences remain UNVERIFIED.
