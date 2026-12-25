@@ -42,7 +42,7 @@ export default function LoginPage() {
           <button
             onClick={() => run(signInWithPasskey)}
             disabled={busy}
-            className="mt-6 w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+            className="mt-6 w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50"
           >
             {busy ? "Waiting for your passkey…" : "Sign in with a passkey"}
           </button>
@@ -57,17 +57,17 @@ export default function LoginPage() {
             <div>
               <label htmlFor="dn" className="text-sm font-medium">Your name</label>
               <input id="dn" required maxLength={64} value={displayName} onChange={(e) => setDisplayName(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
             </div>
             <div>
               <label htmlFor="un" className="text-sm font-medium">Username</label>
               <input id="un" required pattern="[a-zA-Z0-9_.\-]{3,32}" autoComplete="username webauthn" value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
               <p className="mt-1 text-xs text-slate-500">3–32 letters, numbers, dots, dashes or underscores.</p>
             </div>
             <button type="submit" disabled={busy}
-              className="w-full rounded-xl bg-indigo-600 py-3 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+              className="w-full rounded-xl bg-brand-600 py-3 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
               {busy ? "Waiting for your passkey…" : "Create account with a passkey"}
             </button>
           </form>
@@ -78,7 +78,7 @@ export default function LoginPage() {
         {mode === "signin" && <AccountRecovery />}
         <p className="mt-6 text-center text-sm text-slate-600">
           {mode === "signin" ? "New to Aegis? " : "Already have an account? "}
-          <button className="font-medium text-indigo-600 hover:underline" onClick={() => { setMode(mode === "signin" ? "register" : "signin"); setError(null); }}>
+          <button className="font-medium text-brand-600 hover:underline" onClick={() => { setMode(mode === "signin" ? "register" : "signin"); setError(null); }}>
             {mode === "signin" ? "Create an account" : "Sign in"}
           </button>
         </p>

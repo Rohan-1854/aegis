@@ -38,7 +38,7 @@ export function ItemEditor({ initial, onSave, onCancel }: Props) {
         <label className="text-sm font-medium" htmlFor="title">Name</label>
         <input id="title" autoFocus value={value.title} maxLength={120} onChange={(e) => setValue({ ...value, title: e.target.value })}
           placeholder={def.label === "Login" ? "e.g. SBI net banking" : `e.g. ${def.label}`}
-          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
       </div>
 
       {def.fields.map((f) => {
@@ -49,20 +49,20 @@ export function ItemEditor({ initial, onSave, onCancel }: Props) {
             <label className="text-sm font-medium" htmlFor={f.key}>{f.label}</label>
             {f.multiline ? (
               <textarea id={f.key} value={v} rows={3} maxLength={10_000} onChange={(e) => setField(f.key, e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
+                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
             ) : (
               <div className="mt-1 flex gap-2">
                 <input id={f.key} type={masked ? "password" : "text"} value={v} maxLength={2000} placeholder={f.placeholder}
                   autoComplete={f.secret ? "new-password" : "off"} spellCheck={false}
                   onChange={(e) => setField(f.key, e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono outline-none focus:border-indigo-500" />
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono outline-none focus:border-brand-500" />
                 {f.secret && (
                   <button type="button" onClick={() => setShow((s) => ({ ...s, [f.key]: !s[f.key] }))}
                     className="rounded-lg border border-slate-300 px-3 text-sm hover:bg-slate-100">{show[f.key] ? "Hide" : "Show"}</button>
                 )}
                 {f.password && (
                   <button type="button" onClick={() => { setField(f.key, generatePassword({ length: 20, symbols: true })); setShow((s) => ({ ...s, [f.key]: true })); }}
-                    className="whitespace-nowrap rounded-lg border border-indigo-300 bg-indigo-50 px-3 text-sm text-indigo-700 hover:bg-indigo-100">Generate</button>
+                    className="whitespace-nowrap rounded-lg border border-brand-300 bg-brand-50 px-3 text-sm text-brand-700 hover:bg-brand-100">Generate</button>
                 )}
               </div>
             )}
@@ -76,7 +76,7 @@ export function ItemEditor({ initial, onSave, onCancel }: Props) {
       {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
       <div className="flex gap-3">
         <button type="button" onClick={onCancel} className="rounded-xl border border-slate-300 px-4 py-2 font-medium hover:bg-slate-100">Cancel</button>
-        <button type="submit" disabled={busy} className="flex-1 rounded-xl bg-indigo-600 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+        <button type="submit" disabled={busy} className="flex-1 rounded-xl bg-brand-600 py-2 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
           {busy ? "Encrypting & saving…" : "Save"}
         </button>
       </div>

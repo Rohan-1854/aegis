@@ -6,7 +6,7 @@ import { api, type Me } from "../../lib/api";
 import { INPUT_LIMIT, review, type Finding } from "../../lib/ai-guard";
 
 const button = "rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 disabled:opacity-50";
-const primary = "rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white hover:bg-indigo-700 disabled:opacity-50";
+const primary = "rounded-lg bg-brand-600 px-4 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50";
 
 export default function AiGuard() {
   const [signedIn, setSignedIn] = useState<boolean>();
@@ -78,7 +78,7 @@ export default function AiGuard() {
   }
 
   return <div className="mx-auto max-w-3xl space-y-5 px-4 py-10 text-slate-900">
-    <Link href="/dashboard" className="text-sm text-indigo-700">← Dashboard</Link>
+    <Link href="/dashboard" className="text-sm text-brand-700">← Dashboard</Link>
     <h1 className="text-3xl font-bold">AI Guard</h1>
     <p>Review a prompt before sharing it. Checks run on this device. Aegis does not save or send your draft.</p>
     <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
@@ -87,12 +87,12 @@ export default function AiGuard() {
       split or encoded secrets and other formats. Redaction cannot prevent prompt injection.
       Extensions and keyboards may see your text.
     </p>
-    {signedIn === false && <Link href="/login" className="text-indigo-700">Sign in to review text</Link>}
+    {signedIn === false && <Link href="/login" className="text-brand-700">Sign in to review text</Link>}
     {signedIn === undefined && <p role="status">Checking session…</p>}
     <section hidden={!signedIn} className="space-y-4">
       <label htmlFor="draft" className="block font-semibold">Prompt draft</label>
       <textarea id="draft" ref={editor} value={text} rows={9} disabled={!signedIn}
-        className="w-full rounded-xl border border-slate-300 p-4 focus:ring-2 focus:ring-indigo-500"
+        className="w-full rounded-xl border border-slate-300 p-4 focus:ring-2 focus:ring-brand-500"
         spellCheck={false} autoComplete="off" autoCorrect="off" autoCapitalize="off"
         aria-describedby="limit" onChange={e => edit(e.currentTarget.value)} />
       <p id="limit" className="text-sm text-slate-600">{text.length} / 16,384 UTF-16 units · Leaving clears your draft.</p>
@@ -105,7 +105,7 @@ export default function AiGuard() {
         <h2 aria-live="polite" className="font-semibold">{hits.length ? "Matches found · " + hits.length : "No matching patterns found."}</h2>
         <ul className="divide-y divide-slate-200">
           {hits.map(({start, end, category, line}, i) => <li key={start} className="flex flex-wrap items-center justify-between gap-2 py-2">
-            <button className="text-left text-indigo-700 underline" onClick={() => {
+            <button className="text-left text-brand-700 underline" onClick={() => {
               editor.current?.focus();
               editor.current?.setSelectionRange(start, end);
             }}>{i+1}. {category} · line {line}</button>

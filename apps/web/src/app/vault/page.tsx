@@ -44,10 +44,10 @@ interface OpenVault {
 
 type State =
   | { kind: "loading" }
-  | { kind: "setup"; me: Me }
+  | { kind: "setup"; turn: number; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
   | {
-      kind: "unlocked"; me: Me; identity: UnlockedIdentity; methods: Method[];
+      kind: "unlocked"; turn: number; me: Me; identity: UnlockedIdentity; methods: Method[];
       vaults: OpenVault[]; vaultId: string; vaultKey: CryptoKey; epoch: number;
       items: OpenItem[]; files: OpenFile[]; usage: Usage | null; unreadable: number;
     };
@@ -68,6 +68,11 @@ export default function VaultPage() {
   const [emergencyView, setEmergencyView] = useState<{ grantId: string; owner: string; vaultId: string; items: OpenItem[]; files: OpenFile[]; unreadable: number } | null>(null);
   const lastActivity = useRef(0);
   const [homeOpen, setHomeOpen] = useState(false);
+  // Goes up on every lock. Work started in an earlier turn must never open or show anything.
+  const turn = useRef(0);
+  // The turn in which the signed-in session last changed. Anything older belongs to the previous session.
+  const sessionTurn = useRef(0);
+  const [formKey, setFormKey] = useState(0); // new key = new forms, even if React never paints the loading screen
 
   // ---------------------------------------------------------------- open vaults once we have an identity
   const openAll = useCallback(async (me: Me, identity: UnlockedIdentity) => {
@@ -159,49 +164,69 @@ export default function VaultPage() {
     return { vaultId: id, vaultKey: v.key, epoch: v.info.key_epoch, items, files, usage, unreadable };
   }, []);
 
-  const openWith = useCallback(async (me: Me, identity: UnlockedIdentity, methods: Method[], prefer?: string, extra: string[] = []) => {
+  const openWith = useCallback(async (started: number, me: Me, identity: UnlockedIdentity, methods: Method[], prefer?: string, extra: string[] = []) => {
+    /** Locked while this was running: stay locked, whatever screen it started from. */
+    const cancelled = () => {
+      if (started === turn.current) return false;
+      // After an auth change even the locked screen must not come from the old account.
+      if (started >= sessionTurn.current) setState((s) => (s.kind === "unlocked" ? s : { kind: "locked", me, methods }));
+      return true;
+    };
+    if (cancelled()) return false;
     let { vaults, problems } = await openAll(me, identity);
+    if (cancelled()) return false;
     const { news, changed } = await ownerTasks(identity, vaults);
     if (changed) ({ vaults, problems } = await openAll(me, identity));
     const current = vaults.find((v) => v.info.id === prefer) ?? vaults.find((v) => v.info.kind === "personal");
     if (!current) throw new Error("Vault not found.");
     const contents = await loadContents(current);
+    if (cancelled()) return false;
     const messages = [...extra, ...news, ...problems];
     setNotice(messages.length ? { tone: messages.some((m) => m.startsWith("⚠️") || problems.includes(m)) ? "warn" : "ok", text: messages.join(" ") } : null);
     setLockIn(AUTO_LOCK_SECONDS);
     setJoin(pendingJoin());
-    setState({ kind: "unlocked", me, identity, methods, vaults, ...contents });
+    setState({ kind: "unlocked", turn: started, me, identity, methods, vaults, ...contents });
+    return true;
   }, [openAll, ownerTasks, loadContents]);
 
   // ---------------------------------------------------------------- load (+ zero-tap unlock right after sign-in)
+  const loadSession = useCallback(async () => {
+    const started = turn.current;
+    const stale = () => started < sessionTurn.current;
+    try {
+      const me = await api<Me>("/api/auth/me");
+      const keys = await vaultApi.keys();
+      if (stale()) return;
+      if (!keys.set_up) return setState({ kind: "setup", turn: started, me });
+      const pending = takePendingPrf(me.id);
+      if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
+        try {
+          await openWith(started, me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
+          return;
+        } catch {
+          /* fall through to the locked screen */
+        } finally {
+          pending.output.fill(0);
+        }
+      }
+      pending?.output.fill(0);
+      if (!stale()) setState({ kind: "locked", me, methods: keys.unlock_methods });
+    } catch (e) {
+      if (!stale() && e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
+    }
+  }, [router, openWith]);
+
   useEffect(() => {
     (async () => {
       setHomeOpen(location.hash === "#home-net");
       captureJoinFromUrl(parseInviteFragment, parseEmergencyFragment); // invite links: move the #secret out of the URL first
-      try {
-        const me = await api<Me>("/api/auth/me");
-        const keys = await vaultApi.keys();
-        if (!keys.set_up) return setState({ kind: "setup", me });
-        const pending = takePendingPrf(me.id);
-        if (pending && keys.unlock_methods.some((m) => m.type === "prf" && m.credential_id === pending.credentialId)) {
-          try {
-            return await openWith(me, await unlockWithPrf(me.id, keys, pending.credentialId, pending.output), keys.unlock_methods);
-          } catch {
-            /* fall through to the locked screen */
-          } finally {
-            pending.output.fill(0);
-          }
-        }
-        pending?.output.fill(0);
-        setState({ kind: "locked", me, methods: keys.unlock_methods });
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
-      }
+      await loadSession();
     })();
-  }, [router, openWith]);
+  }, [loadSession]);
 
   // ---------------------------------------------------------------- lock + idle timer
   const lock = useCallback(() => {
+    turn.current++;
     setHomeOpen(false);
     // Dropping every reference lets the CryptoKeys be garbage-collected.
     setState((s) => (s.kind === "unlocked" ? { kind: "locked", me: s.me, methods: s.methods } : s));
@@ -227,23 +252,27 @@ export default function VaultPage() {
   }, [state.kind, lock]);
 
   // ---------------------------------------------------------------- unlock paths
-  async function enrolPasskey(me: Me, userKey: CryptoKey): Promise<Method[] | null> {
+  async function enrolPasskey(started: number, me: Me, userKey: CryptoKey): Promise<Method[] | null> {
     try {
       const a = await getPrfAssertion();
+      if (started !== turn.current) return null; // locked or signed out while the passkey prompt was open
       if (!a.prf) {
         setNotice({ tone: "warn", text: NO_PRF });
         return null;
       }
       await vaultApi.addPrfMethod(await makePrfMethod(me.id, userKey, a.credentialId, a.prf));
+      if (started !== turn.current) return null;
       setNotice({ tone: "ok", text: "Fingerprint / face unlock is on. Next time, unlock with one touch." });
       return (await vaultApi.keys()).unlock_methods;
     } catch (e) {
+      if (started !== turn.current) return null;
       setNotice({ tone: "warn", text: `Fingerprint unlock wasn't set up: ${friendlyPasskeyError(e)} You can try again next time you use your recovery key.` });
       return null;
     }
   }
 
   async function unlockRecovery(me: Me, recoveryKey: string, enrol: boolean) {
+    const started = turn.current;
     const keys = await vaultApi.keys();
     let r;
     try {
@@ -253,14 +282,15 @@ export default function VaultPage() {
       if (e instanceof DecryptionError) throw new Error("That recovery key doesn't match this vault.");
       throw e;
     }
-    await openWith(me, r, keys.unlock_methods);
+    if (!await openWith(started, me, r, keys.unlock_methods)) return;
     if (enrol && r.userKey) {
-      const methods = await enrolPasskey(me, r.userKey);
-      if (methods) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
+      const methods = await enrolPasskey(started, me, r.userKey);
+      if (methods && started === turn.current) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
     }
   }
 
   async function unlockPasskey(me: Me) {
+    const started = turn.current;
     const keys = await vaultApi.keys();
     const ids = keys.unlock_methods.filter((m) => m.type === "prf" && m.credential_id).map((m) => m.credential_id!);
     let a;
@@ -271,7 +301,7 @@ export default function VaultPage() {
     }
     if (!a.prf) throw new Error(NO_PRF);
     try {
-      await openWith(me, await unlockWithPrf(me.id, keys, a.credentialId, a.prf), keys.unlock_methods);
+      await openWith(started, me, await unlockWithPrf(me.id, keys, a.credentialId, a.prf), keys.unlock_methods);
     } catch (e) {
       if (e instanceof DecryptionError) throw new Error("This passkey couldn't unlock the Vault. Use your recovery key and set up fingerprint unlock again.");
       throw e;
@@ -292,24 +322,38 @@ export default function VaultPage() {
           (state.kind === "unlocked" && state.items.some(i => i.value.type === "homenet"))) lock();
     }
     window.addEventListener("pagehide", protectInventory);
-    window.addEventListener("aegis:auth-changed", protectInventory);
     return () => {
       window.removeEventListener("pagehide", protectInventory);
-      window.removeEventListener("aegis:auth-changed", protectInventory);
     };
   }, [homeOpen, state, emergencyView, lock]);
+
+  // Signed out (here or in another tab) or a different user: lock, and also drop the old account and any
+  // setup kit or half-typed recovery key. Nothing account-specific shows until the server says who is signed in.
+  useEffect(() => {
+    function sessionChanged() {
+      lock();
+      sessionTurn.current = turn.current;
+      setJoin(null);
+      setFormKey((k) => k + 1);
+      setState({ kind: "loading" }); // unmounts the setup and unlock forms
+      void loadSession();
+    }
+    window.addEventListener("aegis:auth-changed", sessionChanged);
+    return () => window.removeEventListener("aegis:auth-changed", sessionChanged);
+  }, [lock, loadSession]);
 
   async function switchTo(id: string) {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
     const v = state.vaults.find((x) => x.info.id === id);
     if (!v) return;
     const contents = await loadContents(v);
+    if (state.turn !== turn.current) return;
     setState((s) => (s.kind === "unlocked" ? { ...s, ...contents } : s));
   }
 
   async function refresh(prefer?: string, message?: string) {
-    if (state.kind !== "unlocked") return;
-    await openWith(state.me, state.identity, state.methods, prefer, message ? [message] : []);
+    if (state.kind !== "unlocked" || state.turn !== turn.current) return;
+    await openWith(state.turn, state.me, state.identity, state.methods, prefer, message ? [message] : []);
   }
 
   async function newFamily(name: string) {
@@ -321,6 +365,7 @@ export default function VaultPage() {
   async function openEmergency(g: TrustedGrant) {
     if (state.kind !== "unlocked") return;
     const r = await openReleased(state.identity, g);
+    if (state.turn !== turn.current) return;
     setEmergencyView({ grantId: g.id, owner: g.owner, ...r });
     window.scrollTo(0, 0);
   }
@@ -412,17 +457,20 @@ export default function VaultPage() {
         </p>
       )}
       {state.kind !== "loading" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
-        <button className="font-semibold text-indigo-800" aria-expanded={homeOpen}
+        <button className="font-semibold text-brand-800" aria-expanded={homeOpen}
           onClick={() => setHomeOpen(!homeOpen)}>{homeOpen ? "Close Home Net and discard draft" : "Home Net · New inventory"}</button>
         {homeOpen && <HomeNet targets={targets} />}
       </section>}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
       {state.kind === "setup" && (
-        <VaultSetup userId={state.me.id} username={state.me.username} save={vaultApi.setup}
-          onDone={(rk) => unlockRecovery(state.me, rk, true)} />
+        <VaultSetup key={formKey} userId={state.me.id} username={state.me.username} save={vaultApi.setup}
+          onDone={async (rk) => {
+            if (state.turn < sessionTurn.current) return; // saved after sign-out: never open it in the next session
+            await unlockRecovery(state.me, rk, true);
+          }} />
       )}
       {state.kind === "locked" && (
-        <VaultUnlock hasPasskeyUnlock={prfMethods.length > 0}
+        <VaultUnlock key={formKey} hasPasskeyUnlock={prfMethods.length > 0}
           onPasskey={() => unlockPasskey(state.me)}
           onRecovery={(rk, enrol) => unlockRecovery(state.me, rk, enrol)} />
       )}
@@ -523,7 +571,7 @@ function VaultSwitcher({ vaults, current, onSelect, onCreate }: {
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Vaults">
         {vaults.map((v) => (
           <button key={v.info.id} role="tab" aria-selected={v.info.id === current} onClick={() => onSelect(v.info.id)}
-            className={`rounded-full border px-4 py-1.5 text-sm ${v.info.id === current ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}>
+            className={`rounded-full border px-4 py-1.5 text-sm ${v.info.id === current ? "border-brand-600 bg-brand-600 text-white" : "border-slate-300 bg-white hover:bg-slate-100"}`}>
             {v.info.kind === "personal" ? "🔒" : "👨‍👩‍👧"} {v.name}
             {v.info.kind === "family" && <span className="ml-1 opacity-75">· {v.info.member_count}</span>}
           </button>
@@ -537,8 +585,8 @@ function VaultSwitcher({ vaults, current, onSelect, onCreate }: {
       {adding && (
         <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2">
           <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)} placeholder="e.g. Sharma family"
-            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-indigo-500" />
-          <button disabled={busy || !name.trim()} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+            className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm outline-none focus:border-brand-500" />
+          <button disabled={busy || !name.trim()} className="rounded-lg bg-brand-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-50">
             {busy ? "Creating…" : "Create"}
           </button>
           <button type="button" onClick={() => setAdding(false)} className="text-sm text-slate-500 hover:underline">Cancel</button>

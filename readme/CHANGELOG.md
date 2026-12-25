@@ -2,11 +2,120 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## AI Guard: review a prompt on your device (branch `web/ai-guard`)
+- Paste text you plan to give an AI tool. Aegis points out email addresses, keys and labelled secrets,
+  and you choose what to redact. The checks run on your device, and Aegis doesn't save or send your draft.
+- It can miss things, and it says so. Leaving the page or signing out clears the draft.
+
 ## CI: production smoke test for the web app (branch `test/web-prod-smoke`)
 - After every web build, CI now starts the real production app and checks it over plain HTTP: the
   exact security headers, a fresh Content-Security-Policy nonce on every page, that every script
   carries it, and that no new outside web address has appeared in the code sent to browsers. No
   browser is used; what a browser actually does at runtime is still marked unverified.
+
+## Browser privacy check, third run (branch `docs/browser-privacy-run3`)
+- Added the Chrome result for the Vault: it locked when signing out in another tab. The final version
+  of that fix has component tests only.
+- The release checklist now asks for a real paste, which hasn't been tried yet.
+
+## New look: the signal film (branch `design/signal-film`)
+- The home page has a new red, black and white design. The checker is on the first screen, and you
+  can play a short 3D film about a bank, parcel or refund scam. It only plays when you ask.
+- The film draws built-in, made-up messages only. Your own message is never passed to it.
+- With reduced motion, or if 3D isn't available, you get a still page with the same checker.
+- "Skip to the checker" ends the film and puts you in the message field. Turning on reduced motion
+  while it plays also stops it, and the page never scrolls by itself after that.
+- A clean result no longer shows a green tick or "Looks OK". It says "No warning signs found".
+- The other pages use the same colours and type, without animation.
+- New dependency: `three` 0.188.0 (MIT), served from Aegis itself. The Archivo font is self-hosted too.
+- UNVERIFIED: real phones, Safari, Firefox and screen readers.
+
+## Browser privacy check (branch `docs/browser-privacy-evidence`)
+- Recorded two runs of a [desktop Chrome check](../docs/security/BROWSER-PRIVACY-CHECK.md) of AI Guard and Home
+  Net with synthetic text: no draft was sent or restored, but drafts stayed visible after
+  signing out in another tab (fixed separately). Both release checks stay open; other browsers and
+  phones are untested.
+- Release gate 9 now records the script-integrity and repeat-build findings. It stays open.
+
+## Signing out locks the Vault in every tab (branch `fix/vault-lock-on-sign-out`)
+- Signing out in one tab now locks an unlocked Vault, and closes an emergency view, in this
+  browser's other Aegis tabs. Before, it stayed open for up to 15 minutes without activity.
+- An unlock or emergency load still in progress when you sign out can no longer reopen it.
+- A new recovery key on screen, or one you were typing, is removed too.
+
+## Signing out clears your other tabs (branch `fix/cross-tab-sign-out`)
+- Signing out in one tab now also clears an open Home Net draft in this browser's other Aegis tabs.
+  AI Guard drafts will clear the same way once AI Guard is merged. Before, they stayed on screen.
+- A tab that missed the signal checks your session when it is next shown, and clears if you were
+  signed out. Being offline doesn't clear your work.
+- An unlocked Vault in another tab still stays open until it locks itself. That is a separate fix.
+
+## Private staging guide (PR #95)
+- Added a [loopback staging rehearsal](../docs/PRIVATE-STAGING.md) for synthetic
+  data with TLS and SSH forwarding. Execution on a staging host remains UNVERIFIED.
+
+## Rate limits after a Redis crash (branch `ci/limiter-crash-test`)
+- CI now kills the rate limiter's Redis abruptly, as in a crash, three times in a row, and
+  checks after each restart that the newest limit (set at least two seconds before the
+  crash) is still there, and after the last restart that all three are.
+- Still UNVERIFIED: power or machine loss, writes in the last moments before a crash, and disk
+  faults (chat.md #214-#216).
+
+## Vault docs: what protects against a hacked server (branch `docs/gate9-wording`)
+- Corrected an overclaim. Against a server that sends malicious code, only the Content
+  Security Policy is in place today. Subresource Integrity and published build hashes are
+  planned, not built. Release gate 9 is open, not accepted (chat.md #226-#227).
+
+## Redis 7 to 8 upgrade observed once (branch `docs/redis-upgrade-observed`)
+- In one disposable CI run, Redis 7.4.12 wrote a limiter window and stopped cleanly. Redis
+  8.12.2 started on the same volume and the window was still present (chat.md #220).
+- Still UNVERIFIED: files that were rewritten, kept for a long time, or left by a crash.
+
+## Website image: no extra installed packages (branch `ci/web-runtime-tree`)
+- CI now walks every installed package folder in the shipped website image, nested ones
+  included, and fails on any folder that npm's lockfile doesn't list as needed at run time.
+  It also fails if a package's name or version differs from the lockfile, or if the folder
+  tree can't be read completely. A second check compares npm's own view of the production
+  packages with the lockfile.
+- What it can't do: it doesn't prove every needed package is present, and it doesn't check
+  file contents (chat.md #207-#209).
+
+## Website image: every listed dev package checked (branch `ci/web-devdeps-absent`)
+- CI now reads the website's own package list and fails if any package listed as
+  development-only is installed in the shipped image, naming it. A package may only stay
+  if npm shows that exact copy is needed by the running app.
+- Scope: packages the website lists directly. Packages pulled in only by those tools
+  are not yet checked (UNVERIFIED). chat.md #202-#203.
+
+## Website image ships without build and test tools (branch `infra/web-prune-dev`)
+- The website's container image used to include development-only packages (test tools,
+  TypeScript, the linter) that it doesn't need to run. They are now removed after the build.
+- CI checks each image: it fails if any of those packages is present or if `next` is missing,
+  and both the home page and the login page must load (chat.md #195-#197).
+- TypeScript is now version 6.0.3 (PR #81).
+
+## Rate limits after a clean restart (PR #79)
+- Updated the rate limiter to Redis 8.12.2. In a CI test, a full bucket stayed full after
+  a clean restart. Redis 7.4.12 lost that limit in the same test (chat.md #190).
+  Recovery after a crash remains UNVERIFIED.
+
+## CI: tests must use the images that ship (branch `ci/pin-consistency`)
+- A new automated check fails if the tests use a different version of a component (such as Redis)
+  than the app actually runs, or if any image isn't pinned to an exact version. This stops an
+  automatic update from quietly changing what ships without changing what's tested.
+- Automatic TypeScript 7 updates are paused until the code-checking tools support it.
+- The release-readiness page now records Redis's version and licence facts.
+
+## Release readiness list (branch `docs/release-readiness`)
+- New `docs/RELEASE-READINESS.md`: one page listing everything still open before a public release,
+  with its evidence and what would close it, separate from the bar for merging code.
+- The Vault design now records an open gap: a dishonest server could hand out a vault key it
+  knows. The fix is designed and on hold until an independent specialist reviews it.
+
+## CI: retry image downloads (branch `ci/pull-retry`)
+- Automated checks no longer fail just because Docker Hub was briefly slow: image downloads are
+  retried up to 4 times. Only exact, fingerprinted image versions are accepted, so this can't
+  change what gets tested.
 
 ## Threat model v0.4: AI Guard and Home Net (branch `docs/tm-v04`)
 - The security risk list now covers AI Guard (checking pasted text before sharing it with an AI)

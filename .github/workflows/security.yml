@@ -130,12 +130,15 @@ jobs:
             sh ../infra/redis-limiter.sh "$size" || status=$?
             test "$status" = 2 || exit 1
           done
+          # Pull with bounded retries first (a transient Docker Hub timeout failed #63's CI);
+          # docker run then uses the local copy. Same digest as below.
+          sh ../infra/ci/pull-retry.sh redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
           docker run --detach --name limiter --publish 127.0.0.1:6379:6379 \
             --env REDIS_PASSWORD --memory 192m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
-            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh
-          docker exec limiter redis-server --version | grep -F "v=7."
-          trap 'docker rm -f limiter limiter-oom 2>/dev/null || true' EXIT
+            redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 sh /limiter.sh
+          trap 'docker rm -fv limiter limiter-oom 2>/dev/null || true' EXIT
+          docker exec limiter redis-server --version | grep -F "v=8.12.2 "
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
@@ -151,7 +154,7 @@ jobs:
           docker run --detach --name limiter-oom --publish 127.0.0.1:6380:6379 \
             --env REDIS_PASSWORD --memory 64m \
             --volume "$GITHUB_WORKSPACE/infra/redis-limiter.sh:/limiter.sh:ro" \
-            redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe sh /limiter.sh 1
+            redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2 sh /limiter.sh 1
           ready=false
           for attempt in {1..30}; do
             if docker exec limiter-oom sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --user limiter ping' | grep -qx PONG; then
@@ -164,8 +167,30 @@ jobs:
             echo "OOM-test Redis did not become ready within 30 attempts" >&2
             exit 1
           fi
+          docker exec limiter-oom redis-server --version | grep -F "v=8.12.2 "
           python -m pytest -q
-
+          # Exercise a real limiter bucket across a clean restart of this CI container.
+          export TEST_RESTART_KEY="$(openssl rand -hex 16)"
+          python -m tools.limiter_restart seed
+          docker restart limiter
+          python -m tools.limiter_restart verify
+          # Process crash, three times: SIGKILL leaves Redis no shutdown path, so it recovers from its
+          # append-only file alone. Each window is seeded at least two seconds before the kill. That is
+          # a test delay, not a measured fsync. All checks fit in the probe's 300 s window.
+          crash_container=limiter
+          crash_keys=""
+          for cycle in 1 2 3; do
+            key="$(openssl rand -hex 16)"
+            crash_keys="$crash_keys $key"
+            TEST_RESTART_KEY="$key" python -m tools.limiter_restart seed
+            sleep 2
+            docker kill --signal=KILL "$crash_container" >/dev/null
+            docker start "$crash_container" >/dev/null
+            TEST_RESTART_KEY="$key" python -m tools.limiter_restart verify
+            echo "crash cycle $cycle: window seeded at least 2 s before SIGKILL survived the restart"
+          done
+          for key in $crash_keys; do TEST_RESTART_KEY="$key" python -m tools.limiter_restart verify; done
+          echo "all 3 crash-cycle windows present after the final start"
 
   config-lint:
     # Duplicate YAML keys are silently resolved to the last one (a duplicate worker block once
@@ -182,6 +207,15 @@ jobs:
           python -m venv "$RUNNER_TEMP/yamllint"
           "$RUNNER_TEMP/yamllint/bin/pip" install --require-hashes -r .github/ci-tools/yamllint.txt
           "$RUNNER_TEMP/yamllint/bin/yamllint" -s -d '{rules: {key-duplicates: enable}}' infra .github
+      - name: Pin consistency (CI tests the images that ship)
+        run: |
+          sh infra/ci/pin-consistency.test.sh
+          sh infra/ci/pin-consistency.sh --expect redis --expect postgres .github/workflows/security.yml -- \
+            infra/docker-compose.yml infra/docker-compose.ingress.yml backend/Dockerfile apps/web/Dockerfile
+      - name: Web image package checks (unit tests, fixtures and stand-in docker)
+        run: |
+          sh infra/ci/web-devdeps-absent.test.sh
+          sh infra/ci/web-runtime-tree.test.sh
       - name: Compose model (docker compose config)
         env: { POSTGRES_PASSWORD: placeholder, REDIS_PASSWORD: placeholder, SCANNER_TOKEN: placeholder }
         run: |
@@ -284,13 +318,24 @@ jobs:
             context: apps/web
             smoke: >-
               ! docker run --rm aegis-web:ci sh -c "command -v npm" &&
+              docker run --rm aegis-web:ci sh -ec 'test -d node_modules/next;
+                for p in jsdom typescript vitest eslint; do
+                  if test -e "node_modules/$p"; then echo "dev package shipped: $p"; exit 1; fi;
+                done; echo "dev packages absent; next present"' &&
+              docker build -q --target build -t aegis-web-build:ci apps/web >/dev/null &&
+              sh infra/ci/web-devdeps-absent.sh aegis-web:ci aegis-web-build:ci &&
+              sh infra/ci/web-runtime-tree.sh aegis-web:ci aegis-web-build:ci apps/web/package-lock.json &&
               docker run -d --name web-smoke -p 127.0.0.1:3000:3000 aegis-web:ci &&
               trap 'docker logs web-smoke | tail -20; docker rm -f web-smoke >/dev/null' EXIT &&
-              for i in $(seq 1 30); do
-                code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:3000/ || true);
-                [ "$code" = "200" ] && echo "web image served / with 200 after ${i} s" && exit 0;
-                sleep 1;
-              done; echo "web image did not serve / within 30 s (last: $code)"; exit 1
+              for path in / /login; do
+                ok=;
+                for i in $(seq 1 30); do
+                  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:3000$path" || true);
+                  if [ "$code" = "200" ]; then echo "web image served $path with 200 after ${i} s"; ok=1; break; fi;
+                  sleep 1;
+                done;
+                [ -n "$ok" ] || { echo "web image did not serve $path within 30 s (last: $code)"; exit 1; };
+              done
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
@@ -322,6 +367,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with: { persist-credentials: false }
+      - name: Pull-retry helper tests (stand-in docker, no registry)
+        run: sh infra/ci/pull-retry.test.sh
       - name: Ingress checks
         run: sh infra/ingress/ci.sh
 

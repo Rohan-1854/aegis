@@ -63,7 +63,7 @@ export function SiteReportView({ report, verified }: { report: SiteReport; verif
                       <p className="font-medium">{c.title}</p>
                       {c.detail && <p className="mt-1 break-words text-sm text-slate-600">{c.detail}</p>}
                       {c.fix && c.status !== "pass" && (
-                        <p className="mt-2 break-words rounded-lg bg-indigo-50 p-2 text-sm text-indigo-900">
+                        <p className="mt-2 break-words rounded-lg bg-brand-50 p-2 text-sm text-brand-900">
                           <b>How to fix:</b> {c.fix}
                         </p>
                       )}

@@ -89,8 +89,8 @@ export default function SitesPage() {
 
       <form onSubmit={add} className="mt-6 flex flex-wrap gap-2">
         <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="yourbusiness.com" aria-label="Website address"
-          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
-        <button disabled={!!busy} className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
+        <button disabled={!!busy} className="rounded-lg bg-brand-600 px-5 py-2 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">
           Add &amp; scan
         </button>
       </form>
@@ -98,14 +98,14 @@ export default function SitesPage() {
         Only scan websites you own or run. Without verification we only make the same requests any visitor&apos;s browser would.
       </p>
 
-      {busy && <p role="status" className="mt-4 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">{busy}</p>}
+      {busy && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{busy}</p>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 
       {sites && sites.length > 0 && (
         <div className="mt-8 flex flex-wrap gap-2">
           {sites.map((s) => (
             <button key={s.id} onClick={() => setSelected(s.id)}
-              className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${s.id === selected ? "border-indigo-500 bg-indigo-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
+              className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${s.id === selected ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
               {s.last && <span className={`grid h-5 w-5 place-items-center rounded text-xs font-bold text-white ${GRADE_STYLE[s.last.grade] ?? "bg-slate-500"}`}>{s.last.grade}</span>}
               {s.host}
               {s.verified && <span title="Ownership verified" className="text-emerald-600">✓</span>}

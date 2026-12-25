@@ -19,20 +19,20 @@ function ProofCard({ proof, onClose }: { proof: CodeProof; onClose: () => void }
     }
   }
   return (
-    <section className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50 p-4" aria-label="Repository verification proof">
+    <section className="mt-5 rounded-xl border border-brand-200 bg-brand-50 p-4" aria-label="Repository verification proof">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="font-semibold text-indigo-950">Add this proof file to the repository</h3>
-          <p className="mt-1 text-sm text-indigo-900">Commit the file on the default branch. This code is shown once and expires {new Date(proof.expires_at).toLocaleString()}.</p>
+          <h3 className="font-semibold text-brand-950">Add this proof file to the repository</h3>
+          <p className="mt-1 text-sm text-brand-900">Commit the file on the default branch. This code is shown once and expires {new Date(proof.expires_at).toLocaleString()}.</p>
         </div>
-        <button onClick={onClose} className="text-sm text-indigo-800 underline">Hide</button>
+        <button onClick={onClose} className="text-sm text-brand-800 underline">Hide</button>
       </div>
       <p className="mt-3 text-sm">Path: <code className="rounded bg-white px-1">{proof.path}</code></p>
       <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-sm text-white">{proof.body.trimEnd()}</pre>
-      <button onClick={copy} className="mt-3 rounded-lg bg-indigo-700 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-600">
+      <button onClick={copy} className="mt-3 rounded-lg bg-brand-700 px-3 py-2 text-sm font-medium text-white hover:bg-brand-600">
         {copied ? "Copied" : "Copy proof line"}
       </button>
-      <p className="mt-2 text-xs text-indigo-900">Anyone who can read the public repository can see this proof. Keep the file on the default branch; Code Guard checks it before every scan, and removing it stops checks.</p>
+      <p className="mt-2 text-xs text-brand-900">Anyone who can read the public repository can see this proof. Keep the file on the default branch; Code Guard checks it before every scan, and removing it stops checks.</p>
     </section>
   );
 }
@@ -139,19 +139,19 @@ export default function CodeGuardPage() {
       <p className="mt-2 text-slate-600">A security check-up for a public GitHub repository you control: leaked-secret indicators, vulnerable dependencies, workflow risks and basic security practices. Aegis never runs repository code.</p>
       <form onSubmit={add} className="mt-6 flex flex-wrap gap-2">
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="owner/repository or https://github.com/owner/repository" aria-label="GitHub repository"
-          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500" />
-        <button disabled={!!busy} className="rounded-lg bg-indigo-600 px-5 py-2 font-semibold text-white hover:bg-indigo-500 disabled:opacity-50">Add repository</button>
+          className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
+        <button disabled={!!busy} className="rounded-lg bg-brand-600 px-5 py-2 font-semibold text-white hover:bg-brand-500 disabled:opacity-50">Add repository</button>
       </form>
       <p className="mt-2 text-xs text-slate-500">Public repositories only. You must prove control before any source files are read. The proof is a temporary file in the repository.</p>
 
-      {busy && <p role="status" className="mt-4 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">{busy}</p>}
+      {busy && <p role="status" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-900">{busy}</p>}
       {error && <p role="alert" className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {notice && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {proof && <ProofCard proof={proof.proof} onClose={() => setProof(null)} />}
 
       {repos?.length ? <div className="mt-8 flex flex-wrap gap-2">
         {repos.map((repo) => <button key={repo.id} onClick={() => { setSelected(repo.id); setProof(null); }}
-          className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${repo.id === selected ? "border-indigo-500 bg-indigo-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
+          className={`flex items-center gap-2 rounded-full border px-3 py-1.5 text-sm ${repo.id === selected ? "border-brand-500 bg-brand-50" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
           {repo.last?.grade && <span className={`grid h-5 w-5 place-items-center rounded text-xs font-bold text-white ${CODE_GRADE_STYLE[repo.last.grade] ?? "bg-slate-500"}`}>{repo.last.grade}</span>}
           {repo.repo}<span className="text-xs text-slate-500">{repo.state}</span>
         </button>)}
@@ -161,9 +161,9 @@ export default function CodeGuardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-xl font-semibold"><a href={current.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{current.repo} ↗</a></h2>
           <div className="flex flex-wrap gap-2">
-            {current.state === "pending" && <button disabled={!!busy} onClick={() => verify(current)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Verify proof</button>}
-            {current.state === "pending" && proof?.repoId !== current.id && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg border border-indigo-200 px-3 py-2 text-sm text-indigo-700 disabled:opacity-50">Replace lost proof code</button>}
-            {(current.state === "lost" || current.state === "expired") && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Create new proof</button>}
+            {current.state === "pending" && <button disabled={!!busy} onClick={() => verify(current)} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Verify proof</button>}
+            {current.state === "pending" && proof?.repoId !== current.id && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg border border-brand-200 px-3 py-2 text-sm text-brand-700 disabled:opacity-50">Replace lost proof code</button>}
+            {(current.state === "lost" || current.state === "expired") && <button disabled={!!busy} onClick={() => reissue(current)} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">Create new proof</button>}
             {(current.state === "verified" || current.state === "unavailable") && <button disabled={!!busy} onClick={() => scan(current)} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white disabled:opacity-50">{current.last ? "Check again" : "Check now"}</button>}
             <button disabled={!!busy} onClick={() => remove(current)} className="rounded-lg border border-red-200 px-3 py-2 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50">Remove</button>
           </div>
@@ -204,7 +204,7 @@ function CodeReportView({ report }: { report: CodeReport }) {
         {findings.length ? <ul className="mt-2 space-y-2">{findings.map((check) => <li key={check.id} className="rounded-xl border border-slate-200 p-4">
           <div className="flex items-start gap-3"><span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-bold ${STATUS_TONE[check.status]}`}>{STATUS_ICON[check.status]}</span>
             <div className="min-w-0"><p className="font-medium">{check.title}</p>{check.detail && <p className="mt-1 break-words text-sm text-slate-600">{check.detail}</p>}
-              {check.fix && <p className="mt-2 break-words rounded-lg bg-indigo-50 p-2 text-sm text-indigo-900"><b>How to fix:</b> {check.fix}</p>}</div>
+              {check.fix && <p className="mt-2 break-words rounded-lg bg-brand-50 p-2 text-sm text-brand-900"><b>How to fix:</b> {check.fix}</p>}</div>
           </div>
         </li>)}</ul> : <p className="mt-2 text-sm text-emerald-800">All checks passed.</p>}
       </section>;

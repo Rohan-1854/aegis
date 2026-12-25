@@ -58,6 +58,14 @@ Why this many layers:
 
 Keys live only in memory as non-extractable WebCrypto keys, never in localStorage. The vault
 auto-locks after 15 minutes idle and on sign-out.
+Sign-out in one tab locks the Vault and closes any emergency view in this browser's other tabs.
+It also removes a displayed setup kit and a half-typed recovery key, and shows nothing account-specific
+until the server says who is signed in. A setup, unlock or passkey prompt that finishes later is dropped.
+Locking also cancels an unlock or emergency load still running, so it can't reopen the Vault.
+Known limits (chat.md #241): a tab that misses the sign-out message re-checks the session only when
+it is next shown. It skips that check if its first session check failed, and it can't notice if
+the same account signed in again meanwhile. Suspended and discarded tabs are UNVERIFIED. The idle
+lock still applies.
 
 ## 4. Encryption format
 
@@ -208,8 +216,9 @@ Extras:
 | Database stolen | Only ciphertext and wrapped keys; recovery key 128-bit random; passphrase Argon2id |
 | Server swaps a member's public key | Invite secret in URL fragment + MAC; pinned fingerprints |
 | Server swaps/replays ciphertext | AAD binding (vault, item, version, field) |
+| Server substitutes a wrapped vault key (ECIES doesn't authenticate the sender) | **Open.** Within the accepted "server serves malicious JavaScript" limit today. A fix is designed in `docs/design/KEY-COMMITMENT.md` (PR #74), on hold pending independent specialist review (chat.md #177, #179) |
 | XSS steals keys | Non-extractable keys, strict CSP (nonce-based, moved forward from the Phase 0 TODO), no third-party scripts, React escaping |
-| **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. Mitigations: CSP + Subresource Integrity, published build hashes, and later a browser extension/desktop app that ships code independently. We document this openly. |
+| **Server serves malicious JavaScript** | The inherent limit of web-based E2EE. In place: a per-request nonce Content-Security-Policy (`apps/web/src/proxy.ts:30-33`). Planned, not implemented: Subresource Integrity, published build hashes (CI today publishes SBOMs only, `.github/workflows/security.yml:383-394`), and later a browser extension or desktop app that ships code independently. These reduce the risk but can't remove it. Tracked as release gate 9 (`docs/RELEASE-READINESS.md`), not accepted for release. We document this openly. |
 | Lost device | Revoke its passkey; unlock methods per device; remote session revoke (exists) |
 | Rollback (server returns an older vault) | v1: per-item versions in AAD. v2: signed vault manifest with a counter cached on each device |
 
