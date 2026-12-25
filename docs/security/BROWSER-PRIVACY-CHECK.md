@@ -1,8 +1,9 @@
 # Browser privacy check: AI Guard, Home Net and Vault sign-out
 
-Three runs on 2026-12-21 and a fourth on 2026-12-25, all in desktop Chrome. They support release gates 1 and 2 in
+Three runs on 2026-12-21 and a fourth on 2026-12-25 in desktop Chrome, and a fifth on 2026-12-25 in
+Chrome, Edge, Brave and Firefox. They support release gates 1 and 2 in
 [RELEASE-READINESS.md](../RELEASE-READINESS.md) but do not close them: see "Not covered". The setup and first table
-describe run 1; runs 2 to 4 have their own sections below.
+describe run 1; runs 2 to 5 have their own sections below.
 
 ## Setup
 
@@ -100,14 +101,41 @@ and base64, and flagged all 16 planted samples first. The clipboard was a stand-
 One `/api/auth/me` request failed with a dropped local connection just after the servers started, before
 AI Guard was opened. It did not recur.
 
+## Real clipboard, and more browsers (run 5, 2026-12-25)
+
+Production build of merged `main` at `a177da4`. Same proxy, markers and planted controls as run 4 (all 16
+flagged). Normal (not headless) browser windows with fresh profiles and no added extensions, on Windows 11.
+They ran in a separate hidden Windows session area (a window station), which has its own Windows clipboard,
+so the owner's clipboard was not read or changed.
+
+Browsers: Chrome 159.0.8154.113, Edge 159.0.4402.78, Brave 159.1.101.68, Firefox 162.0.2 and 154.0.1.
+**Every row below had the same result in all five.**
+
+| Check | Result |
+| --- | --- |
+| Ctrl+V into AI Guard and into a Home Net device name | Pasted text matched exactly |
+| Requests while pasting, reviewing, redacting and copying | None once the page had finished loading |
+| Marker in any request, or in the API log, web log or test database | None |
+| Storage, cookies, URL, history state, IndexedDB, Cache Storage | No marker; no databases or caches |
+| AI Guard copy before the confirmation is ticked | Clipboard unchanged |
+| AI Guard copy after it is ticked | Clipboard equals the reviewed text, redaction included |
+| Paste over the size limit | Refused, draft kept |
+| AI Guard: in-app leave then Back; full leave then Back; load the page again | Draft gone each time |
+| Home Net: load the page again | Draft gone |
+| Sign-out in a third tab with both drafts on screen | Both gone, AI Guard editor disabled |
+
+In two Brave runs, 4 and 8 requests arrived after pasting had started. Those listed were the menu preloading
+Aegis pages, with no marker. No page restored from the back/forward cache, so that path is still untested.
+Home Net's encrypted save was not repeated.
+
 ## Not covered (UNVERIFIED)
 
 - A tab Chrome really suspended or discarded; the return to a tab was simulated with an event.
 - Home Net returning to a tab that missed the signal, and Back after a cross-tab sign-out in Home Net.
 - Back/forward cache restore. Chrome reported `response-cache-control-no-store` for `/ai-guard` and
   reloaded the page instead.
-- A real paste, the real clipboard and a real passkey.
+- A real passkey. Clipboard history, cloud clipboard sync and other software that reads the clipboard.
 - Family vaults and emergency contacts, including an open emergency view at sign-out (component tests only).
 - A setup kit on screen, or a half-typed recovery key, at sign-out (component tests only).
-- Any other browser, any phone, and a production-mode API over HTTPS.
+- Safari, any phone, and a production-mode API over HTTPS.
 - What extensions, keyboards or the operating system can read.
