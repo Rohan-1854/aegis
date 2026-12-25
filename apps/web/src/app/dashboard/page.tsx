@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { notifySignedOut } from "@/components/Nav";
-import { AccountRecovery } from "@/components/AccountRecovery";
+import { notifyAlertsChanged, notifySignedOut } from "@/components/Nav";
+import { Passkeys } from "@/components/Passkeys";
 import { api, ApiError, type ActivityItem, type Me } from "@/lib/api";
 import { emergencyApi, healthApi, type EmergencyAlert, type ScorePart } from "@/lib/vault/api";
 
@@ -45,6 +45,13 @@ export default function Dashboard() {
       }
     })();
   }, [router]);
+
+  async function passkeysChanged() {
+    setMe(await api<Me>("/api/auth/me"));
+    setActivity(await api<ActivityItem[]>("/api/audit/me"));
+    setScore(await healthApi.score().catch(() => null));
+    notifyAlertsChanged();
+  }
 
   async function logout() {
     await api("/api/auth/logout", { method: "POST" });
@@ -104,7 +111,7 @@ export default function Dashboard() {
             {score?.parts.filter((p) => p.tip).map((p) => (
               <li key={p.id} className="flex items-start gap-2">
                 <span className="text-amber-500">!</span>
-                <span>{p.tip} {p.id !== "passkeys" && <Link href={p.id === "site" ? "/sites" : "/vault"} className="text-brand-600 hover:underline">{p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link>}</span>
+                <span>{p.tip} <Link href={p.id === "passkeys" ? "#passkeys" : p.id === "site" ? "/sites" : "/vault"} className="text-brand-600 hover:underline">{p.id === "passkeys" ? "Go to Your passkeys →" : p.id === "site" ? "Open Site Scan →" : "Open Vault →"}</Link></span>
               </li>
             ))}
             {score && score.parts.every((p) => !p.tip) && <li className="flex items-center gap-2"><span className="text-emerald-600">✓</span> Everything we can check looks good.</li>}
@@ -149,20 +156,7 @@ export default function Dashboard() {
           </ul>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6">
-          <h2 className="font-semibold">Your passkeys</h2>
-          <AccountRecovery setup />
-          <ul className="mt-4 divide-y divide-slate-100 text-sm">
-            {me.passkeys.map((p) => (
-              <li key={p.id} className="py-2">
-                {p.nickname}
-                <span className="block text-xs text-slate-500">
-                  Added {new Date(p.created_at).toLocaleDateString()} · {p.last_used_at ? `last used ${new Date(p.last_used_at).toLocaleDateString()}` : "not used yet"}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Passkeys passkeys={me.passkeys} onChanged={passkeysChanged} />
       </div>
     </div>
   );

@@ -12,6 +12,7 @@ from app.core.db import AccountRecovery, AuditEvent, Credential, SessionLocal, W
 from app.main import app
 from app.modules.auth import recovery
 from app.modules.alerts.models import Notification
+from app.modules.vault.models import UnlockMethod
 from tests.conftest import ORIGIN
 from tests.test_vault_api import as_user, make_user
 
@@ -72,6 +73,10 @@ def test_code_encoding_and_invalid_values(monkeypatch):
 
 def test_recovery_replaces_all_and_revokes_old_session(client, monkeypatch):
     uid, old_token, code = issue(client)
+    with SessionLocal() as db:
+        db.add_all([UnlockMethod(user_id=uid, type=t, credential_id=c, salt=b"s" * 16, wrapped_uk={})
+                    for t, c in (("recovery", None), ("prf", "retired"))])
+        db.commit()
     response = post(client, "options", code=code)
     assert response.status_code == 200
     ceremony = response.json()["challenge_id"]
@@ -91,6 +96,7 @@ def test_recovery_replaces_all_and_revokes_old_session(client, monkeypatch):
     with SessionLocal() as db:
         assert db.scalars(select(Credential.credential_id).where(Credential.user_id == uid)).all() == [fresh]
         assert db.get(AccountRecovery, uid).digest == recovery._digest(replacement)
+        assert db.scalars(select(UnlockMethod.type).where(UnlockMethod.user_id == uid)).all() == ["recovery"]
         assert db.scalars(select(WebSession).where(WebSession.user_id == uid,
                                                    WebSession.revoked.is_(False))).one()
         assert set(db.scalars(select(Notification.kind).where(Notification.user_id == uid))) == {

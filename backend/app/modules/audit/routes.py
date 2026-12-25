@@ -15,6 +15,7 @@ FRIENDLY = {
     "alerts.telegram_added": "Connected a Telegram alert channel",
     "auth.logout": "Signed out",
     "auth.passkey_added": "New passkey added",
+    "auth.passkey_removed": "Passkey removed and other devices signed out",
     "auth.sessions_revoked": "Signed out of all other devices",
     "scamcheck.run": "Ran a Scam Check",
     "vault.setup": "Vault created",

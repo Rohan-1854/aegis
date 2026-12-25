@@ -24,6 +24,7 @@ from app.modules.alerts.service import RECOVERY_KIND, local_fanout
 from app.modules.alerts.templates import template_for
 from app.modules.audit.service import record
 from app.modules.auth.routes import CHALLENGE_TTL, _advance_counter, _purge_expired, _take_challenge
+from app.modules.vault.models import UnlockMethod
 
 router = APIRouter(prefix="/api/auth/recovery", tags=["auth"])
 ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -87,21 +88,23 @@ def issue_options(session: WebSession = Depends(current_session), db: Session = 
     return {"challenge_id": challenge.id, "options": json.loads(options_to_json(options))}
 
 
-def _step_up(db, session, body):
+def _step_up(db, session, body, purpose="recovery_issue", invalid=_invalid):
+    """Check a fresh passkey confirmation made by this session. Returns the passkey, its new counter
+    (the caller stores it) and the target the challenge was bound to, if any."""
     challenge_id, assertion = body.get("challenge_id"), body.get("credential")
     if not isinstance(challenge_id, str) or len(challenge_id) != 36 or not isinstance(assertion, dict):
-        raise _invalid()
-    challenge = _take_challenge(db, challenge_id, "recovery_issue")
+        raise invalid()
+    challenge = _take_challenge(db, challenge_id, purpose)
     if challenge.pending_user_handle != session.id.encode("ascii"):
-        raise _invalid()
+        raise invalid()
     try:
         raw = base64url_to_bytes(assertion.get("rawId") or assertion["id"])
     except Exception:
-        raise _invalid() from None
+        raise invalid() from None
     cred = db.scalar(select(Credential).where(Credential.user_id == session.user_id,
                                                Credential.credential_id == raw))
     if not cred:
-        raise _invalid()
+        raise invalid()
     try:
         verified = verify_authentication_response(
             credential=assertion, expected_challenge=challenge.challenge,
@@ -109,17 +112,17 @@ def _step_up(db, session, body):
             credential_public_key=cred.public_key, credential_current_sign_count=cred.sign_count,
             require_user_verification=True)
     except Exception:
-        raise _invalid() from None
+        raise invalid() from None
     handle = assertion.get("response", {}).get("userHandle")
     if handle and handle != bytes_to_base64url(cred.user.webauthn_user_handle):
-        raise _invalid()
-    return cred, verified.new_sign_count
+        raise invalid()
+    return cred, verified.new_sign_count, challenge.pending_username
 
 
 @router.post("/issue", dependencies=[Depends(rate_limit("recovery_issue", "rate_limit_auth"))])
 def issue(session: WebSession = Depends(current_session), body: dict = Depends(_payload),
           db: Session = Depends(get_db)):
-    cred, counter = _step_up(db, session, body)
+    cred, counter, _ = _step_up(db, session, body)
     code, digest = _new_code()
 
     def rotate():
@@ -231,6 +234,8 @@ def finish(request: Request, response: Response, body: dict = Depends(_payload),
         bind_identity(db, uid)
         credential.user_id = uid
         db.add(credential)
+        # The retired passkeys must not open the Vault any more. Its recovery key still does.
+        db.execute(delete(UnlockMethod).where(UnlockMethod.user_id == uid, UnlockMethod.type == "prf"))
         db.flush()
         return uid
 

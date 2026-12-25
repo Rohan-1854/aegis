@@ -35,6 +35,11 @@ Snapshot of `main`:
 | POST | `/api/auth/login/verify` | **no** | auth (rate_limit_auth) |
 | POST | `/api/auth/logout` | yes | Exempt: sign out this session |
 | GET | `/api/auth/me` | yes | — |
+| POST | `/api/auth/passkeys/add/confirm` | yes | passkeys (rate_limit_auth) |
+| POST | `/api/auth/passkeys/add/finish` | yes | passkeys (rate_limit_auth) |
+| POST | `/api/auth/passkeys/add/options` | yes | passkeys (rate_limit_auth) |
+| POST | `/api/auth/passkeys/{passkey_id}/remove` | yes | passkeys (rate_limit_auth) |
+| POST | `/api/auth/passkeys/{passkey_id}/remove/options` | yes | passkeys (rate_limit_auth) |
 | POST | `/api/auth/recovery/issue` | yes | recovery_issue (rate_limit_auth) |
 | POST | `/api/auth/recovery/issue/options` | yes | recovery_issue (rate_limit_auth) |
 | POST | `/api/auth/recovery/options` | **no** | recovery (rate_limit_auth) |

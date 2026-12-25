@@ -2,6 +2,15 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Add and remove passkeys (branch `test/passkey-e2e`)
+- Aegis told people to add a second passkey and to remove ones they didn't recognise, but had no way
+  to do either. Both are now on the dashboard under **Your passkeys**.
+- Adding needs a passkey you already have. Removing needs a different one, so you can't lock yourself
+  out. Removal signs out your other devices. Both send an alert every time.
+- After account recovery, the Vault no longer offers fingerprint unlock with the retired passkeys.
+- Every change is now tested in real Chrome with virtual passkeys: signing up, using the Vault, adding
+  and removing a passkey, and recovering an account. Real phones are still untested.
+
 ## Real copy and paste checked in four browsers (branch `docs/real-clipboard-check`)
 - AI Guard and Home Net were tested with a real clipboard in Chrome, Edge, Brave and Firefox on
   Windows. Pasted text was not sent or stored, and drafts cleared after leaving or signing out.
