@@ -2,6 +2,10 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Alerts page error on load (branch `fix/alerts-hydration`)
+- The Alerts page no longer logs a React error each time it loads. The server guessed that
+  notifications weren't supported; now the page waits until your browser can answer.
+
 ## Browser privacy check, third run (branch `docs/browser-privacy-run3`)
 - Added the Chrome result for the Vault: it locked when signing out in another tab. The final version
   of that fix has component tests only.
