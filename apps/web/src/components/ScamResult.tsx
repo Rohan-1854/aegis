@@ -127,10 +127,10 @@ export function ScamResult({ result }: { result: ScanResult }) {
         <details className="mt-6 text-sm">
           <summary className="cursor-pointer font-medium text-slate-700">Links found ({result.urls.length})</summary>
           <ul className="mt-2 space-y-1">
-            {result.urls.map((u) => (
-              <li key={u.url} className="break-all font-mono text-xs">
+            {result.urls.map((u, i) => (
+              <li key={i} className="break-all font-mono text-xs">
                 {/* Shown as text only, never as a clickable link. */}
-                <span className="text-slate-800">{u.registered_domain || u.host}</span>
+                <span className="text-slate-800">{u.registered_domain || u.host || u.url}</span>
                 <span className="text-slate-500"> · {u.flags.length ? u.flags.join(", ") : "no issues found"}</span>
               </li>
             ))}

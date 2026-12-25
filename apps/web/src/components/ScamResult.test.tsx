@@ -21,3 +21,8 @@ it("does not say that when it lists a minor sign", () => {
   expect(out).toContain("What we noticed");
   expect(out).not.toContain("No warning signs found");
 });
+
+it("shows the text of a link too damaged to have a site name", () => {
+  const urls = [1, 2].map(() => ({ url: "http://[broken", host: "", registered_domain: "", flags: ["damaged link"] }));
+  expect(renderToStaticMarkup(<ScamResult result={{ ...base, urls }} />)).toContain("http://[broken");
+});

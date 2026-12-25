@@ -35,13 +35,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    {
-      source: "/((?!api|_next/static|_next/image|favicon.ico).*)",
-      missing: [
-        { type: "header", key: "next-router-prefetch" },
-        { type: "header", key: "purpose", value: "prefetch" },
-      ],
-    },
-  ],
+  // Preloaded pages too: a browser shows them later as they are, so they need the policy as much as any other.
+  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico).*)"],
 };

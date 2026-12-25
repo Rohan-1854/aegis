@@ -30,6 +30,7 @@ export default function Dashboard() {
   const [me, setMe] = useState<Me | null>(null);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
   const [score, setScore] = useState<{ score: number; parts: ScorePart[] } | null>(null);
   const [alerts, setAlerts] = useState<EmergencyAlert[]>([]);
 
@@ -42,6 +43,7 @@ export default function Dashboard() {
         setAlerts(await emergencyApi.alerts().catch(() => []));
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setProblem("Couldn't load your dashboard. Check your connection and reload the page.");
       }
     })();
   }, [router]);
@@ -51,6 +53,16 @@ export default function Dashboard() {
     setActivity(await api<ActivityItem[]>("/api/audit/me"));
     setScore(await healthApi.score().catch(() => null));
     notifyAlertsChanged();
+  }
+
+  /** These buttons protect the account, so a failure must be said out loud. */
+  async function attempt(fn: () => Promise<void>, failed: string) {
+    setProblem(null);
+    try {
+      await fn();
+    } catch {
+      setProblem(failed);
+    }
   }
 
   async function logout() {
@@ -71,7 +83,8 @@ export default function Dashboard() {
     setActivity(await api<ActivityItem[]>("/api/audit/me"));
   }
 
-  if (!me) return <p className="p-10 text-center text-slate-500">Loading…</p>;
+  const problemBox = problem && <p role="alert" className="mt-6 rounded-xl bg-red-50 p-4 text-red-800">{problem}</p>;
+  if (!me) return <div className="p-10 text-center text-slate-500">{problemBox || "Loading…"}</div>;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
@@ -80,9 +93,10 @@ export default function Dashboard() {
           <h1 className="text-3xl font-bold">Hi, {me.display_name}</h1>
           <p className="text-slate-600">Your security at a glance.</p>
         </div>
-        <button onClick={logout} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-100">Sign out</button>
+        <button onClick={() => attempt(logout, "You are still signed in: signing out didn't work. Check your connection and try again.")} className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-100">Sign out</button>
       </div>
 
+      {problemBox}
       {alerts.map((a) => (
         <div key={a.id} role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 p-5">
           <p className="text-red-900">
@@ -91,7 +105,7 @@ export default function Dashboard() {
               {a.released ? "If this isn't OK, deny it now." : `They get read-only access on ${new Date(a.release_at).toLocaleString()} unless you deny.`}
             </span>
           </p>
-          <button onClick={() => deny(a.id)} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-500">Deny</button>
+          <button onClick={() => attempt(() => deny(a.id), "The request was NOT confirmed as denied. Check your connection and press Deny again.")} className="rounded-lg bg-red-600 px-4 py-2 font-semibold text-white hover:bg-red-500">Deny</button>
         </div>
       ))}
 
@@ -140,7 +154,7 @@ export default function Dashboard() {
         <section className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Recent activity</h2>
-            <button onClick={revokeOthers} className="text-sm text-brand-600 hover:underline">Sign out other devices</button>
+            <button onClick={() => attempt(revokeOthers, "Couldn't confirm that your other devices were signed out. Try again.")} className="text-sm text-brand-600 hover:underline">Sign out other devices</button>
           </div>
           {notice && <p className="mt-2 text-sm text-emerald-700">{notice}</p>}
           <ul className="mt-4 divide-y divide-slate-100 text-sm">

@@ -32,6 +32,10 @@ _EXTRA_BLOCKED = [
     ipaddress.ip_network("192.0.0.0/24"),
     ipaddress.ip_network("198.18.0.0/15"),  # benchmarking
     ipaddress.ip_network("64:ff9b::/96"),  # NAT64 can map to internal IPv4
+    ipaddress.ip_network("192.88.99.0/24"),  # 6to4 relays, retired (RFC 7526)
+    ipaddress.ip_network("168.63.129.16/32"),  # Azure's internal host service: public range, reachable only inside
+    ipaddress.ip_network("fec0::/10"),  # old site-local addresses, still used inside some networks
+    ipaddress.ip_network("2002::/16"),  # 6to4 can wrap an internal IPv4
 ]
 
 
@@ -282,6 +286,13 @@ class FetchResult:
 
 
 def validate_url(url: str) -> tuple[str, str, int, str]:
+    try:
+        return _validate_url(url)
+    except ValueError as e:  # "http://[", names too long for DNS, invalid ports...
+        raise BlockedRequest("invalid address") from e
+
+
+def _validate_url(url: str) -> tuple[str, str, int, str]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     if scheme not in ("http", "https"):
@@ -362,7 +373,10 @@ def _request(url, method, max_redirects, follow_if, max_body, timeout, headers, 
         if dog.reason:  # a shut-down read can end as a clean EOF; never treat that as the body
             raise BlockedRequest(dog.reason)
 
-        next_url = urljoin(current, location) if location and 300 <= status < 400 else None
+        try:
+            next_url = urljoin(current, location) if location and 300 <= status < 400 else None
+        except ValueError as e:
+            raise BlockedRequest("invalid redirect") from e
         result.hops.append(Hop(current, status, next_url))
         result.final_url, result.status = current, status
         if not next_url:

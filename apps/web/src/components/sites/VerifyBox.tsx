@@ -8,7 +8,7 @@ function Copy({ value }: { value: string }) {
   return (
     <span className="flex items-center gap-2">
       <code className="min-w-0 flex-1 break-all rounded bg-white px-2 py-1 text-xs">{value}</code>
-      <button type="button" onClick={async () => { await navigator.clipboard.writeText(value); setDone(true); }}
+      <button type="button" onClick={async () => { await navigator.clipboard.writeText(value).then(() => setDone(true), () => {}); }}
         className="shrink-0 rounded border border-slate-300 px-2 py-0.5 text-xs hover:bg-slate-100">{done ? "Copied" : "Copy"}</button>
     </span>
   );

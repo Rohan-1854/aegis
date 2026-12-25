@@ -70,6 +70,21 @@ def refang(text: str) -> str:
     return t
 
 
+# Characters nobody sees. Scammers put them inside words so that filters don't recognise "OTP".
+_INVISIBLE = dict.fromkeys([0x00, 0xAD, 0x34F, 0x61C, 0x180E, 0xFEFF, *range(0x200B, 0x2010), *range(0x202A, 0x202F),
+                            *range(0x2060, 0x2070)])
+_HIDDEN_IN_WORD = re.compile("[A-Za-z0-9][\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]+[A-Za-z0-9]")
+
+
+def plain_letters(text: str) -> str:
+    """Bold, italic, circled and full-width letters written as ordinary ones, so words are recognised."""
+    if text.isascii():
+        return text
+    out = unicodedata.normalize("NFKC", text)
+    # A few characters expand up to 18 times. Real messages barely grow, so keep the work bounded.
+    return out if len(out) <= 2 * len(text) + 100 else text
+
+
 _URL_RE = re.compile(r"""(?i)\b(?:https?://|www\.)[^\s<>"'`)\]}]+""")
 _BARE_RE = re.compile(
     r"""(?i)(?<![@\w.-])((?:[a-z0-9\u00a1-\uffff](?:[a-z0-9\u00a1-\uffff-]{0,61}[a-z0-9\u00a1-\uffff])?\.)+"""
@@ -77,7 +92,10 @@ _BARE_RE = re.compile(
 )
 
 
-def extract_urls(text: str, limit: int = 50) -> list[str]:
+MAX_LINKS = 200
+
+
+def extract_urls(text: str, limit: int = MAX_LINKS) -> list[str]:
     found: list[str] = []
     seen: set[str] = set()
     spans: list[tuple[int, int]] = []
@@ -182,18 +200,37 @@ def impersonated_brand(host: str) -> str | None:
 
 
 # ---------------------------------------------------------------- URL analysis
+def _split(u: str):
+    """urlsplit, for addresses made to be unreadable too. Returns (parts or None, was it readable)."""
+    for attempt in (u, unicodedata.normalize("NFKC", u)):
+        try:
+            parts = urlsplit(attempt)
+            parts.hostname  # also parsed lazily
+            return parts, attempt == u
+        except ValueError:
+            continue
+    return None, False
+
+
 def analyse_url(raw: str) -> tuple[UrlFinding, list[Signal]]:
     u = raw if re.match(r"(?i)^[a-z][a-z0-9+.-]*://", raw) else "http://" + raw
-    parts = urlsplit(u)
-    scheme = parts.scheme.lower()
-    netloc = parts.netloc
-    host = (parts.hostname or "").lower()
+    parts, readable = _split(u)
     sigs: list[Signal] = []
     flags: list[str] = []
 
     def add(id_, sev, title, expl, flag):
         sigs.append(Signal(id_, sev, title, expl, raw))
         flags.append(flag)
+
+    if not readable:
+        add("url_malformed", "medium", "Link is damaged or disguised",
+            "This link is written in a way normal links never are. It can be a mistake, or a trick to get past scam checks. Don't open it.",
+            "damaged link")
+    if parts is None:
+        return UrlFinding(url=raw, host="", registered_domain="", flags=flags), sigs
+    scheme = parts.scheme.lower()
+    netloc = parts.netloc
+    host = (parts.hostname or "").lower()
 
     if "@" in netloc:
         add("url_userinfo", "high", "Link hides its real destination",
@@ -212,14 +249,14 @@ def analyse_url(raw: str) -> tuple[UrlFinding, list[Signal]]:
 
     try:
         ascii_host = host.encode("idna").decode() if host else host
-    except UnicodeError:
+    except (UnicodeError, OverflowError):
         ascii_host = host
     if "xn--" in ascii_host or any(ord(c) > 127 for c in host):
         display = host
         if "xn--" in host:
             try:
                 display = host.encode().decode("idna")
-            except UnicodeError:
+            except (UnicodeError, OverflowError):  # OverflowError: Python's decoder on invalid names
                 pass
         scripts = _scripts(display.replace(".", ""))
         sev = "high" if len(scripts) > 1 or impersonated_brand(deconfuse_unicode(display)) else "medium"
@@ -390,7 +427,7 @@ def analyse_upi(text: str) -> list[Signal]:
         return []
     from urllib.parse import parse_qs
 
-    q = {k.lower(): v[0] for k, v in parse_qs(urlsplit(m.group(0)).query).items()}
+    q = {k.lower(): v[0] for k, v in parse_qs(m.group(0).split("?", 1)[1].split("#", 1)[0]).items()}
     payee = q.get("pa", "unknown")[:80]
     name = q.get("pn", "")[:60]
     amount = q.get("am")
@@ -417,21 +454,34 @@ class Collected:
 
 def collect(text: str, source: str = "paste") -> Collected:
     """Offline analysis: everything we can tell without touching the network."""
-    text = text.replace("\x00", "")
     signals: list[Signal] = []
+    if m := _HIDDEN_IN_WORD.search(text):
+        signals.append(Signal("txt_hidden_chars", "medium", "Invisible characters hidden inside words",
+                              "Ordinary messages don't have these. They are used to get past spam and scam filters.",
+                              text[max(0, m.start() - 20):m.end() + 20].translate(_INVISIBLE)))
+    text = text.translate(_INVISIBLE)
     kind = "qr" if source == "qr" else "message"
     body = text
     if looks_like_raw_email(text):
         kind = "email"
-        email_sigs, body = analyse_email(text)
+        try:
+            email_sigs, body = analyse_email(text)
+        except Exception:  # the standard library's email parser can fail on headers built to break it
+            email_sigs = [Signal("email_malformed", "medium", "This email is damaged or disguised",
+                                 "Some of its technical details can't be read. That can be a trick to get past checks.", None)]
         signals.extend(email_sigs)
 
     clean = refang(body)
-    signals.extend(analyse_text(clean))
+    signals.extend(analyse_text(plain_letters(clean)))
     signals.extend(analyse_upi(clean))
 
     url_findings: list[UrlFinding] = []
-    for u in extract_urls(_UPI_RE.sub(" ", clean)):
+    links = extract_urls(_UPI_RE.sub(" ", clean), MAX_LINKS + 1)
+    if len(links) > MAX_LINKS:
+        signals.append(Signal("url_too_many", "medium", f"More than {MAX_LINKS} links",
+                              f"Aegis checked the first {MAX_LINKS}. A long list can be used to bury a bad link, so check the one you want to open by itself.",
+                              None))
+    for u in links[:MAX_LINKS]:
         uf, us = analyse_url(u)
         url_findings.append(uf)
         signals.extend(us)

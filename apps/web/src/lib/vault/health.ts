@@ -32,10 +32,16 @@ export function parseExpiry(s: string): Date | null {
     return month >= 1 && month <= 12 ? new Date(year, month, 0, 23, 59, 59) : null; // end of that month
   }
   m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
-  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59);
+  if (m) return lastMoment(Number(m[1]), Number(m[2]), Number(m[3]));
   m = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(t);
-  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
+  if (m) return lastMoment(Number(m[3]), Number(m[2]), Number(m[1]));
   return null;
+}
+
+/** End of that day, or null for a day that doesn't exist (31/02, 99/99). */
+function lastMoment(year: number, month: number, day: number): Date | null {
+  const d = new Date(year, month - 1, day, 23, 59, 59);
+  return d.getMonth() === month - 1 && d.getDate() === day ? d : null;
 }
 
 const DAY = 86_400_000;

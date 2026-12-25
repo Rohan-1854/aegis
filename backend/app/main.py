@@ -1,8 +1,12 @@
+import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 
 from app.core.config import get_settings
 from app.core.db import init_db
@@ -23,6 +27,7 @@ from app.modules.vault.health import score_router
 from app.modules.vault.routes import router as vault_router
 
 settings = get_settings()
+log = logging.getLogger("aegis.api")
 
 
 @asynccontextmanager
@@ -71,6 +76,24 @@ app.include_router(score_router)
 app.include_router(sites_router)
 app.include_router(codeguard_router)
 app.include_router(alerts_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Say which field is wrong and why, but never send the rejected value back. FastAPI's default
+    does, which repeats secrets and crashes on values that JSON can't carry (half an emoji, NaN)."""
+    errors = [{"type": e["type"], "loc": [str(part)[:80].encode("ascii", "replace").decode() for part in e["loc"]],
+               "msg": e["msg"].encode("utf-8", "replace").decode()} for e in exc.errors()[:20]]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+@app.exception_handler(UnicodeEncodeError)  # half an emoji, which SQLite refuses this way
+@app.exception_handler(DataError)
+async def unstorable_value(request: Request, _: Exception) -> JSONResponse:
+    """The database refused a value (a NUL character, or text that is too long). Nothing was saved."""
+    route = request.scope.get("route")
+    log.warning("value refused by the database: %s %s", request.method, getattr(route, "path", "?"))
+    return JSONResponse({"detail": "That contains a character or value Aegis can't store."}, status_code=422)
 
 
 @app.get("/api/health")

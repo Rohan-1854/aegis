@@ -74,7 +74,12 @@ export default function SitesPage() {
 
   async function remove(site: Site) {
     if (!window.confirm(`Remove ${site.host} and its scan history?`)) return;
-    await sitesApi.remove(site.id);
+    setError(null);
+    try {
+      await sitesApi.remove(site.id);
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : "Couldn't remove that website.");
+    }
     setSites((list) => list?.filter((s) => s.id !== site.id) ?? null);
     if (selected === site.id) { setSelected(null); setReport(null); }
   }

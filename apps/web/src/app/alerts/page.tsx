@@ -17,23 +17,30 @@ const TONE = {
 export default function AlertsPage() {
   const router = useRouter();
   const [items, setItems] = useState<Alert[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     alertsApi.list().then(setItems).catch((e) => {
       if (e instanceof ApiError && e.status === 401) router.replace("/login?next=/alerts");
+      else setError("Couldn't load your alerts. Reload the page to try again.");
     });
   }, [router]);
 
   async function markAll() {
-    await alertsApi.markRead();
+    setError(null);
+    try {
+      await alertsApi.markRead();
+    } catch {
+      return setError("Couldn't mark them as read. Try again.");
+    }
     setItems((l) => l?.map((a) => ({ ...a, read: true })) ?? null);
     notifyAlertsChanged();
   }
 
   async function open(a: Alert) {
     if (!a.read) {
-      await alertsApi.markRead([a.id]);
-      notifyAlertsChanged();
+      // Marking it read is a nicety: failing at that must not stop the alert from opening.
+      await alertsApi.markRead([a.id]).then(notifyAlertsChanged, () => {});
     }
     router.push(a.link);
   }
@@ -50,6 +57,7 @@ export default function AlertsPage() {
           <h2 className="text-xl font-semibold">Recent {unread > 0 && <span className="text-base font-normal text-slate-500">({unread} unread)</span>}</h2>
           {unread > 0 && <button onClick={markAll} className="text-sm text-brand-700 hover:underline">Mark all as read</button>}
         </div>
+        {error && <p role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
         <ul className="mt-3 space-y-2">
           {items?.map((a) => (
             <li key={a.id}>

@@ -2,7 +2,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -22,6 +22,27 @@ class ScanRequest(BaseModel):
     online: bool = True  # user can opt out of online lookups
 
 
+class DomainInfo(BaseModel):
+    created: str | None = None
+    age_days: int | None = None
+    registrar: str | None = None
+    error: str | None = None
+
+
+class ShortLink(BaseModel):
+    url: str
+    chain: list[str] = []
+    destination: str | None = None
+    error: str | None = None
+
+
+class OnlineReply(BaseModel):
+    """What the scanner may say. It reads the internet, so its reply is checked before use."""
+    domains: dict[str, DomainInfo] = {}
+    short_links: list[ShortLink] = []
+    safe_browsing: dict[str, list[str]] | None = None
+
+
 def run_online_checks(targets: dict) -> tuple[dict | None, dict]:
     """Ask the isolated scanner worker. Never fails the scan: falls back to offline."""
     if not any(targets.values()):
@@ -32,14 +53,14 @@ def run_online_checks(targets: dict) -> tuple[dict | None, dict]:
         with scanner_client(settings.scanner_timeout_seconds) as client:
             r = client.post("/enrich", json=targets)
         r.raise_for_status()
-        data = r.json()
-    except (httpx.HTTPError, ValueError):
+        data = OnlineReply.model_validate_json(r.content).model_dump()
+    except (httpx.HTTPError, ValidationError):
         return None, {"checked": False, "reason": "unavailable"}
     return data, {
         "checked": True,
-        "domains": data.get("domains", {}),
-        "short_links": data.get("short_links", []),
-        "safe_browsing": data.get("safe_browsing") is not None,
+        "domains": data["domains"],
+        "short_links": data["short_links"],
+        "safe_browsing": data["safe_browsing"] is not None,
     }
 
 

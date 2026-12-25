@@ -26,7 +26,6 @@ from webauthn import (
     verify_registration_response,
 )
 from webauthn.helpers import base64url_to_bytes, bytes_to_base64url, generate_user_handle
-from webauthn.helpers.exceptions import InvalidAuthenticationResponse, InvalidRegistrationResponse
 from webauthn.helpers.structs import (
     AuthenticatorSelectionCriteria,
     PublicKeyCredentialDescriptor,
@@ -37,6 +36,7 @@ from webauthn.helpers.structs import (
 from app.core.config import get_settings
 from app.core.db import Challenge, Credential, User, WebSession, get_db, new_id
 from app.core.tenant import bind_identity, lookup
+from app.core.text import clean_name
 from app.core.security import (
     _aware,
     create_session,
@@ -66,10 +66,24 @@ class RegisterStart(BaseModel):
             raise ValueError("3-32 characters: letters, numbers, dot, dash or underscore")
         return v.lower()
 
+    @field_validator("display_name")
+    @classmethod
+    def _d(cls, v: str) -> str:
+        return clean_name(v)
+
 
 class CeremonyFinish(BaseModel):
-    challenge_id: str
+    challenge_id: str = Field(max_length=64)
     credential: dict
+
+
+def reported_transports(credential: dict) -> list[str] | None:
+    """How the browser says it reaches the passkey ("internal", "usb"...). Stored, so it is bounded."""
+    response = credential.get("response")
+    found = response.get("transports") if isinstance(response, dict) else None
+    if not isinstance(found, list):
+        return None
+    return [t for t in found if isinstance(t, str) and re.fullmatch(r"[a-z-]{1,20}", t)][:10]
 
 
 def _now() -> datetime:
@@ -156,9 +170,9 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
             expected_origin=settings.allowed_origins,
             require_user_verification=True,
         )
-    except InvalidRegistrationResponse:
+    except Exception:  # the library also raises plain TypeError, KeyError... on malformed input
         record(db, "auth.register", "failure", request, details={"reason": "invalid_response"})
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Passkey could not be verified.")
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Passkey could not be verified.") from None
 
     # Username may have been claimed between options and verify.
     if _username_taken(db, ch.pending_username):
@@ -175,7 +189,7 @@ def register_verify(body: CeremonyFinish, request: Request, response: Response, 
             credential_id=verified.credential_id,
             public_key=verified.credential_public_key,
             sign_count=verified.sign_count,
-            transports=body.credential.get("response", {}).get("transports"),
+            transports=reported_transports(body.credential),
         )
     )
     bind_identity(db, user.id)
@@ -230,9 +244,9 @@ def login_verify(body: CeremonyFinish, request: Request, response: Response, db:
             credential_current_sign_count=cred.sign_count,
             require_user_verification=True,
         )
-    except InvalidAuthenticationResponse:
+    except Exception:  # malformed input too: any doubt about a signature is a refusal
         record(db, "auth.login", "failure", request, user_id=cred.user_id, details={"reason": "bad_signature"})
-        raise fail
+        raise fail from None
 
     # The user handle returned by the authenticator must match the credential owner.
     bind_identity(db, cred.user_id)

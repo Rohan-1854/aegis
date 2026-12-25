@@ -24,10 +24,11 @@ from webauthn.helpers.structs import (AuthenticatorSelectionCriteria, PublicKeyC
 from app.core.config import get_settings
 from app.core.db import Challenge, Credential, User, WebSession, get_db, utcnow
 from app.core.security import current_session, rate_limit
+from app.core.text import clean_name
 from app.modules.audit.service import record
 from app.modules.auth.recovery import _step_up
 from app.modules.auth.routes import (CHALLENGE_TTL, CeremonyFinish, _advance_counter, _purge_expired,
-                                     _take_challenge)
+                                     _take_challenge, reported_transports)
 from app.modules.vault.models import UnlockMethod
 
 router = APIRouter(prefix="/api/auth/passkeys", tags=["auth"])
@@ -42,10 +43,10 @@ class NewPasskey(CeremonyFinish):
     @field_validator("nickname")
     @classmethod
     def _name(cls, v: str) -> str:
-        v = " ".join(v.split())
-        if not v or not v.isprintable():
-            raise ValueError("Give this passkey a name, for example My phone")
-        return v
+        try:
+            return clean_name(v)
+        except ValueError:
+            raise ValueError("Give this passkey a name, for example My phone") from None
 
 
 def _failed():
@@ -116,11 +117,9 @@ def add_finish(body: NewPasskey, request: Request, session: WebSession = Depends
             expected_origin=settings.allowed_origins, require_user_verification=True)
     except Exception:
         raise _failed() from None
-    response = body.credential.get("response")
-    transports = response.get("transports") if isinstance(response, dict) else None
     fresh = Credential(user_id=session.user_id, credential_id=verified.credential_id,
                        public_key=verified.credential_public_key, sign_count=verified.sign_count,
-                       transports=transports, nickname=body.nickname)
+                       transports=reported_transports(body.credential), nickname=body.nickname)
 
     def add():
         # Runs under the audit log's lock, so two additions can't both take the last place, and a

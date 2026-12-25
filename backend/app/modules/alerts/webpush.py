@@ -37,10 +37,11 @@ def unb64u(s: str) -> bytes:
 def valid_endpoint(url: str) -> bool:
     try:
         p = urlsplit(url)
+        port = p.port  # raises on ":99999" and ":abc"
     except ValueError:
         return False
     host = (p.hostname or "").lower()
-    return (p.scheme == "https" and p.port in (None, 443) and not p.username and len(url) <= 1024
+    return (url.isascii() and url.isprintable() and " " not in url and p.scheme == "https" and port in (None, 443) and not p.username and len(url) <= 1024
             and (host in PUSH_HOSTS or host.endswith(PUSH_SUFFIXES)))
 
 

@@ -131,7 +131,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=_lifespa
 
 def _authorized(candidate: str | None) -> bool:
     expected = get_settings().notifier_token
-    return bool(expected and candidate and secrets.compare_digest(candidate, expected))
+    return bool(expected and candidate and secrets.compare_digest(candidate.encode(), expected.encode()))
 
 
 async def _payload(request: Request, model: type[BaseModel]) -> BaseModel:
@@ -227,7 +227,7 @@ def _telegram_call(method: Literal["sendMessage", "getUpdates"], payload: dict) 
         if not isinstance(data, dict) or not data.get("ok"):
             raise HTTPException(503, "Delivery temporarily unavailable")
         return data
-    except (BlockedRequest, ValueError, json.JSONDecodeError):
+    except (BlockedRequest, ValueError, RecursionError):
         raise HTTPException(503, "Delivery temporarily unavailable") from None
 
 

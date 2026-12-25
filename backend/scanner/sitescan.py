@@ -80,10 +80,12 @@ def doh(name: str, rtype: str, fetch=safe_request) -> list[str]:
     if r.status != 200:
         raise BlockedRequest(f"dns http_{r.status}")
     data = json.loads(r.body or b"{}")
+    if not isinstance(data, dict) or not isinstance(data.get("Answer") or [], list):
+        raise BlockedRequest("dns: unexpected response")
     want = {"TXT": 16, "MX": 15, "CAA": 257, "A": 1, "AAAA": 28}[rtype]
     out = []
     for a in data.get("Answer", []) or []:
-        if a.get("type") == want:
+        if isinstance(a, dict) and a.get("type") == want:
             v = str(a.get("data", ""))
             if rtype == "TXT":  # "part1" "part2" -> part1part2
                 v = txt_strings(v) or v.strip('"')
@@ -150,6 +152,15 @@ def https_checks(host: str, tls: TLSInfo, http_res: FetchResult | None, legacy: 
 
 
 # ------------------------------------------------------------------ headers + cookies
+def _script_rule(csp: str) -> str:
+    """The part of a CSP that governs scripts: script-src, or default-src when there is none."""
+    rules: dict[str, str] = {}
+    for part in csp.split(";"):
+        name, _, value = part.strip().partition(" ")
+        rules.setdefault(name.lower(), value.lower())  # browsers use the first of a repeated rule
+    return rules.get("script-src", rules.get("default-src", ""))
+
+
 def header_checks(res: FetchResult) -> list[Check]:
     c: list[Check] = []
     h = res.header
@@ -172,7 +183,7 @@ def header_checks(res: FetchResult) -> list[Check]:
         c.append(Check("csp", "headers", "warn", "medium", "No Content-Security-Policy",
                        "A CSP limits the damage if an attacker manages to inject a script into your pages.",
                        "Start with: Content-Security-Policy: default-src 'self'; frame-ancestors 'self'; object-src 'none'"))
-    elif re.search(r"script-src[^;]*'unsafe-inline'", csp) and "'nonce-" not in csp and "'strict-dynamic'" not in csp:
+    elif "'unsafe-inline'" in _script_rule(csp) and "'nonce-" not in csp and "'strict-dynamic'" not in csp:
         c.append(Check("csp", "headers", "warn", "low", "CSP allows inline scripts",
                        "'unsafe-inline' in script-src removes most of the protection.", "Move to nonce- or hash-based scripts."))
     else:
@@ -209,9 +220,8 @@ def header_checks(res: FetchResult) -> list[Check]:
     weak = []
     for ck in cookies:
         name = ck.split("=", 1)[0].strip()
-        low = ck.lower()
-        missing = [flag for flag, ok in (("Secure", "; secure" in low), ("HttpOnly", "; httponly" in low),
-                                          ("SameSite", "samesite=" in low)) if not ok]
+        flags = {part.partition("=")[0].strip().lower() for part in ck.split(";")[1:]}  # the space is optional
+        missing = [flag for flag in ("Secure", "HttpOnly", "SameSite") if flag.lower() not in flags]
         if missing:
             weak.append(f"{name} (no {', '.join(missing)})")
     if cookies:
@@ -244,9 +254,11 @@ def email_checks(domain: str, dns: Callable[[str, str], list[str]]) -> list[Chec
                        else f"This domain doesn't send email: add TXT on {domain}: v=spf1 -all"))
     else:
         rec = spf[0]
-        if re.search(r"[+?]all\b", rec):
+        # Whole terms only: "include:my-all.example" is not "-all". A bare "all" means "+all" (RFC 7208, 4.6.2).
+        terms = rec.lower().split()[1:]
+        if {"all", "+all", "?all"} & set(terms):
             c.append(Check("spf", "email", "fail", "high", "SPF allows anyone", rec, "End the record with -all (or ~all)."))
-        elif re.search(r"[-~]all\b", rec):
+        elif {"-all", "~all"} & set(terms) or any(t.startswith("redirect=") for t in terms):
             c.append(Check("spf", "email", "pass", "high", "SPF is set", rec))
         else:
             c.append(Check("spf", "email", "warn", "high", "SPF has no ending rule", rec, "End the record with -all (or ~all)."))

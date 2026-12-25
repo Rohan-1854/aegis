@@ -353,6 +353,8 @@ PLACEHOLDER = re.compile(r"(?i)(example|sample|dummy|changeme|change_me|placehol
 LOCKISH = re.compile(r"(?i)\.(min\.js|map|lock|svg|snap)$|(?:^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Cargo\.lock|go\.sum)$")
 TESTISH = re.compile(r"(?i)(?:^|/)(tests?|__tests__|spec|fixtures?|testdata|examples?|docs?)/|[._-](test|spec)\.")
 MAX_LINE = 2000
+PIECE_OVERLAP = 600
+SHORTEST_SECRET = 15  # "xoxb-" and ten characters: no pattern here matches anything shorter
 
 
 def entropy(s: str) -> float:
@@ -360,16 +362,27 @@ def entropy(s: str) -> float:
     return -sum(n / len(s) * math.log2(n / len(s)) for n in c.values())
 
 
+def _pieces(line: str) -> list[str]:
+    if len(line) <= MAX_LINE:
+        return [line]
+    return [line[i:i + MAX_LINE] for i in range(0, len(line), MAX_LINE - PIECE_OVERLAP)]
+
+
 def secret_hits(path: str, text: str) -> list[tuple[str, str, int]]:
     """(kind, severity, line) per match. Values never leave this function (R6)."""
     hits = []
     test_file = bool(TESTISH.search(path))
     for ln, line in enumerate(text.splitlines(), 1):
+        if len(line) < SHORTEST_SECRET:
+            continue
+        # Long lines (a key file saved as one line) are read in overlapping pieces; each piece keeps
+        # the patterns' work bounded, and the overlap is longer than any secret they look for.
+        for piece in _pieces(line):
+            for kind, sev, rx in SECRET_RULES:
+                if rx.search(piece):
+                    hits.append((kind, "low" if test_file else sev, ln))
         if len(line) > MAX_LINE:
             continue
-        for kind, sev, rx in SECRET_RULES:
-            if rx.search(line):
-                hits.append((kind, "low" if test_file else sev, ln))
         m = GENERIC.search(line)
         if m and not test_file and not PLACEHOLDER.search(m.group(1)) and entropy(m.group(1)) >= 3.5:
             hits.append(("Possible password or key in a setting", "medium", ln))
