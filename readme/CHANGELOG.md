@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## AI Guard spots more private details (branch `fix/ai-guard-coverage`)
+- It now also points out phone, card, Aadhaar and PAN-like numbers, UPI IDs, passwords inside links, more kinds
+  of AI and payment keys, and passwords written as `DB_PASSWORD=...` or "my password is ...".
+- Everything still runs on your device. It still misses names and home addresses, and the page says so.
+
 ## Scam Check catches far more scams, with fewer false alarms (branch `fix/scam-coverage`)
 - Tests with realistic messages showed that Scam Check missed many common Indian scams. It now knows fake
   power cuts, "my new number", WhatsApp jobs, guaranteed profits, blackmail, APK files, customs gifts and more,

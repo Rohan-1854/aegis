@@ -82,9 +82,9 @@ export default function AiGuard() {
     <h1 className="text-3xl font-bold">AI Guard</h1>
     <p>Review a prompt before sharing it. Checks run on this device. Aegis does not save or send your draft.</p>
     <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
-      Review for missed details before sharing. Checks cover email-like text, labelled secrets,
-      private key blocks and some GitHub and AWS formats. They can miss names, phone numbers,
-      split or encoded secrets and other formats. Redaction cannot prevent prompt injection.
+      Review for missed details before sharing. Checks look for passwords and other labelled
+      secrets, common key formats, email addresses, UPI IDs, and numbers that look like a phone, card,
+      Aadhaar or PAN. They miss names and home addresses, and can miss anything written in an unusual way. Redaction cannot prevent prompt injection.
       Extensions and keyboards may see your text.
     </p>
     {signedIn === false && <Link href="/login" className="text-brand-700">Sign in to review text</Link>}

@@ -42,11 +42,15 @@ These limits are proposed usability choices pending measurement.
 | Category | Match | Known misses and false positives |
 | --- | --- | --- |
 | Email-like text | One @ between a nonempty ASCII local part (letters, digits, dot, underscore, plus or hyphen) and dotted ASCII domain labels made of letters, digits or hyphens | Quoted, international and obfuscated addresses can be missed. Examples can match. |
-| Labelled secret | Match a keyword below at ASCII word boundaries ignoring ASCII case, followed by optional spaces or tabs, = or colon, optional spaces or tabs and a nonempty value. Select from value start through line end. | Unlabelled, multiline and encoded secrets may remain. Prose on the same line may be selected. |
+| UPI ID | The same local part before @ and a known UPI handle such as `okaxis` or `ybl`. | New handles are missed. |
+| Phone, card, Aadhaar and PAN-like numbers | Digits, optionally grouped by single spaces or hyphens: numbers starting with +, Indian mobile numbers, 13 to 19 digits passing the Luhn check, 12 digits passing the Aadhaar (Verhoeff) check. PAN by its letter and digit pattern. | Foreign numbers without + and other groupings are missed. Unrelated numbers can match. |
+| Password in a link | `://name:password@` | Secrets elsewhere in a link are missed unless another rule matches. |
+| Labelled secret | Match a keyword below, also as the end of a longer name (`DB_PASSWORD`, `dbPassword`), ignoring ASCII case, followed by an optional quote, optional spaces or tabs, = or colon, optional spaces or tabs and a nonempty value. Select from value start through line end. After "password is", select only the next word. | Unlabelled, multiline and encoded secrets may remain. Prose on the same line may be selected. |
 | Known credential format | Select private key blocks, GitHub tokens and AWS access key IDs as defined below. | Other providers, split tokens and encoded credentials can be missed. Documentation examples and nearby punctuation can match. |
 
-Keywords are `password`, `api_key`, `token`, `secret`, `client_secret`, `passwd`,
-`pwd`, `apikey`, `api-key`, `access_token` and `private_key`. ASCII word
+Extended on 2026-12-25 (branch `fix/ai-guard-coverage`). Keywords are `password`, `api_key`, `token`, `secret`, `client_secret`, `passwd`,
+`pwd`, `apikey`, `api-key`, `access_token`, `private_key`, `secret_key`, `access_key`,
+`passphrase`, `passcode`, `otp`, `cvv` and `pin`, plus "api key", "seed phrase" and similar pairs. ASCII word
 characters are letters, digits and underscore.
 
 - For [PEM boundaries](https://www.rfc-editor.org/rfc/rfc7468.html#section-2),
@@ -63,7 +67,10 @@ characters are letters, digits and underscore.
   uppercase ASCII letters and digits. Require at least 12 following characters
   as a usability choice. An identifier alone is insufficient to authenticate.
 
-Do not claim coverage for names, phone numbers, addresses or instructions hidden
+- Match some OpenAI, Anthropic, Stripe, Slack, Google, GitLab, Hugging Face and npm key prefixes with a
+  minimum length, and three-part tokens starting `eyJ`. Prefixes and lengths are heuristics.
+
+Do not claim coverage for names, addresses or instructions hidden
 in pasted material. No remote model, prompt interpretation, link preview, tool
 execution, markup rendering, file uploads, background inspection or score changes.
 A prompt asking Aegis to disclose data is inert text. Redacting personal details
