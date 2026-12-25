@@ -79,3 +79,16 @@ def test_audit_chain_detects_tampering(client):
         assert not ok and bad_id == e.id
     finally:
         db.close()
+
+
+def test_session_cookie_is_https_only_wherever_aegis_is_https_only():
+    from app.core.config import Settings
+
+    def secure(env, *origins):
+        return Settings(env=env, allowed_origins=list(origins), alerts_worker=False).secure_cookies
+
+    assert secure("production", "https://aegis.example")
+    assert secure("development", "https://aegis-test.example.ts.net")  # phone test over Tailscale
+    assert not secure("development", "http://localhost:3000")
+    assert not secure("development", "https://aegis.example", "http://localhost:3000")
+    assert not secure("development")
