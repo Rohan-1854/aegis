@@ -56,3 +56,13 @@ describe("vault health", () => {
     expect(parseExpiry("soon")).toBeNull();
   });
 });
+
+describe("expiry dates", () => {
+  it.each(["31/02/2027", "2027-02-29", "99/99/2027", "2027-13-01", "00/01/2027", "32/01/2027", "13/27", "0/27", "soon", ""])(
+    "ignores %j, which is not a day", (s) => expect(parseExpiry(s)).toBeNull());
+  it.each([["29/02/2028", 2028, 1, 29], ["2027-12-31", 2027, 11, 31], ["1.6.2027", 2027, 5, 1], ["12/27", 2027, 11, 31], ["02/2028", 2028, 1, 29]] as const)(
+    "reads %j", (s, y, m, d) => {
+      const got = parseExpiry(s)!;
+      expect([got.getFullYear(), got.getMonth(), got.getDate()]).toEqual([y, m, d]);
+    });
+});

@@ -188,16 +188,14 @@ def list_vaults(user: User = Depends(current_user), db: Session = Depends(get_db
 
 # ------------------------------------------------------------------ items
 @router.get("/vaults/{vault_id}/items")
-def list_items(vault_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_items(vault_id: UUID, user: User = Depends(current_user), db: Session = Depends(get_db)):
     _membership(db, vault_id, user)
     return [_item_out(i) for i in db.scalars(select(VaultItem).where(VaultItem.vault_id == vault_id))]
 
 
 @router.post("/vaults/{vault_id}/items", status_code=201)
-def create_item(vault_id: str, body: NewItem, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    m = _write_member(db, vault_id, user)
-    if m.role not in ("owner", "admin", "member"):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Read-only access")
+def create_item(vault_id: UUID, body: NewItem, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _writable(_write_member(db, vault_id, user))
     if body.epoch != db.get(Vault, vault_id).key_epoch:
         raise HTTPException(status.HTTP_409_CONFLICT, "This vault's key was changed. Reload and try again.")
     if db.scalar(select(func.count()).select_from(VaultItem).where(VaultItem.vault_id == vault_id)) >= MAX_ITEMS_PER_VAULT:
@@ -221,9 +219,9 @@ def _get_item(db: Session, vault_id: str, item_id: str) -> VaultItem:
 
 
 @router.put("/vaults/{vault_id}/items/{item_id}")
-def update_item(vault_id: str, item_id: UUID, body: ItemUpdate, request: Request,
+def update_item(vault_id: UUID, item_id: UUID, body: ItemUpdate, request: Request,
                 user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _write_member(db, vault_id, user)
+    _writable(_write_member(db, vault_id, user))
     item = _get_item(db, vault_id, item_id)
     # Optimistic concurrency: the client must build exactly the next version
     # (that number is also inside the ciphertext's AAD).
@@ -236,8 +234,8 @@ def update_item(vault_id: str, item_id: UUID, body: ItemUpdate, request: Request
 
 
 @router.delete("/vaults/{vault_id}/items/{item_id}", status_code=204)
-def delete_item(vault_id: str, item_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    _write_member(db, vault_id, user)
+def delete_item(vault_id: UUID, item_id: UUID, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _writable(_write_member(db, vault_id, user))
     item = _get_item(db, vault_id, item_id)
     files = db.scalars(select(VaultFile).where(VaultFile.item_id == item.id)).all()
     for f in files:

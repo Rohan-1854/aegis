@@ -23,7 +23,7 @@ PREFIX = re.compile(r"^[0-9A-F]{5}$")
 
 @router.get("/breach/{prefix}", dependencies=[Depends(rate_limit("vault_breach", "rate_limit_breach"))])
 def breach_range(prefix: str, _: User = Depends(current_user)):
-    if not PREFIX.match(prefix):
+    if not PREFIX.fullmatch(prefix):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Expected 5 uppercase hex characters")
     s = get_settings()
     if not s.scanner_url or not s.effective_scanner_token:
@@ -32,8 +32,11 @@ def breach_range(prefix: str, _: User = Depends(current_user)):
         with scanner_client(s.scanner_timeout_seconds) as client:
             r = client.post("/pwned-range", json={"prefix": prefix})
         r.raise_for_status()
-        return {"range": r.json()["range"]}
-    except (httpx.HTTPError, ValueError, KeyError):
+        found = r.json()["range"]
+        if not isinstance(found, str):
+            raise ValueError("unexpected reply")
+        return {"range": found}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Breach check is not available right now")
 
 

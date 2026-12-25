@@ -5,7 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
@@ -16,9 +16,10 @@ from app.modules.alerts import senders
 from app.modules.alerts.models import (AlertChannel, AlertCode, AlertCodeRequest,
                                        Notification, TelegramBinding)
 from app.modules.alerts.service import LEVEL, local_fanout, notify, valid_email
-from app.modules.alerts.webpush import valid_endpoint
+from app.modules.alerts.webpush import unb64u, valid_endpoint
 from app.modules.alerts.worker import code_hash, telegram_digest
 from app.modules.audit.service import record
+from app.modules.vault.schemas import UUID
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
 
@@ -32,7 +33,7 @@ class Strict(BaseModel):
 
 
 class ReadBody(Strict):
-    ids: list[str] | None = Field(default=None, max_length=200)  # None = all
+    ids: list[UUID] | None = Field(default=None, max_length=200)  # None = all
 
 
 class NewEmail(Strict):
@@ -50,6 +51,14 @@ class TelegramConfirm(Strict):
 class PushKeys(Strict):
     p256dh: str = Field(pattern=r"^[A-Za-z0-9_-]{80,100}$")
     auth: str = Field(pattern=r"^[A-Za-z0-9_-]{16,32}$")
+
+    @model_validator(mode="after")
+    def _usable(self):
+        # Keys of the wrong size would be accepted here and then fail every delivery.
+        public = unb64u(self.p256dh)
+        if len(public) != 65 or public[0] != 4 or len(unb64u(self.auth)) != 16:
+            raise ValueError("This browser sent unusable alert keys")
+        return self
 
 
 class NewPush(Strict):

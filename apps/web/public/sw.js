@@ -22,7 +22,8 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
       const same = wins.find((w) => w.url.startsWith(self.location.origin));
-      if (same) return same.navigate(url).then((w) => (w || same).focus());
+      // A tab opened before notifications were turned on can't be steered from here: open a new one.
+      if (same) return same.navigate(url).then((w) => (w || same).focus()).catch(() => self.clients.openWindow(url));
       return self.clients.openWindow(url);
     }),
   );

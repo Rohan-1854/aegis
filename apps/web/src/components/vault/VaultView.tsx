@@ -135,8 +135,13 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
                   <button onClick={async () => {
                     const n = files.filter((f) => f.itemId === selected.id).length;
                     if (!window.confirm(`Delete "${selected.value.title}"${n ? ` and its ${n} file(s)` : ""}? This can't be undone.`)) return;
-                    await onDelete(selected);
-                    setMode({ kind: "none" });
+                    try {
+                      await onDelete(selected);
+                      setMode({ kind: "none" });
+                    } catch {
+                      setToast("Couldn't delete it. It is still in your vault. Check your connection and try again.");
+                      setTimeout(() => setToast(null), 6000);
+                    }
                   }} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50">Delete</button>
                 </div>
               </div>

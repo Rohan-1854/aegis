@@ -6,6 +6,7 @@ through an outbox (AlertDelivery) that the worker drains with retries.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from dataclasses import dataclass
@@ -191,6 +192,8 @@ def notify(db: Session, user_id: str, kind: str, severity: str, title: str, body
     """Create an in-app alert and queue copies to the user's channels. Returns None if deduplicated."""
     assert severity in LEVEL and link.startswith("/")
     key = f"{kind}|{dedupe_key}" if dedupe_key is not None else None
+    if key and len(key) > 160:  # the column's size: a website with many new problems makes a long key
+        key = f"{kind}|" + hashlib.sha256(key.encode()).hexdigest()
     if key:
         if db.get_bind().dialect.name == "postgresql":
             db.scalar(select(func.pg_advisory_xact_lock(func.hashtext(user_id), func.hashtext(key))))

@@ -9,7 +9,9 @@ Run locally:  uvicorn scanner.main:app --port 8100
 from __future__ import annotations
 
 import hmac
+import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import FastAPI, Header, HTTPException, status
@@ -23,6 +25,7 @@ TOKEN = os.getenv("AEGIS_SCANNER_TOKEN") or ("dev-only-scanner-token" if ENV == 
 GSB_KEY = os.getenv("AEGIS_GSB_API_KEY", "")
 
 app = FastAPI(title="Aegis scanner", docs_url=None, redoc_url=None, openapi_url=None)
+log = logging.getLogger("aegis.scanner")
 _pool = ThreadPoolExecutor(max_workers=16)
 
 
@@ -35,7 +38,7 @@ class EnrichRequest(BaseModel):
 
 def _auth(token: str | None) -> None:
     # Fail closed: without a configured token nobody may call the worker.
-    if not TOKEN or not token or not hmac.compare_digest(token, TOKEN):
+    if not TOKEN or not token or not hmac.compare_digest(token.encode(), TOKEN.encode()):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unauthorized")
 
 
@@ -132,29 +135,50 @@ def health():
     return {"status": "ok", "safe_browsing": bool(GSB_KEY)}
 
 
+ANSWER_WITHIN = 7.0  # below the API's own 8 s limit, so one slow lookup never costs the other answers
+
+
+def _wait(job, end: float, late):
+    """The lookup's answer, or `late` if it isn't ready in time or failed. Never raises."""
+    try:
+        return job.result(timeout=max(0.0, end - time.monotonic()))
+    except Exception as e:  # noqa: BLE001 - one bad address must not hide what the others say
+        job.cancel()
+        log.warning("lookup skipped: %s", type(e).__name__)
+        return late
+
+
+def _no_age() -> dict:
+    return {"created": None, "age_days": None, "registrar": None, "error": "timeout"}
+
+
 @app.post("/enrich")
 def enrich(body: EnrichRequest, x_scanner_token: str | None = Header(default=None)):
     _auth(x_scanner_token)
-    domains = sorted({d.lower().strip(".") for d in body.domains if 0 < len(d) <= 253})
-    age_f = {d: _pool.submit(intel.domain_age, d) for d in domains}
-    exp_f = [_pool.submit(intel.expand_short_link, u) for u in body.short_links if len(u) <= 2048]
-
+    start = time.monotonic()
+    first, last = start + ANSWER_WITHIN * 0.65, start + ANSWER_WITHIN
     out: dict = {"domains": {}, "short_links": [], "safe_browsing": None}
-    for d, f in age_f.items():
-        out["domains"][d] = f.result(timeout=10)
-    for f in exp_f:
-        out["short_links"].append(f.result(timeout=10))
 
-    # Second round: how old is the site each short link leads to? (RDAP only; we still never visit it)
-    dest_domains = {intel.registrable(s["destination"]) for s in out["short_links"] if s["destination"]}
-    dest_domains = {d for d in dest_domains if d and d not in out["domains"] and not intel.is_official(d)}
-    for d, f in {d: _pool.submit(intel.domain_age, d) for d in sorted(dest_domains)[:10]}.items():
-        out["domains"][d] = f.result(timeout=10)
+    domains = sorted({d.lower().strip(".") for d in body.domains if 0 < len(d) <= 253})
+    links = [u for u in body.short_links if len(u) <= 2048]
+    ages = {d: _pool.submit(intel.domain_age, d) for d in domains}
+    expanded = [(u, _pool.submit(intel.expand_short_link, u)) for u in links]
+    listed = [_pool.submit(intel.safe_browsing, body.urls, GSB_KEY)] if GSB_KEY and body.urls else []
 
-    if GSB_KEY:
-        targets = list(dict.fromkeys(body.urls + [s["destination"] for s in out["short_links"] if s["destination"]]))
-        try:
-            out["safe_browsing"] = intel.safe_browsing(targets[:50], GSB_KEY) if targets else {}
-        except BlockedRequest:
-            out["safe_browsing"] = None
+    for u, job in expanded:
+        out["short_links"].append(_wait(job, first, {"url": u, "chain": [], "destination": None, "error": "timeout"}))
+
+    # Second round, for where the short links lead: how old is the site, and is it on the dangerous
+    # list? (Lookups about the address only; we still never visit it.)
+    found = list(dict.fromkeys(s["destination"] for s in out["short_links"] if s["destination"]))
+    more = {intel.registrable(u) for u in found} - {""} - set(domains)
+    ages |= {d: _pool.submit(intel.domain_age, d) for d in sorted(d for d in more if not intel.is_official(d))[:10]}
+    if GSB_KEY and found:
+        listed.append(_pool.submit(intel.safe_browsing, found, GSB_KEY))
+
+    for d, job in ages.items():
+        out["domains"][d] = _wait(job, last, _no_age())
+    answers = [a for a in (_wait(job, last, None) for job in listed) if a is not None]
+    if answers or (GSB_KEY and not listed):
+        out["safe_browsing"] = {url: threats for a in answers for url, threats in a.items()}
     return out

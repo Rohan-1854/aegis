@@ -14,10 +14,16 @@ const LABEL: Record<IssueKind, string> = { breached: "Breached", reused: "Reused
 
 /** Health of the vault on screen. `report` = save the totals (numbers only) for the Security Score. */
 export function HealthPanel({ items, report }: { items: OpenItem[]; report: boolean }) {
-  const [breaches, setBreaches] = useState<Map<string, number> | null>(null);
+  // By password, not by item: a changed or new password has not been checked, whatever its item was before.
+  const [checked, setChecked] = useState<Map<string, number> | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const health = useMemo(() => computeHealth(items, breaches), [items, breaches]);
+  const health = useMemo(() => {
+    if (!checked) return computeHealth(items, null);
+    const logins = items.filter((i) => i.value.type === "login" && i.value.fields.password);
+    const h = computeHealth(items, new Map(logins.map((i) => [i.id, checked.get(i.value.fields.password) ?? 0])));
+    return { ...h, breach_checked: logins.every((i) => checked.has(i.value.fields.password)) };
+  }, [items, checked]);
 
   useEffect(() => {
     if (!report) return;
@@ -32,10 +38,9 @@ export function HealthPanel({ items, report }: { items: OpenItem[]; report: bool
     try {
       for (const [n, i] of logins.entries()) {
         setProgress(`Checking ${n + 1} of ${logins.length}…`);
-        const c = await breachCount(i.value.fields.password);
-        if (c > 0) found.set(i.id, c);
+        found.set(i.value.fields.password, await breachCount(i.value.fields.password));
       }
-      setBreaches(found);
+      setChecked(found);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Breach check isn't available right now.");
     } finally {

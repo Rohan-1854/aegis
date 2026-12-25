@@ -2,6 +2,22 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Security check of the whole app: about 40 problems fixed (branch `test/security-audit`)
+- About 2,900 new automatic tests send broken, hostile and disguised input to every part of Aegis, and try to
+  open one person's data from another person's account. **No way into someone else's account or Vault was found.**
+- **Scam Check could be fooled** by bold or full-width letters, invisible characters inside words, or a bad link
+  hidden after 50 others. Now it can't be fooled that way, and it says when a message hides characters.
+- **Vault health gave false comfort:** after a breach check, it also vouched for passwords added later. It now asks
+  you to check again. An item stops being called breached once you change its password.
+- **Failures are said out loud:** if denying emergency access, signing out or deleting an item doesn't work, Aegis
+  tells you. The Vault no longer shows "Loading" forever when the server can't be reached.
+- Some malformed requests crashed with a server error, and some error replies repeated what was typed. Both fixed.
+- Site Scan judged some email (SPF), cookie and script rules wrongly. Code Guard skipped very long lines, which
+  could hide a key file. One slow lookup no longer throws away the other online checks.
+- Pages the browser loads ahead of time now get the same script protection as any other page.
+- Tapping a phone or browser alert now opens Aegis even when an older tab is open.
+- This was our own testing. It is not an independent security review, and no test can prove there are no bugs left.
+
 ## Try Aegis on your own phone, free (branch `feat/phone-test`)
 - One double-click runs Aegis on your computer and opens it to your own phones through Tailscale, with real
   HTTPS and nothing public. Another double-click stops it. [Guide and checklist](phone-test.md).

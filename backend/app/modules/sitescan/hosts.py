@@ -18,8 +18,8 @@ def normalize_host(raw: str) -> str:
     s = s.split("/")[0].split("?")[0].split("#")[0].split(":")[0].rstrip(".")
     try:
         s = s.encode("idna").decode()
-    except UnicodeError:
+    except (UnicodeError, OverflowError):
         raise ValueError(BAD)
-    if not HOST_RE.match(s) or s.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa")):
+    if not HOST_RE.fullmatch(s) or "\n" in s or s.endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa")):
         raise ValueError(BAD)
     return s

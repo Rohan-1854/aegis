@@ -207,3 +207,14 @@ it("does not add a passkey when its prompt is answered after sign-out", async ()
   expect(mocks.addPrf).not.toHaveBeenCalled();
   locked();
 });
+
+it("says so and offers another try when the server can't be reached, instead of loading forever", async () => {
+  act(() => root.unmount());
+  mocks.keys.mockRejectedValueOnce(new ApiError(503, "down"));
+  root = createRoot(document.body.firstElementChild!);
+  await act(async () => root.render(<VaultPage />));
+  expect(text()).toContain("Couldn't reach your Vault");
+  expect(text()).not.toContain("Loading…");
+  await click("Try again");
+  locked();
+});

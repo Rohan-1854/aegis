@@ -44,6 +44,7 @@ interface OpenVault {
 
 type State =
   | { kind: "loading" }
+  | { kind: "failed" }
   | { kind: "setup"; turn: number; me: Me }
   | { kind: "locked"; me: Me; methods: Method[] }
   | {
@@ -212,7 +213,9 @@ export default function VaultPage() {
       pending?.output.fill(0);
       if (!stale()) setState({ kind: "locked", me, methods: keys.unlock_methods });
     } catch (e) {
-      if (!stale() && e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
+      if (stale()) return;
+      if (e instanceof ApiError && e.status === 401) router.replace(pendingJoin() ? "/login?next=/vault" : "/login");
+      else setState((s) => (s.kind === "loading" ? { kind: "failed" } : s));
     }
   }, [router, openWith]);
 
@@ -310,9 +313,14 @@ export default function VaultPage() {
 
   async function removeMethod(id: string) {
     if (!window.confirm("Turn off fingerprint / face unlock for this passkey? You can turn it on again with your recovery key.")) return;
-    await vaultApi.removeUnlockMethod(id);
-    const methods = (await vaultApi.keys()).unlock_methods;
-    setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
+    const started = turn.current;
+    try {
+      await vaultApi.removeUnlockMethod(id);
+      const methods = (await vaultApi.keys()).unlock_methods;
+      if (started === turn.current) setState((s) => (s.kind === "unlocked" ? { ...s, methods } : s));
+    } catch {
+      if (started === turn.current) setNotice({ tone: "warn", text: "Couldn't confirm that passkey unlock was turned off. Reload the page and check." });
+    }
   }
 
   // ---------------------------------------------------------------- vaults
@@ -346,7 +354,13 @@ export default function VaultPage() {
     if (state.kind !== "unlocked" || id === state.vaultId) return;
     const v = state.vaults.find((x) => x.info.id === id);
     if (!v) return;
-    const contents = await loadContents(v);
+    let contents: Awaited<ReturnType<typeof loadContents>>;
+    try {
+      contents = await loadContents(v);
+    } catch {
+      if (state.turn === turn.current) setNotice({ tone: "warn", text: `Couldn't open "${v.name}". Check your connection and try again.` });
+      return;
+    }
     if (state.turn !== turn.current) return;
     setState((s) => (s.kind === "unlocked" ? { ...s, ...contents } : s));
   }
@@ -371,31 +385,34 @@ export default function VaultPage() {
   }
 
   // ---------------------------------------------------------------- items
+  /** Show a finished change, but only in the vault it was made in: another may have been opened meanwhile. */
+  function show(vaultId: string, change: (s: Extract<State, { kind: "unlocked" }>) => Partial<Extract<State, { kind: "unlocked" }>>) {
+    setState((s) => (s.kind === "unlocked" && s.vaultId === vaultId ? { ...s, ...change(s) } : s));
+  }
+  /** Added once, even if the vault was reloaded with it in the meantime. */
+  const withNew = <T extends { id: string }>(list: T[], x: T) => [...list.filter((y) => y.id !== x.id), x];
+
   async function create(v: ItemValue) {
     if (state.kind !== "unlocked") return;
     const sealed = await sealNewItem(state.vaultKey, state.vaultId, v);
     const saved = await vaultApi.create(state.vaultId, sealed, state.epoch);
     const { itemKey } = await openItem<ItemValue>(state.vaultKey, state.vaultId, saved);
     const item: OpenItem = { id: saved.id, version: saved.version, updatedAt: saved.updated_at, itemKey, value: v };
-    setState((s) => (s.kind === "unlocked" ? { ...s, items: [...s.items, item] } : s));
+    show(state.vaultId, (s) => ({ items: withNew(s.items, item) }));
   }
 
   async function update(item: OpenItem, v: ItemValue) {
     if (state.kind !== "unlocked") return;
     const next = await sealItemUpdate(item.itemKey, state.vaultId, item.id, item.version, v);
     const saved = await vaultApi.update(state.vaultId, item.id, next.version, next.data);
-    setState((s) => s.kind === "unlocked"
-      ? { ...s, items: s.items.map((i) => (i.id === item.id ? { ...i, version: saved.version, updatedAt: saved.updated_at, value: v } : i)) }
-      : s);
+    show(state.vaultId, (s) => ({ items: s.items.map((i) => (i.id === item.id ? { ...i, version: saved.version, updatedAt: saved.updated_at, value: v } : i)) }));
   }
 
   async function remove(item: OpenItem) {
     if (state.kind !== "unlocked") return;
     await vaultApi.remove(state.vaultId, item.id);
     const usage = await vaultApi.usage(state.vaultId).catch(() => null);
-    setState((s) => (s.kind === "unlocked"
-      ? { ...s, usage, items: s.items.filter((i) => i.id !== item.id), files: s.files.filter((f) => f.itemId !== item.id) }
-      : s));
+    show(state.vaultId, (s) => ({ usage, items: s.items.filter((i) => i.id !== item.id), files: s.files.filter((f) => f.itemId !== item.id) }));
   }
 
   // ---------------------------------------------------------------- files
@@ -416,7 +433,7 @@ export default function VaultPage() {
     const { fileKey, meta } = await openFileMeta(vaultKey, vaultId, saved);
     const usage = await vaultApi.usage(vaultId).catch(() => null);
     const open: OpenFile = { id: saved.id, itemId: item.id, fileKey, meta, chunkCount: saved.chunk_count, createdAt: saved.created_at };
-    setState((s) => (s.kind === "unlocked" ? { ...s, usage, files: [...s.files, open] } : s));
+    show(vaultId, (s) => ({ usage, files: withNew(s.files, open) }));
   }
 
   async function openFile(f: OpenFile) {
@@ -429,7 +446,7 @@ export default function VaultPage() {
     if (state.kind !== "unlocked") return;
     await vaultApi.removeFile(state.vaultId, f.id);
     const usage = await vaultApi.usage(state.vaultId).catch(() => null);
-    setState((s) => (s.kind === "unlocked" ? { ...s, usage, files: s.files.filter((x) => x.id !== f.id) } : s));
+    show(state.vaultId, (s) => ({ usage, files: s.files.filter((x) => x.id !== f.id) }));
   }
 
   // ---------------------------------------------------------------- render
@@ -445,8 +462,7 @@ export default function VaultPage() {
       const saved = await vaultApi.create(info.id, sealed, info.key_epoch);
       const { itemKey } = await openItem(key, info.id, saved);
       const item = { id: saved.id, version: saved.version, updatedAt: saved.updated_at, itemKey, value };
-      setState(s => s.kind === "unlocked" && s.vaultId === info.id
-        ? { ...s, items: [...s.items, item] } : s);
+      show(info.id, s => ({ items: withNew(s.items, item) }));
     },
   }));
   return (
@@ -456,12 +472,20 @@ export default function VaultPage() {
           {notice.text}
         </p>
       )}
-      {state.kind !== "loading" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
+      {state.kind !== "loading" && state.kind !== "failed" && !emergencyView && <section id="home-net" className="mb-5 rounded-xl border border-slate-200 bg-white p-5">
         <button className="font-semibold text-brand-800" aria-expanded={homeOpen}
           onClick={() => setHomeOpen(!homeOpen)}>{homeOpen ? "Close Home Net and discard draft" : "Home Net · New inventory"}</button>
         {homeOpen && <HomeNet targets={targets} />}
       </section>}
       {state.kind === "loading" && <p className="text-center text-slate-500">Loading…</p>}
+      {state.kind === "failed" && (
+        <div role="alert" className="mx-auto max-w-xl rounded-xl bg-amber-50 p-5 text-amber-900">
+          <p className="font-semibold">Couldn&apos;t reach your Vault</p>
+          <p className="mt-1 text-sm">Nothing is lost. Check your connection and try again.</p>
+          <button onClick={() => { setState({ kind: "loading" }); void loadSession(); }}
+            className="mt-3 min-h-11 rounded-lg bg-slate-900 px-4 font-medium text-white hover:bg-slate-700">Try again</button>
+        </div>
+      )}
       {state.kind === "setup" && (
         <VaultSetup key={formKey} userId={state.me.id} username={state.me.username} save={vaultApi.setup}
           onDone={async (rk) => {
