@@ -16,7 +16,7 @@ it("merges overlapping ranges without losing the rest of the line", () => {
 });
 it.each(["password","api_key","token","secret","client_secret","passwd","pwd",
   "apikey","api-key","access_token","private_key"])("recognizes %s", key => {
-  expect(matches("_"+key+"=skip\n"+key.toUpperCase()+"\t:\tvalue")).toEqual([[2,"value"]]);
+  expect(matches(key+"x=skip\n"+key.toUpperCase()+"\t:\tvalue\nMY_"+key+"=v2")).toEqual([[2,"value"], [3,"v2"]]);
 });
 it.each(["ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_"])("recognizes %s", p => {
   const token = p + (p === "ghs_" ? "a.b-c" : "fake");
@@ -44,4 +44,24 @@ it("rejects excess input and findings without returning partial results", () => 
   expect(review("  ")).toHaveProperty("error");
   expect(matches("a@b.c ".repeat(100))).toHaveLength(100);
   expect(review("a@b.c ".repeat(101))).toHaveProperty("error");
+});
+
+const long = "a1B2".repeat(10);
+it.each([
+  ['{"password": "hunter2"}', '"hunter2"}'], ["dbPassword = x1", "x1"], ["api key: abcd", "abcd"], ["Seed phrase: one two", "one two"],
+  ["my password is hunter2 ok?", "hunter2"], ["the PIN is: 4821", "4821"],
+  ["pay with 4111 1111 1111 1111 please", "4111 1111 1111 1111"], ["5500-0000-0000-0004", "5500-0000-0000-0004"],
+  ["id 2341 2341 2346.", "2341 2341 2346"], ["PAN ABCPE1234F,", "ABCPE1234F"],
+  ["call 98765 43210 at 5", "98765 43210"], ["+91-9876543210", "+91-9876543210"], ["ring +44 20 7946 0958", "+44 20 7946 0958"],
+  ["pay rahul.k@okaxis now", "rahul.k@okaxis"], ["postgres://app:s3cr3t@db/x", "app:s3cr3t"],
+  ["use sk-proj-" + long, "sk-proj-" + long], ["AIza" + long, "AIza" + long], ["(eyJhbGci.eyJzdWIiOjF9.abc-DEF)", "eyJhbGci.eyJzdWIiOjF9.abc-DEF"],
+])("finds the private part of %s", (text, found) => {
+  expect(matches(text)).toEqual([[1, found]]);
+});
+it.each([
+  "Order 1234567890 shipped on 2026-12-25 at 10-30", "pi is 3.14159265358979323", "4111 1111 1111 1112", "2341 2341 2347",
+  "a password is required", "the password is not stored", "max_tokens = 200", "secretary: Asha", "task-" + long, "https://example.org:8080/a@b",
+  "ABCXE1234F", "version 1.2.3-4", "commit 9876543210ab", "Room 101, 5 people, 20000 rupees", "1735113600000",
+])("leaves ordinary text alone: %s", text => {
+  expect(matches(text)).toEqual([]);
 });

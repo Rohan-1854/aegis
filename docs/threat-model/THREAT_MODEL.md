@@ -162,8 +162,8 @@ Not verified: whether a repository transfer keeps GitHub's numeric repository id
 
 AI Guard reviews text the user pastes, in the browser only, for patterns that look like personal or
 secret data before the user shares it with an AI tool. Design `docs/design/AIGUARD.md` (PR #63);
-implementation in PR #66, **held** until its browser privacy gate is settled (chat.md #157–#159).
-"Status" below describes PR #66's branch (`web/ai-guard`), not main.
+implementation merged in PR #66, detection extended on 2026-12-25. Safari and phones are still untested
+(`docs/security/BROWSER-PRIVACY-CHECK.md`), which blocks release.
 
 | STRIDE | Threat | Control | Status | Evidence |
 |---|---|---|---|---|
