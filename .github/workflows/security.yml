@@ -238,6 +238,9 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Production smoke test (Node only, no browser; headers, CSP nonce, client origins)
+        run: node scripts/prod-smoke.mjs
+        timeout-minutes: 3
       - name: Dependency audit (npm)
         run: npm audit --audit-level=high --omit=dev
 

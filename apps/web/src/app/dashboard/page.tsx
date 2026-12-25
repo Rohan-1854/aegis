@@ -14,7 +14,7 @@ const MODULES = [
   { name: "Site Scan", desc: "Security report card for your website", status: "live", href: "/sites" },
   { name: "Alerts", desc: "Phone, email and Telegram alerts", status: "live", href: "/alerts" },
   { name: "Code Guard", desc: "Security check-up for a GitHub repository you control", status: "live", href: "/code" },
-  { name: "AI Guard", desc: "Firewall for AI chatbots", status: "Phase 6" },
+  { name: "AI Guard", desc: "Review and redact a prompt on this device", status: "live", href: "/ai-guard" },
   { name: "Home Net", desc: "Manual device inventory and router checklist", status: "live", href: "/vault#home-net" },
 ];
 

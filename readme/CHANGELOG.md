@@ -2,6 +2,17 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## AI Guard: review a prompt on your device (branch `web/ai-guard`)
+- Paste text you plan to give an AI tool. Aegis points out email addresses, keys and labelled secrets,
+  and you choose what to redact. The checks run on your device, and Aegis doesn't save or send your draft.
+- It can miss things, and it says so. Leaving the page or signing out clears the draft.
+
+## CI: production smoke test for the web app (branch `test/web-prod-smoke`)
+- After every web build, CI now starts the real production app and checks it over plain HTTP: the
+  exact security headers, a fresh Content-Security-Policy nonce on every page, that every script
+  carries it, and that no new outside web address has appeared in the code sent to browsers. No
+  browser is used; what a browser actually does at runtime is still marked unverified.
+
 ## Alerts page error on load (branch `fix/alerts-hydration`)
 - The Alerts page no longer logs a React error each time it loads. The server guessed that
   notifications weren't supported; now the page waits until your browser can answer.
