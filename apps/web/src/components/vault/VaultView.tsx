@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Usage } from "@/lib/vault/api";
 import { copySecret } from "@/lib/vault/clipboard";
 import { ITEM_TYPES, type ItemType, type ItemValue, type OpenFile, type OpenItem } from "@/lib/vault/items";
@@ -42,6 +42,17 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
   const [mode, setMode] = useState<Mode>({ kind: "none" });
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const panel = useRef<HTMLElement>(null);
+
+  function say(text: string, ms = 3000) {
+    clearTimeout(toastTimer.current);
+    setToast(text);
+    toastTimer.current = setTimeout(() => setToast(null), ms);
+  }
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+  // On a phone the form and the details sit below the list, so bring them into view.
+  useEffect(() => { if (mode.kind !== "none") panel.current?.scrollIntoView?.({ block: "nearest" }); }, [mode]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -56,11 +67,10 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
   async function copy(label: string, value: string) {
     try {
       await copySecret(value);
-      setToast(`${label} copied. Clipboard clears in 30 s.`);
+      say(`${label} copied. Clipboard clears in 30 s.`);
     } catch {
-      setToast("Couldn't access the clipboard.");
+      say("Couldn't access the clipboard.");
     }
-    setTimeout(() => setToast(null), 3000);
   }
 
   const mins = Math.floor(lockInSeconds / 60);
@@ -78,14 +88,18 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
         <aside>
           <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search this vault" placeholder="Search…"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-brand-500" />
-          <div className="mt-3 flex flex-wrap gap-2">
-            {!readOnly && (Object.keys(ITEM_TYPES) as ItemType[]).filter(t => t !== "homenet").map((t) => (
-              <button key={t} onClick={() => setMode({ kind: "new", type: t })}
-                className="rounded-full border border-slate-300 bg-white px-3 py-1 text-xs hover:bg-slate-100">+ {ITEM_TYPES[t].label}</button>
-            ))}
-          </div>
+          {!readOnly && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => setMode({ kind: "new", type: "login" })}
+                className="min-h-11 w-full rounded-xl bg-brand-600 px-4 py-2 font-semibold text-white hover:bg-brand-500">Add a login</button>
+              {(Object.keys(ITEM_TYPES) as ItemType[]).filter(t => t !== "homenet" && t !== "login").map((t) => (
+                <button key={t} onClick={() => setMode({ kind: "new", type: t })}
+                  className="min-h-11 rounded-full border border-slate-300 bg-white px-4 py-2 text-sm hover:bg-slate-100">+ {ITEM_TYPES[t].label}</button>
+              ))}
+            </div>
+          )}
           <ul className="mt-4 divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-            {filtered.length === 0 && <li className="p-4 text-sm text-slate-500">{items.length ? "No matches." : "Your vault is empty. Add your first item above."}</li>}
+            {filtered.length === 0 && <li className="p-4 text-sm text-slate-500">{items.length ? "No matches." : readOnly ? "This vault is empty." : "Your vault is empty. Add your first item above."}</li>}
             {filtered.map((i) => (
               <li key={i.id}>
                 <button onClick={() => setMode({ kind: "view", id: i.id })}
@@ -101,7 +115,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
           </ul>
         </aside>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <section ref={panel} className="rounded-2xl border border-slate-200 bg-white p-6">
           {mode.kind === "none" && <p className="text-slate-500">Select an item or add a new one.</p>}
 
           {mode.kind === "new" && (
@@ -110,7 +124,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
               <ItemEditor
                 initial={{ type: mode.type, title: "", fields: {} }}
                 onCancel={() => setMode({ kind: "none" })}
-                onSave={async (v) => { await onCreate(v); setMode({ kind: "none" }); }}
+                onSave={async (v) => { await onCreate(v); setMode({ kind: "none" }); say(`Saved in ${title}. It is in the list now.`, 5000); }}
               />
             </>
           )}
@@ -119,7 +133,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
             <>
               <h2 className="mb-4 text-lg font-semibold">Edit {selected.value.title}</h2>
               <ItemEditor initial={selected.value} onCancel={() => setMode({ kind: "view", id: selected.id })}
-                onSave={async (v) => { await onUpdate(selected, v); setMode({ kind: "view", id: selected.id }); }} />
+                onSave={async (v) => { await onUpdate(selected, v); setMode({ kind: "view", id: selected.id }); say("Changes saved."); }} />
             </>
           )}
 
@@ -139,8 +153,7 @@ export function VaultView({ homeTarget, title = "Vault", readOnly = false, lockL
                       await onDelete(selected);
                       setMode({ kind: "none" });
                     } catch {
-                      setToast("Couldn't delete it. It is still in your vault. Check your connection and try again.");
-                      setTimeout(() => setToast(null), 6000);
+                      say("Couldn't delete it. It is still in your vault. Check your connection and try again.", 6000);
                     }
                   }} className="rounded-lg border border-red-200 px-3 py-1.5 text-sm text-red-700 hover:bg-red-50">Delete</button>
                 </div>
