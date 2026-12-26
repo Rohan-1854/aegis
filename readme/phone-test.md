@@ -30,6 +30,22 @@ Use made-up names, messages and passwords only. Note the phone model and browser
 | 8 | Dashboard: add a second passkey, then remove one | Work, and refuse to remove your only one |
 | 9 | Turn the phone sideways and make the text bigger | Stay readable, with no sideways scrolling |
 
+## Results so far
+**2026-12-26, Android phone, Chrome 159, code `f3e4f66`.** The model was not given, and Chrome hides the real
+Android version.
+
+| Step | Server records | Tester |
+|---|---|---|
+| Scam Check | One check answered | Worked |
+| Create an account, sign out, sign in | All succeeded | Worked |
+| Create a recovery code | Succeeded | Worked |
+| Vault setup, turn on fingerprint unlock | Both succeeded; the Vault was opened once more afterwards (how is not recorded) | Worked |
+| Save a login in the Vault | **No save reached the server** | Worked. The two disagree, so not counted |
+| AI Guard, then sign out and go Back | **No sign-out after the first one** | Worked. The two disagree, so not counted |
+| Phone sideways | Not something the server sees | Worked |
+
+There were no server errors. Not tried: using the recovery code, a second passkey, Home Net, iPhone and Safari.
+
 ## Good to know
 - The computer must stay awake and online while you test.
 - Tailscale's certificate puts the address in a public list. That is why the computer is named `aegis-test` there
