@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Vault: adding a login is easier to find (branch `fix/vault-add-login`)
+- During the first phone test no login was ever saved. The only way to add one was a very small "+ Login" button.
+  It is now a full-width **Add a login** button, and the other item buttons are big enough to tap.
+- The form scrolls into view on a phone, and Aegis says "Saved" once the server has confirmed it. If saving fails,
+  the form stays open with what you typed and says why.
+
 ## First real phone test: Android and Chrome (branch `docs/android-phone-test`)
 - Creating an account, signing in, creating a recovery code, setting up the Vault and turning on fingerprint unlock
   worked on a real Android phone. Saving a login and signing out after AI Guard are not confirmed yet, because the

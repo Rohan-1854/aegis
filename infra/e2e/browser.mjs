@@ -166,7 +166,7 @@ async function journey() {
   await click("Create Vault");
   await sees("Unlocked");
   await sees("Fingerprint / face unlock is on");
-  await click("+ Login");
+  await click("Add a login");
   await type("#title", "E2E bank");
   await type("#password", SECRET);
   await click("Save");
