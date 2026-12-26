@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## First real phone test: Android and Chrome (branch `docs/android-phone-test`)
+- Creating an account, signing in, creating a recovery code, setting up the Vault and turning on fingerprint unlock
+  worked on a real Android phone. Saving a login and signing out after AI Guard are not confirmed yet, because the
+  server saw neither. No release gate is closed. Results: `readme/phone-test.md`.
+
 ## Security check of the whole app: about 40 problems fixed (branch `test/security-audit`)
 - About 2,900 new automatic tests send broken, hostile and disguised input to every part of Aegis, and try to
   open one person's data from another person's account. **No way into someone else's account or Vault was found.**
