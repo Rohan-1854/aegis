@@ -373,6 +373,19 @@ jobs:
       - name: Ingress checks
         run: sh infra/ingress/ci.sh
 
+  server:
+    # The free always-on server (readme/hosting.md) from nothing: setup, production settings, only one
+    # local port, per-device limits, restart, update, and a full restore from a backup. Same processor
+    # type as the real server. Tailscale itself is not covered. Throwaway secrets only.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with: { persist-credentials: false }
+      - run: shellcheck -S warning infra/server/*.sh
+      - name: Server checks
+        run: bash infra/server/ci.sh
+
   sbom:
     # CycloneDX SBOMs for the backend and the web app, kept as a build artifact on main.
     if: github.event_name == 'push'
