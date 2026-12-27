@@ -15,6 +15,16 @@ plan is for non-commercial use.
 Double-click `infra/phone-test/STOP.cmd` when you finish. It closes the address and stops Aegis. Your test
 accounts are kept for next time.
 
+## Keep it running on your computer
+- **Start by itself:** double-click `infra/phone-test/AUTOSTART-ON.cmd` once. Aegis then starts, without a window, each
+  time you sign in to Windows. `AUTOSTART-OFF.cmd` undoes it. If it didn't start, the reason is in
+  `%LOCALAPPDATA%\Aegis-phone-test\logs\autostart.log`.
+- Aegis is off while the computer is off or asleep, and it takes up to a few minutes to come back after an update.
+- **Backups:** each start first saves the data in `%LOCALAPPDATA%\Aegis-phone-test\backups` and keeps the newest 7. They
+  are on the same disk, so they don't help if the disk fails.
+- **Go back to a backup:** stop Aegis, then replace `aegis.db` and `storage` in `%LOCALAPPDATA%\Aegis-phone-test` with the
+  ones in the zip file.
+
 ## What to try
 Use made-up names, messages and passwords only. Note the phone model and browser, and what happened.
 

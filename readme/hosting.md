@@ -3,6 +3,9 @@
 Aegis can run on one free Linux server, so your own computer can be off. Only people you let into your Tailscale
 network can open it. Nothing is open to the public internet.
 
+This server needs a payment card for Oracle's sign-up check. Without one, keep Aegis on your own computer:
+[phone-test.md](phone-test.md).
+
 ## What it uses
 | Part | Free offer (checked 2026-12-27) | Limits to know |
 |---|---|---|
