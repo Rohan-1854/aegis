@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 HOST=aegis.example.ts.net
 export AEGIS_BACKUP_DIR=/tmp/aegis-backups
 DC=(sudo docker compose -p aegis -f docker-compose.yml -f docker-compose.ingress.yml -f docker-compose.server.yml)
-trap 'status=$?; [ $status = 0 ] || "${DC[@]}" logs --no-color --tail 40; exit $status' EXIT
+trap '[ $? = 0 ] || "${DC[@]}" logs --no-color --tail 40' EXIT
 fail() { echo "FAIL $1"; exit 1; }
 pass() { echo "PASS $1"; }
 code() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
