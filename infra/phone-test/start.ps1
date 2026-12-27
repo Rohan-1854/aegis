@@ -2,7 +2,8 @@
 # Guide: readme/phone-test.md. Everything listens on 127.0.0.1; Tailscale Serve is the only way in.
 param(
   [string]$Tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe",
-  [string]$Data = "$env:LOCALAPPDATA\Aegis-phone-test"
+  [string]$Data = "$env:LOCALAPPDATA\Aegis-phone-test",
+  [switch]$AtSignIn  # started by Windows (autostart.ps1): nobody is watching, so never ask for anything
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
@@ -17,6 +18,10 @@ function Invoke-Step($what, [scriptblock]$step) {
 }
 function Get-Tailnet { (& $Tailscale status --json) -join "`n" | ConvertFrom-Json }
 
+if ($AtSignIn) {
+  New-Item -ItemType Directory -Force "$Data\logs" | Out-Null
+  Start-Transcript "$Data\logs\autostart.log" | Out-Null
+}
 if (-not (Test-Path $Tailscale)) { Stop-WithMessage "Tailscale is not installed. Get it from https://tailscale.com/download" }
 foreach ($port in 3000, 8000, 8100) {
   if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
@@ -25,6 +30,15 @@ foreach ($port in 3000, 8000, 8100) {
 }
 
 # --- Tailscale: signed in, neutral name, nothing public
+if ($AtSignIn) {
+  # Just after sign-in Tailscale is often still connecting.
+  foreach ($try in 1..60) {
+    $state = try { (Get-Tailnet).BackendState } catch { "" }
+    if ($state -eq "Running") { break }
+    Start-Sleep 2
+  }
+  if ($state -ne "Running") { Stop-WithMessage "Tailscale is not connected. Open Tailscale, then double-click START.cmd." }
+}
 if ((Get-Tailnet).BackendState -ne "Running") {
   Invoke-Step "Sign in to Tailscale in the browser page that opens (or open the link below)." { & $Tailscale up "--hostname=$deviceName" }
 }
@@ -61,6 +75,13 @@ if (-not (Test-Path $builtFile) -or (Get-Content $builtFile) -ne $commit) {
     Invoke-Step "Building the website." { npm.cmd run build }
   } finally { Pop-Location }
   Set-Content $builtFile $commit -Encoding ascii
+}
+
+# --- A copy of the data before anything runs; the newest 7 are kept
+if (Test-Path "$Data\aegis.db") {
+  New-Item -ItemType Directory -Force "$Data\backups" | Out-Null
+  Compress-Archive "$Data\aegis.db", "$Data\storage" "$Data\backups\aegis-$(Get-Date -Format yyyyMMdd-HHmmss).zip" -Force
+  Get-ChildItem "$Data\backups" -Filter "aegis-*.zip" | Sort-Object Name -Descending | Select-Object -Skip 7 | Remove-Item
 }
 
 # --- The three programs, reachable from this computer only

@@ -2,6 +2,11 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Aegis on your own computer starts by itself (branch `feat/laptop-hosting`)
+- Shutting the computer down also stopped Aegis, and nothing started it again. `AUTOSTART-ON.cmd` now makes it start
+  each time you sign in to Windows; `AUTOSTART-OFF.cmd` undoes it.
+- Each start saves a backup of the data first and keeps the newest 7. Guide: `readme/phone-test.md`.
+
 ## Free always-on hosting (branch `feat/free-server`)
 - One command, `infra/server/setup.sh`, installs Aegis on a free Oracle server with production settings and a private
   HTTPS address. Only people in your Tailscale network can open it, and no port is open to the internet.
