@@ -2,6 +2,12 @@
 
 Newest first. Each entry matches a commit on GitHub.
 
+## Free always-on hosting (branch `feat/free-server`)
+- One command, `infra/server/setup.sh`, installs Aegis on a free Oracle server with production settings and a private
+  HTTPS address. Only people in your Tailscale network can open it, and no port is open to the internet.
+- It starts again by itself after a restart, backs up every night, and one command restores a backup on a new server.
+- Every change on GitHub now tests all of this from nothing. Guide: `readme/hosting.md`.
+
 ## Vault: adding a login is easier to find (branch `fix/vault-add-login`)
 - During the first phone test no login was ever saved. The only way to add one was a very small "+ Login" button.
   It is now a full-width **Add a login** button, and the other item buttons are big enough to tap.

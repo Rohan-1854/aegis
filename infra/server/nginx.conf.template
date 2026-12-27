@@ -1,0 +1,67 @@
+# nginx behind Tailscale on the same machine. setup.sh replaces @AEGIS_HOST@ and writes nginx.conf.
+# Limits and forwarding rules follow infra/ingress/nginx.conf; keep the two in step.
+worker_processes 1;
+pid /tmp/nginx.pid;
+error_log /dev/stderr warn;
+
+events { worker_connections 256; }
+
+http {
+    server_tokens off;
+    access_log off;
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    client_max_body_size 1m;
+    client_header_timeout 10s;
+    client_body_timeout 15s;
+    proxy_read_timeout 30s;
+    proxy_http_version 1.1;
+    server_names_hash_bucket_size 128;
+
+    # Tailscale replaces X-Forwarded-For with the device's own address. Believe that header only from
+    # this machine (Docker's gateway), and only its last entry.
+    set_real_ip_from 10.91.0.1;
+    real_ip_header X-Forwarded-For;
+    real_ip_recursive off;
+
+    upstream aegis_api {
+        zone aegis_api 64k;
+        server 10.90.0.20:8000 max_conns=32;
+    }
+    upstream aegis_web {
+        zone aegis_web 64k;
+        server web:3000 max_conns=32;
+    }
+
+    server {
+        listen 8080 default_server;
+        return 421;
+    }
+
+    server {
+        listen 8080;
+        server_name @AEGIS_HOST@;
+
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Forwarded         "";
+        proxy_set_header X-Real-IP         "";
+        proxy_set_header X-Forwarded-Host  "";
+
+        location ~ ^/api/vault/vaults/[^/]+/files/[^/]+/chunks/[0-9]+$ {
+            client_max_body_size 1100k;
+            proxy_pass http://aegis_api;
+        }
+        location /api/ {
+            proxy_pass http://aegis_api;
+        }
+        location / {
+            proxy_pass http://aegis_web;
+        }
+    }
+}
